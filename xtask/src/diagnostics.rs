@@ -1,5 +1,7 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,6 +11,7 @@ use crate::{
 };
 
 const SUCCESS_MARKER: &str = "VESPERTINE_DIAGNOSTICS_OK";
+const KEYBOARD_READY: &str = "VESPERTINE_DIAGNOSTICS_KEYBOARD_READY";
 const SUCCESS_EXIT_CODE: i32 = 33;
 const BOOT_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -82,20 +85,34 @@ fn boot(
         "-display",
         "none",
         "-no-reboot",
+        "-monitor",
+        "stdio",
         "-device",
         "isa-debug-exit,iobase=0xf4,iosize=0x04",
     ]);
 
-    let mut child = qemu.spawn().map_err(|e| {
+    let mut child = qemu.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| {
         format!("starting QEMU: {e}. Serial log: {}", serial.display())
     })?;
     let deadline = Instant::now() + BOOT_TIMEOUT;
+    let mut keyboard_sent = false;
     let status = loop {
         let failure = match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => {
-                thread::sleep(Duration::from_millis(50));
-                continue;
+                let sent = if keyboard_sent {
+                    Ok(false)
+                } else {
+                    send_keyboard_when_ready(&mut child, serial)
+                };
+                match sent {
+                    Ok(sent) => {
+                        keyboard_sent |= sent;
+                        thread::sleep(Duration::from_millis(50));
+                        continue;
+                    }
+                    Err(e) => e,
+                }
             }
             Ok(None) => format!("QEMU timed out after {}s", BOOT_TIMEOUT.as_secs()),
             Err(e) => format!("checking QEMU status: {e}"),
@@ -110,11 +127,22 @@ fn boot(
         .lines()
         .any(|line| line == SUCCESS_MARKER);
 
-    if status.code() != Some(SUCCESS_EXIT_CODE) || !marker {
+    if status.code() != Some(SUCCESS_EXIT_CODE) || !marker || !keyboard_sent {
         return Err(format!(
-            "QEMU exited with {status}, success marker present: {marker}. Serial log: {}",
+            "QEMU exited with {status}, success marker present: {marker}, keyboard sent: {keyboard_sent}. Serial log: {}",
             serial.display()
         ));
     }
     Ok(())
+}
+
+fn send_keyboard_when_ready(child: &mut std::process::Child, serial: &Path) -> Result<bool, String> {
+    let log = fs::read(serial).map_err(|e| format!("reading {}: {e}", serial.display()))?;
+    if !String::from_utf8_lossy(&log).lines().any(|line| line == KEYBOARD_READY) {
+        return Ok(false);
+    }
+
+    let mut monitor = child.stdin.take().ok_or("QEMU monitor input missing")?;
+    monitor.write_all(b"sendkey a\n").map_err(|e| format!("injecting QEMU key: {e}"))?;
+    Ok(true)
 }

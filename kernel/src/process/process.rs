@@ -5,6 +5,9 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use alloc::vec;
 use hal::cpu::set_user_thread_pointer;
+use hal::usercopy::USER_SPACE_LIMIT;
+use hal::context::user_thread_entry_stack_pointer;
+use vespertine_common::slab::PAGE_SIZE_4K;
 use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::{
@@ -18,15 +21,13 @@ use core::task::{
 };
 
 use async_trait::async_trait;
-use hal::usercopy::{
-    safe_copy_from,
-    safe_copy_to,
-};
 use vespertine_abi::op::ProcOp;
 use vespertine_abi::{
     AccessRights, HandleID, Invocation, ProcInfo, ProcSignal, ProcState, ProcTermReason, Signal, WaitItem, WaitOp,
 };
 use vespertine_common::lock::TicketLock;
+use crate::executor::async_sleep::{AsyncSleep, sleep_async_ns};
+use crate::memory::vmo::{AnonymousVmo, PagedBackingStore};
 use crate::object::mempool::MemPool;
 use crate::process::notifications::{NotificationClaim, NotificationReceiver};
 use crate::sync::TicketLock as IrqTicketLock;
@@ -40,6 +41,7 @@ use crate::cpu::current_core_mut;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::encode_proc_info;
 use crate::process::thread_object::ThreadObject;
 use crate::object::obj::{
     KernelObject,
@@ -59,7 +61,7 @@ use crate::sched::{
 use crate::syscall::futex::FutexTable;
 use super::current_process;
 use crate::memory::vmm::{
-    VirtMemManager, VmAccounting, VmError, VmPermissions,
+    ManagedUserStack, VirtMemManager, VmAccounting, VmError, VmOptions, VmPermissions, VmaBacking
 };
 use crate::memory::{
     ALLOCATOR,
@@ -112,7 +114,7 @@ unsafe impl Send for ProcessControlBlock {}
 unsafe impl Sync for ProcessControlBlock {}
 
 #[derive(Debug)]
-struct LifecycleState {
+pub struct LifecycleState {
     phase: ProcLifecycle,
     initial_thread: Option<*mut Thread>,
     notification_claim: Option<NotificationClaim>,
@@ -150,42 +152,72 @@ impl ProcTermination {
     }
 }
 
+const WAIT_ITEM_LEN: usize = size_of::<WaitItem>();
+const _: () = assert!(WAIT_ITEM_LEN == 16);
+
 struct WaitManyFuture<'a> {
-    process: &'a ProcessControlBlock,
+    ctx: InvokeContext<'a>,
     items_ptr: usize,
-    count: usize,
+    bytes: Vec<u8>,
+    objects: Vec<(Signal, Arc<dyn KernelObject>)>,
     waiter: Arc<AsyncWaiter>,
+    timeout: Option<AsyncSleep>,
 }
 
 impl Drop for WaitManyFuture<'_> {
     fn drop(&mut self) { self.waiter.deactivate(); }
 }
 
-impl WaitManyFuture<'_> {
-    fn load_items_and_endpoints(&self) -> Result<(Vec<WaitItem>, Vec<Arc<dyn KernelObject>>), InvocationError> {
-        let mut items = vec![WaitItem { handle: HandleID(0), signal: Signal(0), pending: Signal(0) }; self.count];
-        if !safe_copy_from(items.as_mut_ptr() as *mut u8, self.items_ptr as *const u8, self.count * size_of::<WaitItem>()) {
-            return Err(InvocationError::InvalidPointer);
+impl<'a> WaitManyFuture<'a> {
+    unsafe fn new(owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout_ns: Option<usize>) -> Result<Self, InvocationError> {
+        if count > 64 || (count == 0 && timeout_ns.is_none()) { return Err(InvocationError::InvalidArgument) };
+        let len = count * WAIT_ITEM_LEN;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(len).map_err(|_| InvocationError::OutOfMemory)?;
+        bytes.resize(len, 0);
+        unsafe { ctx.read_buffer(items_ptr, &mut bytes)? };
+
+        let mut objects = Vec::new();
+        objects.try_reserve_exact(count).map_err(|_| InvocationError::OutOfMemory)?;
+
+        {
+            let table = owner.handles.read();
+            for item in bytes.chunks_exact(WAIT_ITEM_LEN) {
+                let handle = HandleID(usize::from_le_bytes(item[..8].try_into().unwrap()));
+                let signal = Signal(u32::from_le_bytes(item[8..12].try_into().unwrap()));
+                if signal.bits() & !Signal::all().bits() != 0 {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                let mut required = AccessRights(0);
+                if signal.contains(Signal::WRITABLE) { required = required.insert(AccessRights::WRITE) };
+                if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED) || signal.bits() == 0 {
+                    required = required.insert(AccessRights::READ);
+                }
+                let entry = table.resolve_entry(handle, required)?;
+                if signal.contains(Signal::PEER_CLOSED) && !entry.rights.contains(AccessRights::READ) && ! entry.rights.contains(AccessRights::WRITE) {
+                    return Err(InvocationError::AccessDenied);
+                }
+                objects.push((signal, Arc::clone(&entry.object)));
+            }
         }
 
-        let mut objects = Vec::with_capacity(self.count);
-        let table = self.process.handles.read();
-        for item in &items {
-            objects.push(table.resolve(item.handle, AccessRights::READ)?);
-        }
-        Ok((items, objects))
+        Ok(Self { ctx, items_ptr, bytes, objects, waiter: AsyncWaiter::new(), timeout: timeout_ns.map(sleep_async_ns) })
     }
 
-    fn refresh_and_copy(&self, items: &mut [WaitItem], objects: &[Arc<dyn KernelObject>]) -> Result<bool, InvocationError> {
-        let mut any_ready = false;
-        for (item, object) in items.iter_mut().zip(objects) {
-            item.pending = matching_signals(object.current_signals(), item.signal);
-            any_ready |= item.pending != Signal(0);
+    fn refresh_pending(&mut self) -> usize {
+        let mut ready = 0;
+        for (item, (signal, object)) in self.bytes.chunks_exact_mut(WAIT_ITEM_LEN).zip(&self.objects)
+        {
+            let pending = matching_signals(object.current_signals(), *signal);
+            item[12..16].copy_from_slice(&pending.bits().to_le_bytes());
+            ready += usize::from(pending.bits() != 0);
         }
-        if any_ready && !safe_copy_to(self.items_ptr as *mut u8, items.as_ptr() as *const u8, self.count * size_of::<WaitItem>()) {
-            return Err(InvocationError::InvalidPointer);
-        }
-        Ok(any_ready)
+        ready
+    }
+
+    fn finish(&self, ready: usize) -> Result<usize, InvocationError> {
+        unsafe { self.ctx.write_buffer(self.items_ptr, &self.bytes)? };
+        Ok(ready)
     }
 }
 
@@ -194,31 +226,28 @@ impl Future for WaitManyFuture<'_> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        let (mut items, objects) = match this.load_items_and_endpoints() {
-            Ok(value) => value,
-            Err(error) => return Poll::Ready(Err(error)),
-        };
 
-        match this.refresh_and_copy(&mut items, &objects) {
-            Ok(true) => return Poll::Ready(Ok(0)),
-            Ok(false) => {}
-            Err(error) => return Poll::Ready(Err(error)),
+        let ready = this.refresh_pending();
+        if ready != 0 { return Poll::Ready(this.finish(ready)) };
+
+        if let Some(timeout) = this.timeout.as_mut() {
+            if Pin::new(timeout).poll(cx).is_ready() {
+                return Poll::Ready(this.finish(0));
+            }
         }
 
-        for (item, object) in items.iter().zip(&objects) {
-            if let Err(error) = object.register_waiter(item.signal, &this.waiter, cx.waker()) {
+        for (signal, object) in &this.objects {
+            if let Err(error) = object.register_waiter(*signal, &this.waiter, cx.waker()) {
                 return Poll::Ready(Err(error));
             }
         }
 
-        match this.refresh_and_copy(&mut items, &objects) {
-            Ok(true) => {
-                this.waiter.deactivate();
-                Poll::Ready(Ok(0))
-            }
-            Ok(false) => Poll::Pending,
-            Err(error) => Poll::Ready(Err(error)),
+        let ready = this.refresh_pending();
+        if ready != 0 {
+            return Poll::Ready(this.finish(ready));
         }
+
+        Poll::Pending
     }
 }
 
@@ -275,6 +304,12 @@ impl ProcessControlBlock {
         proc
     }
 
+    fn require_self(&self) -> Result<Process, InvocationError> {
+        let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
+        if !core::ptr::eq(self, Arc::as_ptr(caller)) { return Err(InvocationError::AccessDenied) };
+        Ok(Arc::clone(caller))
+    }
+
     pub fn snapshot_info(&self) -> ProcInfo {
         let phase = self.lifecycle.lock().phase;
         let (state, term_reason, term_code, term_detail) = match phase {
@@ -302,15 +337,6 @@ impl ProcessControlBlock {
         info.term_detail = term_detail;
 
         info
-    }
-
-    pub fn info(&self, ptr: *mut ProcInfo) -> Result<usize, InvocationError> {
-        let info = self.snapshot_info();
-
-        if !safe_copy_to(ptr as *mut u8, &info as *const ProcInfo as *const u8, size_of::<ProcInfo>()) {
-            return Err(InvocationError::InvalidPointer);
-        }
-        Ok(0)
     }
 
     fn claim_notifications(&self) -> Result<usize, InvocationError> {
@@ -496,6 +522,11 @@ impl ProcessControlBlock {
         }
     }
 
+    #[cfg(feature = "host-diagnostics")]
+    pub(crate) fn diagnostic_unreaped_threads(&self) -> usize {
+        self.unreaped_threads.load(Ordering::Acquire)
+    }
+
     pub fn finish_thread_reap(&self) {
         let prev = self.unreaped_threads.fetch_sub(1, Ordering::AcqRel);
         assert!(prev != 0, "unregistered thread reached the reaper");
@@ -506,6 +537,14 @@ impl ProcessControlBlock {
             let addr_space = self.vmm.write().take();
             drop(addr_space);
         }
+    }
+
+    async fn wait_many(&self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout_ns: Option<usize>) -> Result<usize, InvocationError> {
+        let owner = self.require_self()?;
+        ctx.wait(async {
+            let wait = unsafe { WaitManyFuture::new(owner.as_ref(), ctx, items_ptr, count, timeout_ns)? };
+            wait.await
+        }).await
     }
 }
 
@@ -525,42 +564,90 @@ impl KernelObject for ProcessControlBlock {
                 self.request_terminate(ProcTermination::terminated(reason));
                 Ok(0)
             },
+            Invocation::Proc(ProcOp::Exit { code }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                let owner = self.require_self()?;
+                owner.request_terminate(ProcTermination::exited(code));
+                Ok(0)
+            },
             Invocation::Proc(ProcOp::GetInfo { info_ptr }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
-                self.info(info_ptr as *mut ProcInfo)
+                let info = encode_proc_info(&self.snapshot_info());
+                unsafe { ctx.write_buffer(info_ptr, &info)? };
+                Ok(0)
             },
             Invocation::Proc(ProcOp::Unmap { vaddr, len }) => {
+                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let mut slot = self.vmm.write();
                 let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
                 vmm.unmap_range(vaddr, len)?;
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::SpawnThread { entry, stack_top, arg, priority }) => {
-                let priority = ThreadPriority::from(priority);
-                let proc = current_process().ok_or(InvocationError::ThreadSpawnFail)?;
+            Invocation::Proc(ProcOp::SpawnThread { entry, arg, stack_size, priority }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                const MIN_STACK_SIZE: usize = 16 * 1024;
 
-                let thread = create_user_tcb(entry, stack_top, arg, priority, proc.clone())?;
-
-                let object = unsafe { ThreadObject::attach(thread) };
-                let id = self.handles.write().insert(object, AccessRights::all());
-
-                unsafe { enqueue_new_user_thread(thread) };
-                Ok(id.0)
-            },
-            Invocation::Wait(WaitOp::One(signal)) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
-            Invocation::Wait(WaitOp::Many { items_ptr, count }) => {
-                if count == 0 || count > 64 {
+                if stack_size < MIN_STACK_SIZE {
                     return Err(InvocationError::InvalidArgument);
                 }
-                ctx.wait(WaitManyFuture { process: self, items_ptr, count, waiter: AsyncWaiter::new() }).await
+
+                let usable = stack_size.checked_next_multiple_of(PAGE_SIZE_4K)
+                    .ok_or(InvocationError::InvalidArgument)?;
+                let mapped_len = usable.checked_add(PAGE_SIZE_4K)
+                    .ok_or(InvocationError::InvalidArgument)?;
+
+                let owner = self.require_self()?;
+                if entry == 0 || entry >= USER_SPACE_LIMIT {
+                    return Err(InvocationError::InvalidArgument);
+                }
+
+                let backing: Arc<dyn PagedBackingStore> = AnonymousVmo::new_in_pool(mapped_len, owner.default_pool.state())?;
+                let thread = {
+                    let mut slot = owner.vmm.write();
+                    let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
+                    let stack = vmm.reserve_thread_stack(usable, backing)?;
+
+                    let stack_top = stack.base + stack.len;
+                    let init_stack_pointer = user_thread_entry_stack_pointer(stack_top);
+                    match create_user_tcb(entry, init_stack_pointer, arg, ThreadPriority::from(priority), owner.clone()) {
+                        Ok(thread) => {
+                            unsafe { (*thread).managed_user_stack = Some(stack) };
+                            thread
+                        },
+                        Err(e) => {
+                            vmm.rollback_fresh_stack(&stack);
+                            return Err(e.into());
+                        }
+                    }
+                };
+
+                let object = unsafe { ThreadObject::attach(thread) };
+                let handle = owner.handles.write().insert(object, AccessRights::READ | AccessRights::WRITE);
+                unsafe { enqueue_new_user_thread(thread) };
+                Ok(handle.0)
+            },
+            Invocation::Wait(WaitOp::One(signal)) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                ctx.wait(ObjectWaitFuture::new(self, signal)).await
+            },
+            Invocation::Wait(WaitOp::Many { items_ptr, count }) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                self.wait_many(ctx, items_ptr, count, None).await.map(|_| 0)
+            },
+            Invocation::Wait(WaitOp::ManyTimed { items_ptr, count, timeout_ns }) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                self.wait_many(ctx, items_ptr, count, Some(timeout_ns)).await
             },
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
-                let current_thread = current_core_mut().scheduler.get_current_thread();
-                if current_thread.is_null() {
-                    return Err(InvocationError::InvalidHandle);
-                }
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                self.require_self()?;
+                if fs_base >= USER_SPACE_LIMIT { return Err(InvocationError::InvalidArgument) };
+
+                let thread = current_core_mut().scheduler.get_current_thread();
+                if thread.is_null() { return Err(InvocationError::InvalidHandle) };
+
                 unsafe {
-                    (*current_thread).fs_base = fs_base;
+                    (*thread).fs_base = fs_base;
                     set_user_thread_pointer(fs_base);
                 }
                 Ok(0)
@@ -573,6 +660,7 @@ impl KernelObject for ProcessControlBlock {
                 Ok(new_handle_id.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {
+                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let perms = VmPermissions::from_user_vm_flags(prot)?;
                 let mut slot = self.vmm.write();
                 let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
@@ -594,7 +682,7 @@ impl KernelObject for ProcessControlBlock {
             Invocation::Proc(ProcOp::ClaimNotifications) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.claim_notifications()
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

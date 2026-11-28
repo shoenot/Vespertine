@@ -1,10 +1,8 @@
 use alloc::boxed::Box;
-use alloc::slice;
 use alloc::sync::Arc;
 use core::cmp;
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_to;
 use vespertine_abi::{
     AccessRights,
     FileOp,
@@ -39,8 +37,7 @@ impl KernelObject for FramebufferDevice {
                     current_offset = *self.offset.lock();
                 }
 
-                let info_bytes =
-                    unsafe { slice::from_raw_parts(&self.info as *const FramebufferInfo as *const u8, size_of::<FramebufferInfo>()) };
+                let info_bytes = self.info.to_wire_bytes();
 
                 if current_offset >= info_bytes.len() {
                     return Ok(0);
@@ -48,11 +45,7 @@ impl KernelObject for FramebufferDevice {
 
                 let bytes_available = info_bytes.len() - current_offset;
                 let read_len = cmp::min(bytes_available, len);
-                unsafe {
-                    if !safe_copy_to(buffer_ptr as *mut u8, info_bytes.as_ptr().add(current_offset), read_len) {
-                        return Err(InvocationError::InvalidPointer);
-                    }
-                }
+                unsafe { ctx.write_buffer(buffer_ptr, &info_bytes[current_offset..current_offset + read_len])? };
 
                 if use_cursor {
                     *self.offset.lock() += read_len;

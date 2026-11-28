@@ -92,7 +92,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let _ = kernel_close(pm_broker_handle);
 
         #[cfg(feature = "host-diagnostics")]
-        tests::run_guest_smoke(pm_handle).await;
+        tests::run_guest_smoke(pm_handle, kbd_source_handle).await;
 
         // userspace init proc
         let screen_writer = Arc::new(ScreenWriter {});

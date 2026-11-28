@@ -1,9 +1,13 @@
-use core::fmt;
+use core::{fmt, ptr};
 use core::str::Utf8Error;
+
+use hal::usercopy::{copy_from_user, copy_to_user, valid_user_range};
 
 use crate::executor::waiter::{Terminating, TerminationToken, interruptible_wait};
 use crate::memory::vmm::VmError;
 use crate::sched::ThreadError;
+
+pub(crate) mod output;
 
 #[derive(Clone, Copy)] 
 pub struct InvokeContext<'a> {
@@ -28,8 +32,48 @@ impl<'a> InvokeContext<'a> {
             }
     }
 
-    pub fn uses_user_pointers(self) -> bool {
-        self.user_pointers
+    /// Preserve cancellation when a nested invocation uses kernel-owned buffers.
+    pub(crate) fn with_kernel_buffers(self) -> Self {
+        Self { user_pointers: false, ..self }
+    }
+
+    pub(crate) fn validate_buffer(self, addr: usize, len: usize) -> Result<(), InvocationError> {
+        if self.user_pointers && !valid_user_range(addr, len) {
+            return Err(InvocationError::InvalidPointer);
+        }
+        Ok(())
+    }
+
+    /// For kernel callers, the source must be readable and disjoint from dst.
+    pub unsafe fn read_buffer(self, src: usize, dst: &mut [u8]) -> Result<(), InvocationError> {
+        if dst.is_empty() { return Ok(()) };
+        self.validate_buffer(src, dst.len())?;
+        if self.user_pointers {
+            if !copy_from_user(dst.as_mut_ptr(), src as *const u8, dst.len()) {
+                return Err(InvocationError::InvalidPointer);
+            }
+        } else {
+            unsafe {
+                ptr::copy_nonoverlapping(src as *const u8, dst.as_mut_ptr(), dst.len());
+            }
+        }
+        Ok(())
+    }
+
+    /// For kernel callers, the destination must be writable and disjoint from src.
+    pub unsafe fn write_buffer(self, dst: usize, src: &[u8]) -> Result<(), InvocationError> {
+        if src.is_empty() { return Ok(()) };
+        self.validate_buffer(dst, src.len())?;
+        if self.user_pointers {
+            if !copy_to_user(dst as *mut u8, src.as_ptr(), src.len()) {
+                return Err(InvocationError::InvalidPointer);
+            }
+        } else {
+            unsafe {
+                ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
+            }
+        }
+        Ok(())
     }
 }
 

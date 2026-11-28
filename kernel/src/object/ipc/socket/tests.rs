@@ -53,15 +53,15 @@ fn test_two_readers_are_woken() {
     let (reader, writer) = SocketEndpoint::new_pair();
     let mut out1 = [0u8; 1];
     let mut out2 = [0u8; 1];
-    let mut read1 = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, 1, 0);
-    let mut read2 = SocketReadFuture::new(&reader, out2.as_mut_ptr() as usize, 1, 1, 0);
+    let mut read1 = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
+    let mut read2 = SocketReadFuture::new(&reader, out2.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
     let (counter1, waker1) = counting_waker();
     let (counter2, waker2) = counting_waker();
     assert!(poll(&mut read1, &mut Context::from_waker(&waker1)).is_pending());
     assert!(poll(&mut read2, &mut Context::from_waker(&waker2)).is_pending());
 
     let input = [7u8];
-    let mut write = SocketWriteFuture::new(&writer, input.as_ptr() as usize, input.len());
+    let mut write = SocketWriteFuture::new(&writer, input.as_ptr() as usize, input.len(), InvokeContext::kernel());
     let (_, write_waker) = counting_waker();
     assert!(poll(&mut write, &mut Context::from_waker(&write_waker)).is_ready());
 
@@ -78,15 +78,15 @@ fn test_two_writers_are_woken() {
 
     let input1 = [2u8];
     let input2 = [3u8];
-    let mut write1 = SocketWriteFuture::new(&writer, input1.as_ptr() as usize, 1);
-    let mut write2 = SocketWriteFuture::new(&writer, input2.as_ptr() as usize, 1);
+    let mut write1 = SocketWriteFuture::new(&writer, input1.as_ptr() as usize, 1, InvokeContext::kernel());
+    let mut write2 = SocketWriteFuture::new(&writer, input2.as_ptr() as usize, 1, InvokeContext::kernel());
     let (counter1, waker1) = counting_waker();
     let (counter2, waker2) = counting_waker();
     assert!(poll(&mut write1, &mut Context::from_waker(&waker1)).is_pending());
     assert!(poll(&mut write2, &mut Context::from_waker(&waker2)).is_pending());
 
     let mut output = [0u8; 1];
-    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, 1, 1, 0);
+    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
     let (_, read_waker) = counting_waker();
     assert!(poll(&mut read, &mut Context::from_waker(&read_waker)).is_ready());
 
@@ -98,8 +98,8 @@ fn test_dropped_reader_is_not_woken() {
     let (reader, writer) = SocketEndpoint::new_pair();
     let mut out1 = [0u8; 1];
     let mut out2 = [0u8; 1];
-    let mut dropped = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, 1, 0);
-    let mut remaining = SocketReadFuture::new(&reader, out2.as_mut_ptr() as usize, 1, 1, 0);
+    let mut dropped = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
+    let mut remaining = SocketReadFuture::new(&reader, out2.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
     let (dropped_counter, dropped_waker) = counting_waker();
     let (remaining_counter, remaining_waker) = counting_waker();
     assert!(poll(&mut dropped, &mut Context::from_waker(&dropped_waker)).is_pending());
@@ -115,7 +115,7 @@ fn test_dropped_reader_is_not_woken() {
 fn test_endpoint_close_wakes_peer_waiters() {
     let (closing, peer) = SocketEndpoint::new_pair();
     let mut output = [0u8; 1];
-    let mut read = SocketReadFuture::new(&peer, output.as_mut_ptr() as usize, 1, 1, 0);
+    let mut read = SocketReadFuture::new(&peer, output.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
     let mut wait = SocketWaitFuture { endpoint: &peer, requested: Signal::PEER_CLOSED, waiter: AsyncWaiter::new() };
     let (read_counter, read_waker) = counting_waker();
     let (wait_counter, wait_waker) = counting_waker();
@@ -130,7 +130,7 @@ fn test_endpoint_close_wakes_peer_waiters() {
 fn test_read_and_signal_waiters_coexist() {
     let (reader, writer) = SocketEndpoint::new_pair();
     let mut output = [0u8; 1];
-    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, 1, 1, 0);
+    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, 1, 1, 0, InvokeContext::kernel());
     let mut wait = SocketWaitFuture { endpoint: &reader, requested: Signal::READABLE, waiter: AsyncWaiter::new() };
     let (read_counter, read_waker) = counting_waker();
     let (wait_counter, wait_waker) = counting_waker();
@@ -187,7 +187,7 @@ fn test_timed_read_restarts_timer_without_stale_wake() {
     writer.write_bus.inner.lock().buffer.push_slice(&[1]);
 
     let mut output = [0u8; 3];
-    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, output.len(), 3, 1);
+    let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, output.len(), 3, 1, InvokeContext::kernel());
     let (counter, waker) = counting_waker();
     let mut context = Context::from_waker(&waker);
 

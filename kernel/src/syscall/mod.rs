@@ -2,17 +2,14 @@ pub mod futex;
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::mem::zeroed;
 use core::sync::atomic::Ordering;
 
 use hal::context::SyscallFrame;
 use hal::interrupts::disable_interrupts;
 use hal::usercopy::{
-    KERNEL_BASE,
-    safe_copy_from,
-    safe_copy_to,
+    copy_from_user, copy_to_user, valid_user_range
 };
-use vespertine_abi::Invocation;
+use vespertine_abi::{INVOCATION_WIRE_LEN, Invocation, decode_invocation};
 use vespertine_abi::SysError;
 
 use crate::executor::syscall_bridge::{block_on, handle_sys_invoke};
@@ -54,23 +51,15 @@ pub fn fetch_user_string(ptr: *const u8, len: usize, strlen_max: usize) -> Resul
     if len > strlen_max {
         return Err(SysError::InvalidArgument);
     };
-    if ptr.is_null() {
+    if ptr.is_null() || !valid_user_range(ptr as usize, len) {
         return Err(SysError::BadAddress);
-    };
+    }
 
-    let end = (ptr as usize).checked_add(len).ok_or(SysError::BadAddress)?;
-    if end >= KERNEL_BASE {
+    let mut str_buf = Vec::new();
+    str_buf.try_reserve_exact(len).map_err(|_| SysError::OutOfMemory)?;
+    str_buf.resize(len, 0);
+    if len != 0 && !copy_from_user(str_buf.as_mut_ptr(), ptr, len) {
         return Err(SysError::BadAddress);
-    };
-
-    let mut str_buf = Vec::with_capacity(len);
-    let str_buf_ptr = str_buf.as_mut_ptr();
-
-    unsafe {
-        if !safe_copy_from(str_buf_ptr, ptr, len) {
-            return Err(SysError::BadAddress);
-        };
-        str_buf.set_len(len);
     }
 
     String::from_utf8(str_buf).map_err(|_| SysError::InvalidArgument)
@@ -79,41 +68,36 @@ pub fn fetch_user_string(ptr: *const u8, len: usize, strlen_max: usize) -> Resul
 pub fn give_user_string(user_buffer: *mut u8, kernel_string: String) -> Result<(), SysError> {
     let bytes = kernel_string.as_bytes();
     let len = bytes.len();
-    let src_ptr = bytes.as_ptr();
-
-    if user_buffer.is_null() {
+    if user_buffer.is_null() || !valid_user_range(user_buffer as usize, len) {
         return Err(SysError::BadAddress);
-    };
-
-    if !safe_copy_to(user_buffer, src_ptr, len) {
+    }
+    if len != 0 && !copy_to_user(user_buffer, bytes.as_ptr(), len) {
         return Err(SysError::BadAddress);
-    };
+    }
 
     Ok(())
+}
+
+fn read_invocation(addr: usize) -> Result<Invocation, SysError> {
+    let mut packet = [0u8; INVOCATION_WIRE_LEN];
+    if !valid_user_range(addr, packet.len()) { return Err(SysError::InvalidPointer) };
+    if !copy_from_user(packet.as_mut_ptr(), addr as *const u8, packet.len()) { return Err(SysError::BadAddress) };
+    decode_invocation(&packet)
 }
 
 unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
     unsafe {
         let syscall_number = (*frame).rax;
         let handle_id = (*frame).rdi;
-        let uspace_inv_ptr = (*frame).rsi as *const Invocation;
 
         // klogln_serial!("[INFO] *SYSCALL*: number: {:?}, handle_id: {:?}, uspace_inv_ptr: {:?}", syscall_number, handle_id, uspace_inv_ptr);
         let ret = match syscall_number {
-            0 => {
-                if uspace_inv_ptr as usize >= KERNEL_BASE {
-                    (*frame).rax = SysError::InvalidPointer as usize;
+            0 => match read_invocation((*frame).rsi) {
+                Ok(inv) => handle_sys_invoke(HandleID(handle_id), inv),
+                Err(e) => {
+                    (*frame).rax = e as usize;
                     return;
                 }
-
-                // copy from uspace to kspace
-                let mut kspace_inv = zeroed::<Invocation>();
-                if !safe_copy_from(&mut kspace_inv as *mut _ as *mut u8, uspace_inv_ptr as *const u8, size_of::<Invocation>()) {
-                    (*frame).rax = SysError::BadAddress as usize;
-                    return;
-                }
-
-                handle_sys_invoke(HandleID(handle_id), kspace_inv)
             }
             1 => match kernel_close(HandleID(handle_id)) {
                 Ok(_) => Ok(0),

@@ -81,7 +81,7 @@ pub struct ElfLoadResult {
 
 async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_>) -> Result<(Vec<u8>, Elf64_Ehdr), LoaderError> {
     let mut stat = MaybeUninit::<FileStat>::zeroed();
-    file_obj.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), AccessRights::READ, ctx).await
+    file_obj.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), AccessRights::READ, ctx.with_kernel_buffers()).await
         .map_err(|error| {
             if error == InvocationError::Terminating { return LoaderError::Terminating; }
             klogln!("[ERROR] read_elf_header: Stat failed: {:?}", error);

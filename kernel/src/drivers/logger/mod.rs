@@ -11,7 +11,6 @@ use core::{
 };
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_from;
 use simple_psf::Psf;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
@@ -190,7 +189,7 @@ pub struct ScreenWriter {}
 impl KernelObject for ScreenWriter {
     fn type_name(&self) -> &'static str { "ScreenWriter" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::File(FileOp::Write { offset: _, buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
@@ -200,9 +199,7 @@ impl KernelObject for ScreenWriter {
                 }
 
                 let mut buf = [0u8; 1024];
-                if !safe_copy_from(buf.as_mut_ptr(), buffer_ptr as *const u8, len) {
-                    return Err(InvocationError::InvalidPointer);
-                }
+                unsafe { ctx.read_buffer(buffer_ptr, &mut buf[..len])? };
                 if let Ok(s) = str::from_utf8(&buf[..len]) {
                     let mut logger = LOGGER.lock();
                     logger.write_screen(s);

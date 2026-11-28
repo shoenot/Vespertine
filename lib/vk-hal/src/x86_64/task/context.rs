@@ -156,6 +156,11 @@ pub struct SyscallFrame {
     pub user_rsp: usize,
 }
 
+pub fn user_thread_entry_stack_pointer(stack_top: usize) -> usize {
+    // sysv function entry expects the stack pointer to be 8 mod 16
+    stack_top - 8
+}
+
 fn init_stack_context(
     entry_point: usize,
     arg: usize,

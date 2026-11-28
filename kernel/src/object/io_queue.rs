@@ -7,7 +7,6 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::Waker;
 
 use async_trait::async_trait;
-use hal::usercopy::{USER_SPACE_LIMIT, copy_to_user};
 use vespertine_abi::{
     AccessRights, Invocation, IoCompletion, IoQueueOp, Signal, WaitOp,
 };
@@ -17,6 +16,7 @@ use crate::executor::waiter::{AsyncWaiter, WaiterList, wake_all};
 use crate::memory::pool::{PoolReservation, PoolState};
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::encode_io_completion;
 use crate::object::obj::{KernelObject, ObjectWaitFuture};
 use crate::sync::TicketLock;
 
@@ -102,20 +102,15 @@ impl IoQueue {
         })
     }
 
-    async fn pop(&self, ptr: usize) -> Result<usize, InvocationError> {
-        let len = size_of::<IoCompletion>();
-        if ptr == 0 || ptr.checked_add(len).is_none_or(|end| end > USER_SPACE_LIMIT) {
-            return Err(InvocationError::InvalidPointer);
-        }
+    async fn pop(&self, ptr: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        ctx.validate_buffer(ptr, size_of::<IoCompletion>())?;
 
         // serialize consumers across the copy, producers can still append
         let _consumer = self.inner.consumer.lock().await;
         let completion = self.inner.state.lock().completed.front().copied()
             .ok_or(InvocationError::WouldBlock)?;
 
-        if !copy_to_user(ptr as *mut u8, (&completion as *const IoCompletion).cast(), len) {
-            return Err(InvocationError::InvalidPointer);
-        }
+        unsafe { ctx.write_buffer(ptr, &encode_io_completion(&completion))? };
 
         self.inner.state.lock().completed.pop_front();
         Ok(0)
@@ -174,7 +169,7 @@ impl KernelObject for IoQueue {
 
         match invocation {
             Invocation::IoQueue(IoQueueOp::Pop { completion_ptr }) => {
-                self.pop(completion_ptr).await
+                self.pop(completion_ptr, ctx).await
             }
             Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await

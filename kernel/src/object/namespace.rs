@@ -9,7 +9,6 @@ use core::sync::atomic::{
 };
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_from;
 use vespertine_abi::{
     AccessRights,
     DirectoryOp,
@@ -174,14 +173,9 @@ impl DirLocation {
         register_result(object, requested_rights)
     }
 
-    async fn lookup(&self, name_ptr: usize, name_len: usize, capability_rights: AccessRights) -> Result<usize, InvocationError> {
-        let mut bytes = vec![0u8; name_len];
-
-        if !safe_copy_from(bytes.as_mut_ptr(), name_ptr as *const u8, name_len) {
-            return Err(InvocationError::InvalidPointer);
-        }
-
-        let name = core::str::from_utf8(&bytes).map_err(|_| InvocationError::InvalidEncoding)?;
+    async fn lookup(&self, name_ptr: usize, name_len: usize, capability_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let filename = unsafe { Filename::from_buffer(ctx, name_ptr, name_len)? };
+        let name = filename.name.as_ref();
 
         let self_object: Arc<dyn KernelObject> = self.arc_clone();
         let parent_user_rights = filesystem_rights(&self_object)?;
@@ -210,8 +204,8 @@ impl DirLocation {
         }
     }
 
-    async fn create_dir(&self, name_ptr: usize, name_len: usize) -> Result<usize, InvocationError> {
-        let filename = Filename::new(name_ptr as *const u8, name_len)?;
+    async fn create_dir(&self, name_ptr: usize, name_len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let filename = unsafe { Filename::from_buffer(ctx, name_ptr, name_len)? };
         let owner = current_process().ok_or(InvocationError::InvalidHandle)?.credentials.user();
         let directory = self.directory();
         let child = directory.as_directory().ok_or(InvocationError::InvalidArgument)?.create_child_dir(&filename.name, owner).await?;
@@ -238,11 +232,11 @@ impl KernelObject for DirLocation {
     async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights: requested_rights }) => {
-                let path = copy_path(path_ptr, path_len)?;
+                let path = copy_path(path_ptr, path_len, ctx)?;
                 self.resolve(start, &path, requested_rights, rights).await
             }
-            Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => self.lookup(name, name_len, rights).await,
-            Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => self.create_dir(name, name_len).await,
+            Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => self.lookup(name, name_len, rights, ctx).await,
+            Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => self.create_dir(name, name_len, ctx).await,
             other => self.directory().invoke(other, rights, ctx).await,
         }
     }
@@ -259,7 +253,7 @@ fn resolve_location(handle: HandleID, required_rights: AccessRights) -> Result<(
     Ok((location.arc_clone(), entry.rights))
 }
 
-fn copy_path(path_ptr: usize, path_len: usize) -> Result<String, InvocationError> {
+fn copy_path(path_ptr: usize, path_len: usize, ctx: InvokeContext<'_>) -> Result<String, InvocationError> {
     if path_len > PATH_MAX {
         return Err(InvocationError::NameTooLong);
     }
@@ -270,9 +264,7 @@ fn copy_path(path_ptr: usize, path_len: usize) -> Result<String, InvocationError
 
     let mut bytes = vec![0u8; path_len];
 
-    if !safe_copy_from(bytes.as_mut_ptr(), path_ptr as *const u8, path_len) {
-        return Err(InvocationError::InvalidPointer);
-    }
+    unsafe { ctx.read_buffer(path_ptr, &mut bytes)? };
 
     String::from_utf8(bytes).map_err(|_| InvocationError::InvalidEncoding)
 }

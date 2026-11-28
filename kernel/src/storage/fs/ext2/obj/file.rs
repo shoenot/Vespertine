@@ -3,9 +3,7 @@ use alloc::sync::{Arc, Weak};
 
 use alloc::vec::Vec;
 use async_trait::async_trait;
-use hal::usercopy::{
-    USER_SPACE_LIMIT, copy_from_user, copy_mapped_bytes, copy_to_user, safe_copy_from, safe_copy_to
-};
+use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
     AccessRights, FileOp, FileStat, HandleID, Invocation, IoCompletion, ObjectType, SysError
 };
@@ -13,6 +11,7 @@ use vespertine_abi::{
 use crate::executor::Executor;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::encode_file_stat;
 use crate::object::io_queue::{CompletionSlot, IoQueue};
 use crate::object::vmo::{VmoObject, install_private_file_vmo, new_private_file_vmo};
 use crate::object::obj::KernelObject;
@@ -25,7 +24,7 @@ use crate::memory::vmo::{
     AnonymousVmo, FilePageWriteback, FileVmo, MappingPage, PagedBackingStore,
 };
 use crate::memory::{
-    DIRECT_MAP_OFFSET, Frame4K, PAGE_SIZE_4K, PageSize, PhysBuffer
+    DIRECT_MAP_OFFSET, Frame4K, PAGE_SIZE_4K, PageSize
 };
 use crate::storage::fs::ext2::{Ext2Error, Ext2FileSystem};
 use crate::storage::fs::ext2::permissions::file_permissions;
@@ -86,7 +85,7 @@ impl KernelObject for Ext2File {
                 self.read_bytes_async(offset, buffer_ptr, len, ctx).await
             },
             Invocation::File(FileOp::Stat { stat_ptr }) => {
-                let inode = self.inode_data.read();
+                let inode = *self.inode_data.read();
 
                 let stat = FileStat {
                     object_type: ObjectType::File as u32,
@@ -107,9 +106,7 @@ impl KernelObject for Ext2File {
                     ctime_nsec: 0,
                 };
 
-                if !safe_copy_to(stat_ptr as *mut u8, &stat as *const _ as *const u8, size_of::<FileStat>()) {
-                    return Err(InvocationError::InvalidPointer);
-                }
+                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
 
                 Ok(0)
             },
@@ -261,19 +258,8 @@ impl Ext2File {
     async fn read_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         self.read_chunks(offset, len, ctx, |copied, src, count| {
             let dst = buffer_ptr.checked_add(copied) .ok_or(InvocationError::InvalidPointer)?;
-            let end = dst.checked_add(count) .ok_or(InvocationError::InvalidPointer)?;
-
-            let success = if ctx.uses_user_pointers() {
-                if dst == 0 || end > USER_SPACE_LIMIT {
-                    return Err(InvocationError::InvalidPointer);
-                }
-                copy_to_user(dst as *mut u8, src as *const u8, count)
-            } else {
-                safe_copy_to(dst as *mut u8, src as *const u8, count)
-            };
-
-            if !success { return Err(InvocationError::InvalidPointer) };
-            Ok(())
+            let bytes = unsafe { core::slice::from_raw_parts(src as *const u8, count) };
+            unsafe { ctx.write_buffer(dst, bytes) }
         }).await
     }
 
@@ -332,11 +318,11 @@ impl Ext2File {
         validate_write_range(offset, len)?;
         buffer_ptr.checked_add(len).ok_or(InvocationError::InvalidPointer)?;
 
-        let source = WriteSource::Pointer {
-            address: buffer_ptr,
-            staging: PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?,
-            user_pointers: ctx.uses_user_pointers(),
-        };
+        let mut staging = Vec::new();
+        let staging_len = len.min(PAGE_SIZE_4K);
+        staging.try_reserve_exact(staging_len).map_err(|_| InvocationError::OutOfMemory)?;
+        staging.resize(staging_len, 0);
+        let source = WriteSource::Pointer { address: buffer_ptr, staging, ctx };
         let outcome = self.write_chunks(offset, len, source).await;
 
         if let Some(error) = outcome.inode_error {
@@ -352,7 +338,7 @@ impl Ext2File {
         &self,
         offset: usize,
         len: usize,
-        source: WriteSource<'_>,
+        mut source: WriteSource<'_>,
     ) -> WriteOutcome {
         let _io = self.file_vmo.io_lock.lock().await;
         let inode = *self.inode_data.read();
@@ -744,38 +730,27 @@ struct WriteOutcome {
 enum WriteSource<'a> {
     Pointer {
         address: usize,
-        staging: PhysBuffer,
-        user_pointers: bool,
+        staging: Vec<u8>,
+        ctx: InvokeContext<'a>,
     },
     Vmo(&'a IoBufferRange),
 }
 
 impl WriteSource<'_> {
-    fn stage(&self, offset: usize, count: usize) -> Result<(), InvocationError> {
-        let Self::Pointer { address, staging, user_pointers } = self else {
+    fn stage(&mut self, offset: usize, count: usize) -> Result<(), InvocationError> {
+        let Self::Pointer { address, staging, ctx } = self else {
             return Ok(());
         };
 
-        // the blocking adapter checks address + len before entering the loop.
-        let src = address + offset;
-        let dst = staging.virt() as *mut u8;
-        let copied = if *user_pointers {
-            if src == 0 || src + count > USER_SPACE_LIMIT {
-                return Err(InvocationError::InvalidPointer);
-            }
-            copy_from_user(dst, src as *const u8, count)
-        } else {
-            safe_copy_from(dst, src as *const u8, count)
-        };
-
-        if copied { Ok(()) } else { Err(InvocationError::InvalidPointer) }
+        // The blocking adapter checks address + len before entering the loop.
+        unsafe { ctx.read_buffer(*address + offset, &mut staging[..count]) }
     }
 
     fn copy_into_cache(&self, offset: usize, dst: usize, count: usize) {
         match self {
             Self::Pointer { staging, .. } => unsafe {
                 core::ptr::copy_nonoverlapping(
-                    staging.virt() as *const u8,
+                    staging.as_ptr(),
                     dst as *mut u8,
                     count,
                 );

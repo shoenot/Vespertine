@@ -4,25 +4,23 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::sync::atomic::{
     AtomicBool,
-    Ordering,
 };
 
 use vespertine_abi::{
     HandleID,
     Invocation,
-    ProcOp,
+    ProcOp, ThreadOp,
 };
 
 use crate::get_init_pkg;
 use crate::syscall::{
-    SysError,
-    sys_invoke,
-    sys_mmap,
-    sys_terminate,
+    SysError, sys_close, sys_invoke, sys_terminate
 };
 
 const DEFAULT_STACK_SIZE: usize = 4096 * 16;
 const VM_FLAGS_STACK: usize = 0b101;
+
+type ThreadEntry = Box<dyn FnOnce() + Send + 'static>;
 
 struct ThreadArgs {
     func: Box<dyn FnOnce() + Send + 'static>,
@@ -30,58 +28,63 @@ struct ThreadArgs {
 }
 
 extern "sysv64" fn thread_trampoline(arg: usize) -> ! {
-    let args: Box<ThreadArgs> = unsafe { Box::from_raw(arg as *mut ThreadArgs) };
-    (args.func)();
-    args.done.store(true, Ordering::Release);
-
+    {
+        let entry= unsafe { Box::from_raw(arg as *mut ThreadEntry) };
+        (*entry)();
+    }
     sys_terminate(0);
 }
 
-// Public side
-
-/// Handle to spawned thread. supports polling for completion.
 pub struct JoinHandle {
-    done: Arc<AtomicBool>,
+    handle: HandleID,
 }
 
 impl JoinHandle {
-    #[inline]
-    pub fn is_done(&self) -> bool { self.done.load(Ordering::Acquire) }
+    pub fn join(self) -> Result<u32, SysError> {
+        sys_invoke(self.handle, &Invocation::Thread(ThreadOp::Join)).map(|code| code as u32)
+    }
+
+    pub fn detach(self) {
+        drop(self)
+    }
+}
+
+impl Drop for JoinHandle {
+    fn drop(&mut self) {
+        let _ = sys_close(self.handle);
+    }
 }
 
 pub fn spawn<F>(f: F) -> Result<JoinHandle, SysError>
 where
     F: FnOnce() + Send + 'static,
 {
-    // allocate stack from main memory pool directly to avoid deadlocks
-    let pool = unsafe { crate::MAIN_MEM_POOL };
-    if pool == HandleID(0) {
-        return Err(SysError::InvalidHandle);
-    }
-    let stack_base = sys_mmap(pool, DEFAULT_STACK_SIZE, 0, VM_FLAGS_STACK)?;
-    let stack_top = stack_base + DEFAULT_STACK_SIZE;
+    spawn_with_stack(DEFAULT_STACK_SIZE, f)
+}
 
-    // box closure + done flag and leak it
-    let done = Arc::new(AtomicBool::new(false));
-    let args = Box::new(ThreadArgs { func: Box::new(f), done: Arc::clone(&done) });
-    let arg_ptr = Box::into_raw(args) as usize;
+pub fn spawn_with_stack<F>(stack_size: usize, f: F) -> Result<JoinHandle, SysError>
+where
+    F: FnOnce() + Send + 'static,
+{
+    let pkg = get_init_pkg();
+    if pkg.is_null() { return Err(SysError::InvalidHandle) };
+    let self_handle = unsafe { (*pkg).self_handle };
 
-    let self_handle = {
-        let pkg = get_init_pkg();
-        if pkg.is_null() {
-            drop(unsafe { Box::from_raw(arg_ptr as *mut ThreadArgs) });
-            return Err(SysError::InvalidHandle);
-        }
-        unsafe { (*pkg).self_handle }
-    };
+    let entry: ThreadEntry = Box::new(f);
+    let arg = Box::into_raw(Box::new(entry));
 
-    let op = Invocation::Proc(ProcOp::SpawnThread { entry: thread_trampoline as *const () as usize, stack_top, arg: arg_ptr, priority: 1 });
+    let op = Invocation::Proc(ProcOp::SpawnThread {
+        entry: thread_trampoline as *const () as usize,
+        arg: arg as usize,
+        stack_size,
+        priority: 1,
+    });
 
     match sys_invoke(self_handle, &op) {
-        Ok(_) => Ok(JoinHandle { done }),
-        Err(e) => {
-            drop(unsafe { Box::from_raw(arg_ptr as *mut ThreadArgs) });
-            Err(e)
+        Ok(id) => Ok(JoinHandle { handle: HandleID(id) }),
+        Err(error) => {
+            drop(unsafe { Box::from_raw(arg) });
+            Err(error)
         }
     }
 }

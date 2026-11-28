@@ -3,7 +3,6 @@ use alloc::sync::Arc;
 use core::cmp::min;
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_to;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
     AccessRights,
@@ -13,6 +12,7 @@ use vespertine_abi::{
 };
 
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::encode_file_stat;
 use crate::object::vmo::{VmoObject, install_private_file_vmo, new_private_file_vmo};
 use crate::object::obj::KernelObject;
 use crate::sync::TicketLock;
@@ -35,7 +35,7 @@ unsafe impl Sync for FileObj {}
 impl KernelObject for FileObj {
     fn object_type(&self) -> ObjectType { ObjectType::File }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
                 let mut current_offset = offset;
@@ -44,7 +44,7 @@ impl KernelObject for FileObj {
                     current_offset = *self.offset.lock();
                 }
 
-                let bytes_read = self.read_file(current_offset, buffer_ptr as *mut u8, len)?;
+                let bytes_read = self.read_file(current_offset, buffer_ptr, len, ctx)?;
 
                 if use_cursor {
                     *self.offset.lock() += bytes_read;
@@ -72,9 +72,7 @@ impl KernelObject for FileObj {
                     ctime_nsec: 0,
                 };
 
-                if !safe_copy_to(stat_ptr as *mut u8, &stat as *const _ as *const u8, size_of::<FileStat>()) {
-                    return Err(InvocationError::InvalidPointer);
-                }
+                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
                 Ok(0)
             },
             Invocation::File(FileOp::GetVmo) => {
@@ -134,7 +132,7 @@ impl FileObj {
     pub const fn new(addr: *const u8, size: usize) -> Self { Self { addr, size, offset: TicketLock::new(0) } }
 
     // unix behavior: returns 0 if there's nothing to read
-    fn read_file(&self, offset: usize, buffer_ptr: *mut u8, req_len: usize) -> Result<usize, InvocationError> {
+    fn read_file(&self, offset: usize, buffer_ptr: usize, req_len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         if offset >= self.size {
             return Ok(0);
         }
@@ -145,10 +143,8 @@ impl FileObj {
         }
 
         unsafe {
-            let ptr = self.addr.add(offset);
-            if !safe_copy_to(buffer_ptr, ptr, read_len) {
-                return Err(InvocationError::InvalidPointer);
-            };
+            let bytes = core::slice::from_raw_parts(self.addr.add(offset), read_len);
+            ctx.write_buffer(buffer_ptr, bytes)?;
         }
         Ok(read_len)
     }

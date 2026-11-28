@@ -16,6 +16,18 @@ pub struct FramebufferInfo {
     bpp: usize,
 }
 
+impl FramebufferInfo {
+    pub(crate) fn to_wire_bytes(&self) -> [u8; size_of::<Self>()] {
+        let mut bytes = [0; size_of::<Self>()];
+        for (slot, field) in bytes.chunks_exact_mut(size_of::<usize>()).zip([
+            self.width, self.height, self.pitch, self.bpp,
+        ]) {
+            slot.copy_from_slice(&field.to_le_bytes());
+        }
+        bytes
+    }
+}
+
 fn get_framebuffer() -> BootFramebuffer {
     boot::framebuffer().expect("cannot get framebuffer")
 }

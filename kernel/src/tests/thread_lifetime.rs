@@ -314,7 +314,7 @@ extern "C" fn smp_reap_worker(arg: usize) -> ! {
     let cr3 = hal::mmu::get_cr3() as usize & 0x000f_ffff_ffff_f000;
     assert_eq!(cr3, worker.root, "wrong address space on worker CPU");
 
-    assert!(hal::usercopy::safe_copy_to(
+    assert!(hal::usercopy::copy_to_user(
         worker.addr as *mut u8,
         &worker.marker,
         1,

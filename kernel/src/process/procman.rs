@@ -4,13 +4,11 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ptr::{
-    copy_nonoverlapping,
     null,
 };
 use core::sync::atomic::Ordering;
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_from;
 use vespertine_abi::op::ProcManOp;
 use vespertine_abi::protocol::{
     PacketFlags,
@@ -36,6 +34,7 @@ use crate::memory::PAGE_SIZE_4K;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::{encode_packet_header, encode_proc_info};
 use crate::object::mempool::MemPool;
 use crate::object::vfs::write_all_to_object;
 use crate::process::{
@@ -60,6 +59,18 @@ use crate::memory::vmo::AnonymousVmo;
 
 #[derive(Debug)]
 pub struct ProcessManager {}
+
+const CAPABILITY_GRANT_LEN: usize = size_of::<CapabilityGrant>();
+const _: () = assert!(CAPABILITY_GRANT_LEN == 24);
+
+/// For a kernel invocation, addr must identify a live readable buffer.
+unsafe fn copy_spawn_buffer(ctx: InvokeContext<'_>, addr: usize, len: usize) -> Result<Vec<u8>, InvocationError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len).map_err(|_| InvocationError::OutOfMemory)?;
+    bytes.resize(len, 0);
+    unsafe { ctx.read_buffer(addr, &mut bytes)? };
+    Ok(bytes)
+}
 
 #[async_trait]
 impl KernelObject for ProcessManager {
@@ -93,7 +104,7 @@ impl KernelObject for ProcessManager {
                 let new_proc_cwd = parent_proc.handles.read().resolve(cwd_handle, cwd_rights)?;
 
                 let grant_bytes = capabilities_len
-                    .checked_mul(size_of::<CapabilityGrant>())
+                    .checked_mul(CAPABILITY_GRANT_LEN)
                     .ok_or(InvocationError::InvalidArgument)?;
 
                 if grant_bytes.checked_add(args_buffer_len)
@@ -125,34 +136,14 @@ impl KernelObject for ProcessManager {
                 let mut child_capabilities = Vec::new();
                 child_capabilities.try_reserve_exact(capabilities_len).map_err(|_| InvocationError::OutOfMemory)?;
 
-                if capabilities_len > 0 {
-                    let mut parent_grants = Vec::new();
-                    parent_grants.try_reserve_exact(capabilities_len)
-                        .map_err(|_| InvocationError::OutOfMemory)?;
-                    parent_grants.resize(
-                        capabilities_len,
-                        CapabilityGrant {
-                            id: HandleID(0),
-                            rights: AccessRights::new(),
-                            capability: CapabilityID(0),
-                        },
-                    );
-
-                    if !safe_copy_from(
-                        parent_grants.as_mut_ptr().cast::<u8>(),
-                        capabilities_ptr as *const u8,
-                        grant_bytes,
-                    ) {
-                        return Err(InvocationError::InvalidPointer);
-                    }
-
-                    for grant in parent_grants {
-                        // ensure parent itself has the rights its trying to grant
-                        let obj = parent_proc.handles.read().resolve(grant.id, grant.rights)?;
-                        // insert into child with attenuated rights
-                        let chd = new_proc_table.insert(obj, grant.rights);
-                        child_capabilities.push(CapabilityGrant { id: chd, rights: grant.rights, capability: grant.capability });
-                    }
+                let parent_grants = unsafe { copy_spawn_buffer(ctx, capabilities_ptr, grant_bytes)? };
+                for grant in parent_grants.chunks_exact(CAPABILITY_GRANT_LEN) {
+                    let id = HandleID(usize::from_le_bytes(grant[..8].try_into().unwrap()));
+                    let rights = AccessRights(grant[8]);
+                    let capability = CapabilityID(usize::from_le_bytes(grant[16..24].try_into().unwrap()));
+                    let obj = parent_proc.handles.read().resolve(id, rights)?;
+                    let id = new_proc_table.insert(obj, rights);
+                    child_capabilities.push(CapabilityGrant { id, rights, capability });
                 }
 
                 // create the process
@@ -170,17 +161,10 @@ impl KernelObject for ProcessManager {
                 if name_len == 0 || name_len > PROC_NAME_LEN_MAX {
                     return Err(InvocationError::InvalidArgument);
                 }
-                let mut name_bytes = Vec::new();
-                if name_bytes.try_reserve_exact(name_len).is_err() {
-                    return Err(InvocationError::OutOfMemory);
-                }
-                name_bytes.resize(name_len, 0);
-
-                if !safe_copy_from(name_bytes.as_mut_ptr(), name_ptr as *const u8, name_len) {
-                    return Err(InvocationError::InvalidPointer);
-                }
-
+                let name_bytes = unsafe { copy_spawn_buffer(ctx, name_ptr, name_len)? };
                 let name_str = String::from_utf8(name_bytes).map_err(|_| InvocationError::InvalidArgument)?;
+                let args_buffer = unsafe { copy_spawn_buffer(ctx, args_buffer_ptr, args_buffer_len)? };
+                let argc = args_buffer.iter().filter(|&&b| b == 0).count();
 
                 // create the process
                 let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, name_str, child_credentials)?;
@@ -192,25 +176,6 @@ impl KernelObject for ProcessManager {
                         LoaderError::Terminating => InvocationError::Terminating,
                         _ => InvocationError::InvalidHandle,
                     })?;
-
-                let mut args_buffer = Vec::new();
-                args_buffer.try_reserve_exact(args_buffer_len).map_err(|_| InvocationError::OutOfMemory)?;
-                let mut argc = 0;
-
-                if args_buffer_len > 0 {
-                    args_buffer.resize(args_buffer_len, 0);
-                    let success = safe_copy_from(args_buffer.as_mut_ptr() as *mut u8, args_buffer_ptr as *const u8, args_buffer_len);
-                    if !success {
-                        return Err(InvocationError::InvalidPointer);
-                    }
-
-                    // count null terminators to determine argc
-                    for &b in &args_buffer {
-                        if b == 0 {
-                            argc += 1;
-                        }
-                    }
-                }
 
                 // stack building
                 let stack_size = 1024 * 1024; // 1 MB
@@ -301,16 +266,9 @@ impl KernelObject for ProcessManager {
                         };
 
                         let mut buffer = [0u8; size_of::<PacketHeader>() + size_of::<ProcInfo>()];
-                        let header_size = size_of::<PacketHeader>();
-                        let entry_size = size_of::<ProcInfo>();
-
-                        unsafe {
-                            let header_ptr = &header as *const _ as *const u8;
-                            let info_ptr = info as *const ProcInfo as *const u8;
-
-                            copy_nonoverlapping(header_ptr, buffer.as_mut_ptr(), header_size);
-                            copy_nonoverlapping(info_ptr, buffer.as_mut_ptr().add(header_size), entry_size);
-                        }
+                        let (header_bytes, payload_bytes) = buffer.split_at_mut(size_of::<PacketHeader>());
+                        header_bytes.copy_from_slice(&encode_packet_header(&header));
+                        payload_bytes.copy_from_slice(&encode_proc_info(info));
 
                         if write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await.is_err() {
                             return;
@@ -326,13 +284,7 @@ impl KernelObject for ProcessManager {
                         reserved: 0,
                     };
 
-                    let mut buffer = [0u8; size_of::<PacketHeader>()];
-
-                    unsafe {
-                        let header_ptr = &header as *const _ as *const u8;
-                        copy_nonoverlapping(header_ptr, buffer.as_mut_ptr(), size_of::<PacketHeader>());
-                    }
-
+                    let buffer = encode_packet_header(&header);
                     let _ = write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await;
                 });
 

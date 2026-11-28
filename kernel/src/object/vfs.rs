@@ -112,7 +112,7 @@ pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx:
     kernel_invoke(
         root,
         Invocation::Directory(DirectoryOp::Resolve { start, path_ptr: path.as_ptr() as usize, path_len: path.len(), rights }),
-        ctx,
+        ctx.with_kernel_buffers(),
     )
     .await
     .map(HandleID)
@@ -187,7 +187,7 @@ impl KernelObject for FileDescription {
                 let current = self.cursor.load(Ordering::SeqCst) as i64;
                 let file_size = if *whence == 2 {
                     let mut stat = MaybeUninit::<FileStat>::uninit();
-                    self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx).await?;
+                    self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers()).await?;
                     unsafe { stat.assume_init().size as i64 }
                 } else {
                     0

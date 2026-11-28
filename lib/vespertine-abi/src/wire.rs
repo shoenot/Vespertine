@@ -1,0 +1,268 @@
+use crate::{AccessRights, BrokerOp, CapabilityID, ChannelOp, ClockOp, DirectoryOp, FileOp, HandleID, Invocation, IoQueueOp, MemManOp, MemPoolOp, NotificationOp, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, WaitOp};
+
+pub const INVOCATION_WIRE_LEN: usize = 136;
+const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
+const BAD: SysError = SysError::InvalidArgument;
+
+fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], SysError> {
+    bytes.get(at..)
+        .and_then(|tail| tail.get(..N))
+        .and_then(|field| field.try_into().ok())
+        .ok_or(BAD)
+}
+
+fn u32_at(bytes: &[u8], at: usize) -> Result<u32, SysError> {
+    Ok(u32::from_le_bytes(read(bytes, at)?))
+}
+
+fn word(bytes: &[u8], at: usize) -> Result<usize, SysError> {
+    usize::try_from(u64::from_le_bytes(read(bytes, at)?)).map_err(|_| BAD)
+}
+
+fn byte(bytes: &[u8], at: usize) -> Result<u8, SysError> {
+    bytes.get(at).copied().ok_or(BAD)
+}
+
+fn bool_at(bytes: &[u8], at: usize) -> Result<bool, SysError> {
+    match byte(bytes, at)? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(BAD),
+    }
+}
+
+fn single_variant<T>(op: &[u8], decode_body: impl FnOnce(&[u8]) -> Result<T, SysError>) -> Result<T, SysError> {
+    if u32_at(op, 0)? != 0 { return Err(BAD) };
+    decode_body(op.get(8..).ok_or(BAD)?)
+}
+
+fn handle(b: &[u8], at: usize) -> Result<HandleID, SysError> {
+    Ok(HandleID(word(b, at)?))
+}
+
+fn rights(b: &[u8], at: usize) -> Result<AccessRights, SysError> {
+    Ok(AccessRights(byte(b, at)?))
+}
+
+
+/// decode an invocation copied into a local byte buffer by the dispatcher
+pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> {
+    let op = &bytes[8..];
+    Ok(match u32_at(bytes, 0)? {
+        0 => Invocation::Ping,
+        1 => Invocation::GetInfo,
+        2 => Invocation::Channel(decode_channel(op)?),
+        3 => Invocation::Directory(decode_directory(op)?),
+        4 => Invocation::File(decode_file(op)?),
+        5 => Invocation::Vmo(decode_vmo(op)?),
+        6 => Invocation::Proc(decode_proc(op)?),
+        7 => Invocation::Thread(match u32_at(op, 0)? {
+            0 => ThreadOp::Kill,
+            1 => ThreadOp::Join,
+            2 => ThreadOp::GetID,
+            _ => return Err(BAD),
+        }),
+        8 => Invocation::ProcessManager(decode_procman(op)?),
+        9 => Invocation::MemoryManager(single_variant(op, |b| {
+            Ok(MemManOp::CreatePool { limit: word(b, 0)? })
+        })?),
+        10 => Invocation::Broker(single_variant(op, |b| {
+            Ok(BrokerOp::Request { capability: CapabilityID(word(b, 0)?), requested_rights: rights(b, 8)? })
+        })?),
+        11 => Invocation::MemPool(decode_mempool(op)?),
+        12 => Invocation::Clock(decode_clock(op)?),
+        13 => Invocation::Socket(decode_socket(op)?),
+        14 => Invocation::Portal(decode_portal(op)?),
+        15 => Invocation::Wait(decode_wait(op)?),
+        16 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
+        17 => Invocation::IoQueue(single_variant(op, |b| {
+            Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? })
+        })?),
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
+    let body = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => SocketOp::Create {
+            sourceproc: HandleID(word(body, 0)?),
+            sinkproc: HandleID(word(body, 8)?),
+        },
+        1 => SocketOp::SetNB { nb: bool_at(body, 0)? },
+        2 => SocketOp::SetReadPolicy {
+            min: word(body, 0)?,
+            timeout_ds: word(body, 8)?,
+        },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_spawn(body: &[u8]) -> Result<ProcManOp, SysError> {
+    let credentials = match u32_at(body, 72)? {
+        0 => SpawnCredentials::Inherit,
+        1 => SpawnCredentials::User { user: UserID(u32_at(body, 76)?) },
+        _ => return Err(BAD),
+    };
+
+    Ok(ProcManOp::Spawn {
+        name_ptr: word(body, 0)?,
+        name_len: word(body, 8)?,
+        exec_handle: HandleID(word(body, 16)?),
+        root_handle: HandleID(word(body, 24)?),
+        root_rights: AccessRights(byte(body, 32)?),
+        cwd_handle: HandleID(word(body, 40)?),
+        cwd_rights: AccessRights(byte(body, 48)?),
+        source: HandleID(word(body, 56)?),
+        sink: HandleID(word(body, 64)?),
+        credentials,
+        capabilities_ptr: word(body, 80)?,
+        capabilities_len: word(body, 88)?,
+        args_buffer_ptr: word(body, 96)?,
+        args_buffer_len: word(body, 104)?,
+        start_suspended: bool_at(body, 112)?,
+    })
+}
+
+fn decode_signal(b: &[u8], at: usize) -> Result<Signal, SysError> {
+    let bits = u32_at(b, at)?;
+    if bits & !Signal::all().bits() != 0 { return Err(BAD) };
+    Ok(Signal(bits))
+}
+
+fn decode_channel(op: &[u8]) -> Result<ChannelOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => {
+            let len = byte(b, 64)?;
+            if len > 64 { return Err(BAD) };
+            ChannelOp::PushSmall { data: read(b, 0)?, len }
+        }
+        1 => ChannelOp::PushLarge {
+            vmo_handle: handle(b, 0)?, offset: word(b, 8)?, len: word(b, 16)?,
+        },
+        2 => ChannelOp::Pull { buffer_ptr: word(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => DirectoryOp::Link { name: word(b, 0)?, name_len: word(b, 8)?, handle_id: handle(b, 16)? },
+        1 => DirectoryOp::Unlink { name: word(b, 0)?, name_len: word(b, 8)? },
+        2 => DirectoryOp::Lookup { name: word(b, 0)?, name_len: word(b, 8)? },
+        3 => DirectoryOp::List { offset: word(b, 0)?, sink: handle(b, 8)? },
+        4 => DirectoryOp::CreateFile { name: word(b, 0)?, name_len: word(b, 8)? },
+        5 => DirectoryOp::CreateDir { name: word(b, 0)?, name_len: word(b, 8)? },
+        6 => DirectoryOp::Resolve {
+            start: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, rights: rights(b, 24)?,
+        },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => FileOp::Read { offset: word(b, 0)?, buffer_ptr: word(b, 8)?, len: word(b, 16)? },
+        1 => FileOp::Write { offset: word(b, 0)?, buffer_ptr: word(b, 8)?, len: word(b, 16)? },
+        2 => FileOp::Stat { stat_ptr: word(b, 0)? },
+        3 => FileOp::GetVmo,
+        4 => FileOp::Seek { offset: i64::from_le_bytes(read(b, 0)?), whence: u32_at(b, 8)? },
+        5 => FileOp::Truncate { size: word(b, 0)? },
+        6 => FileOp::GetPrivateVmo { offset: word(b, 0)?, len: word(b, 8)? },
+        7 => FileOp::Sync,
+        8 => FileOp::SubmitReadAt {
+            queue: handle(b, 0)?, file_offset: word(b, 8)?, buffer: handle(b, 16)?,
+            buffer_offset: word(b, 24)?, len: word(b, 32)?, cookie: word(b, 40)?,
+        },
+        9 => FileOp::SubmitWriteAt {
+            queue: handle(b, 0)?, file_offset: word(b, 8)?, buffer: handle(b, 16)?,
+            buffer_offset: word(b, 24)?, len: word(b, 32)?, cookie: word(b, 40)?,
+        },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_vmo(op: &[u8]) -> Result<VmoOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => VmoOp::GetPage { offset: word(b, 0)? },
+        1 => VmoOp::Resize { new_size: word(b, 0)? },
+        2 => VmoOp::Clone { offset: word(b, 0)?, len: word(b, 8)? },
+        3 => VmoOp::MapIntoProc { vaddr: word(b, 0)?, len: word(b, 8)?, vm_flags: word(b, 16)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => ProcOp::Resume,
+        1 => ProcOp::Terminate { reason: u32_at(b, 0)? },
+        2 => ProcOp::GetInfo { info_ptr: word(b, 0)? },
+        3 => ProcOp::SpawnThread {
+            entry: word(b, 0)?, arg: word(b, 8)?, stack_size: word(b, 16)?, priority: byte(b, 24)?,
+        },
+        4 => ProcOp::InsertHandle { source_handle: handle(b, 0)?, rights: rights(b, 8)? },
+        5 => ProcOp::SetFsBase { fs_base: word(b, 0)? },
+        6 => ProcOp::Unmap { vaddr: word(b, 0)?, len: word(b, 8)? },
+        7 => ProcOp::Mprotect { vaddr: word(b, 0)?, len: word(b, 8)?, prot: word(b, 16)? },
+        8 => ProcOp::SendSignal { code: u32_at(b, 0)? },
+        9 => ProcOp::ClaimNotifications,
+        10 => ProcOp::Exit { code: u32_at(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_procman(op: &[u8]) -> Result<ProcManOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    match u32_at(op, 0)? {
+        0 => decode_spawn(b),
+        1 => Ok(ProcManOp::List { offset: word(b, 0)?, sink: handle(b, 8)? }),
+        2 => Ok(ProcManOp::Open { pid: word(b, 0)?, rights: rights(b, 8)? }),
+        _ => Err(BAD),
+    }
+}
+
+fn decode_mempool(op: &[u8]) -> Result<MemPoolOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => MemPoolOp::AllocateVmo { size: word(b, 0)? },
+        1 => MemPoolOp::CreateSubPool { limit: word(b, 0)? },
+        2 => MemPoolOp::RequestExpansion { additional_bytes: word(b, 0)? },
+        3 => MemPoolOp::CreateIoQueue { entries: word(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_clock(op: &[u8]) -> Result<ClockOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => ClockOp::GetTimestamp { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
+        1 => ClockOp::Sleep { ns: word(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_portal(op: &[u8]) -> Result<PortalOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => PortalOp::Create { capability: CapabilityID(word(b, 0)?), max_rights: rights(b, 8)? },
+        1 => PortalOp::Offer { handle: handle(b, 0)?, max_rights: rights(b, 8)? },
+        2 => PortalOp::Accept { offer_id: word(b, 0)?, requested_rights: rights(b, 8)? },
+        3 => PortalOp::Revoke { offer_id: word(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_wait(op: &[u8]) -> Result<WaitOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => WaitOp::One(decode_signal(b, 0)?),
+        1 => WaitOp::Many { items_ptr: word(b, 0)?, count: word(b, 8)? },
+        2 => WaitOp::ManyTimed { items_ptr: word(b, 0)?, count: word(b, 8)?, timeout_ns: word(b, 16)? },
+        _ => return Err(BAD),
+    })
+}

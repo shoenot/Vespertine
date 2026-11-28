@@ -1,5 +1,3 @@
-use core::ptr::copy_nonoverlapping;
-
 use crate::interrupts::TrapFrame;
 
 pub const KERNEL_BASE: usize = 0xFFFF_8000_0000_0000;
@@ -21,9 +19,6 @@ unsafe extern "C" {
 }
 
 #[inline]
-fn is_kernel_address(addr: usize) -> bool { addr >= KERNEL_BASE }
-
-#[inline]
 pub fn copy_from_user(dst: *mut u8, src: *const u8, len: usize) -> bool { unsafe { arch_copy_from_user(dst, src, len) } }
 
 #[inline]
@@ -43,30 +38,6 @@ pub unsafe fn copy_mapped_bytes(src: *const u8, dst: *mut u8, count: usize) {
     }
 }
 
-pub fn safe_copy_from(dst: *mut u8, src: *const u8, len: usize) -> bool {
-    if is_kernel_address(src as usize) {
-        unsafe {
-            copy_nonoverlapping(src, dst, len);
-        }
-
-        true
-    } else {
-        copy_from_user(dst, src, len)
-    }
-}
-
-pub fn safe_copy_to(dst: *mut u8, src: *const u8, len: usize) -> bool {
-    if is_kernel_address(dst as usize) {
-        unsafe {
-            copy_nonoverlapping(src, dst, len);
-        }
-
-        true
-    } else {
-        copy_to_user(dst, src, len)
-    }
-}
-
 pub fn load_user_u32_nofault(addr: usize) -> Option<u32> {
     if addr == 0 || addr % 4 != 0 || addr.checked_add(3)? >= USER_SPACE_LIMIT { return None };
 
@@ -82,4 +53,8 @@ pub fn fixup_nofault_user_access(frame: &mut TrapFrame) -> bool {
 
     frame.instruction_pointer = core::ptr::addr_of!(user_u32_nofault_recover) as u64;
     true
+}
+
+pub fn valid_user_range(addr: usize, len: usize) -> bool {
+    len == 0 || (addr != 0 && addr.checked_add(len).is_some_and(|end| end <= USER_SPACE_LIMIT))
 }

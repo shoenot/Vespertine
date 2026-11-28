@@ -19,7 +19,9 @@ use hal::io::{
     inb,
     outb,
 };
-use crate::executor::syscall_bridge::handle_sys_invoke;
+use crate::executor::syscall_bridge::{block_on, handle_sys_invoke};
+use crate::object::invoke::InvokeContext;
+use crate::object::vfs::kernel_invoke;
 use crate::sync::Semaphore;
 use crate::util::bitwise::{
     set_bit,
@@ -152,7 +154,7 @@ pub extern "C" fn kbd_processor_thread(chan_handle_id: usize) -> ! {
         if event_count > 0 {
             let byte_len = event_count * core::mem::size_of::<KeyEvent>();
             let write_op = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: events.as_ptr() as usize, len: byte_len });
-            let _ = handle_sys_invoke(chan_handle, write_op);
+            let _ = block_on(kernel_invoke(chan_handle, write_op, InvokeContext::kernel()));
         }
     }
 }

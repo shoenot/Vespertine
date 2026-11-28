@@ -9,6 +9,7 @@ use core::sync::atomic::{
 
 use super::priority::ThreadPriority;
 use crate::executor::waiter::{TerminationToken, wake_all};
+use crate::memory::vmm::ManagedUserStack;
 use crate::process::thread_object::ThreadObject;
 use crate::process::{
     Process,
@@ -62,12 +63,14 @@ pub struct Thread {
     pub stack_ptr: usize,
     pub stack_base: usize,
     pub stack_size: usize,
+    pub managed_user_stack: Option<ManagedUserStack>,
     pub extended_context: *mut u8,
     pub fs_base: usize,
 
     pub assigned_core: AtomicUsize,
     pub migration_disabled: AtomicBool,
     pub block_state: TicketLock<Option<Arc<ThreadWakeRegistration>>>,
+    pub exit_code: u32,
 
     pub wake_target: Arc<WakeTarget>,
     pub reap_pins: AtomicUsize,
@@ -106,12 +109,14 @@ impl Thread {
             ptr::write(&mut self.stack_ptr, stack_ptr);
             ptr::write(&mut self.stack_base, stack_base);
             ptr::write(&mut self.stack_size, stack_size);
+            ptr::write(&mut self.managed_user_stack, None);
             ptr::write(&mut self.extended_context, fpu_ptr);
             ptr::write(&mut self.fs_base, 0);
 
             ptr::write(&mut self.assigned_core, AtomicUsize::new(assigned_core));
             ptr::write(&mut self.migration_disabled, AtomicBool::new(false));
             ptr::write(&mut self.block_state, TicketLock::new(None));
+            ptr::write(&mut self.exit_code, 0);
 
             ptr::write(&mut self.wake_target, WakeTarget::new(thread_ptr));
             ptr::write(&mut self.reap_pins, AtomicUsize::new(0));

@@ -6,19 +6,11 @@ use alloc::string::{
 };
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use alloc::{
-    slice,
-    str,
-};
+use core::str;
 use core::borrow::Borrow;
 use core::cmp;
-use core::ptr::copy_nonoverlapping;
 
 use async_trait::async_trait;
-use hal::usercopy::{
-    safe_copy_from,
-    safe_copy_to,
-};
 use vespertine_abi::op::{
     DirectoryOp,
     FileOp,
@@ -40,6 +32,7 @@ use vespertine_abi::{
 
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::{encode_file_stat, encode_packet_header};
 use crate::object::obj::{
     KernelDirectory,
     KernelObject,
@@ -74,21 +67,15 @@ impl PartialOrd<str> for Filename {
 }
 
 impl Filename {
-    pub fn new(ptr: *const u8, len: usize) -> Result<Self, InvocationError> {
+    /// Kernel callers must provide a live readable buffer.
+    pub unsafe fn from_buffer(ctx: InvokeContext<'_>, ptr: usize, len: usize) -> Result<Self, InvocationError> {
         if len > FILENAME_LEN_MAX {
             return Err(InvocationError::NameTooLong);
-        };
-        let mut filename = [0u8; 255];
-        let filename_ptr = filename.as_mut_ptr();
-
-        let name_str = unsafe {
-            if !safe_copy_from(filename_ptr, ptr, len) {
-                return Err(InvocationError::InvalidPointer);
-            }
-            let name_bytes = slice::from_raw_parts(filename_ptr, len);
-            str::from_utf8(name_bytes)?
-        };
-        Ok(Self { name: Box::from(name_str) })
+        }
+        let mut filename = [0u8; FILENAME_LEN_MAX];
+        let name_bytes = &mut filename[..len];
+        unsafe { ctx.read_buffer(ptr, name_bytes)? };
+        Ok(Self { name: Box::from(str::from_utf8(name_bytes)?) })
     }
 }
 
@@ -109,12 +96,12 @@ fn register_lookup_result(object: Arc<dyn KernelObject>) -> Result<usize, Invoca
 
 #[async_trait]
 impl KernelObject for Directory {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Directory(DirectoryOp::Link { name, name_len, handle_id }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
 
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let object = {
                     let handles = proc.handles.read();
@@ -125,12 +112,12 @@ impl KernelObject for Directory {
                 Ok(0)
             }
             Invocation::Directory(DirectoryOp::Unlink { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 KernelDirectory::unlink_child(self, &filename.name).await?;
                 Ok(0)
             }
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let object = KernelDirectory::lookup_child(self, &filename.name).await?;
                 register_lookup_result(object)
             }
@@ -155,9 +142,7 @@ impl KernelObject for Directory {
                     ctime_nsec: 0,
                 };
 
-                if !safe_copy_to(stat_ptr as *mut u8, &stat as *const _ as *const u8, size_of::<FileStat>()) {
-                    return Err(InvocationError::InvalidPointer);
-                }
+                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
                 Ok(0)
             }
             _ => Err(InvocationError::UnsupportedOperation),
@@ -240,14 +225,11 @@ impl Directory {
                 };
 
                 let mut buffer = [0u8; size_of::<PacketHeader>() + size_of::<AbiDirEntry>()];
-                let header_size = size_of::<PacketHeader>();
-                let entry_size = size_of::<AbiDirEntry>();
-                unsafe {
-                    let header_ptr = &header as *const _ as *const u8;
-                    let entry_ptr = &entry as *const _ as *const u8;
-                    copy_nonoverlapping(header_ptr, buffer.as_mut_ptr(), header_size);
-                    copy_nonoverlapping(entry_ptr, buffer.as_mut_ptr().add(header_size), entry_size);
-                }
+                let (header_bytes, entry_bytes) = buffer.split_at_mut(size_of::<PacketHeader>());
+                header_bytes.copy_from_slice(&encode_packet_header(&header));
+                entry_bytes[0] = entry.entry_type;
+                entry_bytes[1] = entry.name_len;
+                entry_bytes[2..].copy_from_slice(&entry.name);
 
                 if write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await.is_err() {
                     break;

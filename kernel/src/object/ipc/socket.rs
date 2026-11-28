@@ -16,10 +16,6 @@ use core::task::{
 };
 
 use async_trait::async_trait;
-use hal::usercopy::{
-    safe_copy_from,
-    safe_copy_to,
-};
 use vespertine_abi::op::{
     FileOp,
     SocketOp,
@@ -172,6 +168,7 @@ impl SocketBus {
 
 struct SocketReadFuture<'a> {
     endpoint: &'a SocketEndpoint,
+    ctx: InvokeContext<'a>,
     buffer_ptr: usize,
     len: usize,
     requested_min: usize,
@@ -182,10 +179,10 @@ struct SocketReadFuture<'a> {
 }
 
 impl<'a> SocketReadFuture<'a> {
-    fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, requested_min: usize, timeout_ds: usize) -> Self {
+    fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, requested_min: usize, timeout_ds: usize, ctx: InvokeContext<'a>) -> Self {
         let timeout_ms = timeout_ds.saturating_mul(100);
         let timer = if requested_min == 0 && timeout_ms > 0 { Some(Box::pin(sleep_async(timeout_ms))) } else { None };
-        Self { endpoint, buffer_ptr, len, requested_min, timeout_ms, timer, last_available: 0, waiter: AsyncWaiter::new() }
+        Self { endpoint, ctx, buffer_ptr, len, requested_min, timeout_ms, timer, last_available: 0, waiter: AsyncWaiter::new() }
     }
 }
 
@@ -224,15 +221,15 @@ impl Future for SocketReadFuture<'_> {
             }
             temp.resize(count, 0);
 
+            if let Err(error) = this.ctx.validate_buffer(this.buffer_ptr, count) {
+                return Poll::Ready(Err(error));
+            }
             inner.buffer.pop_slice(&mut temp);
             drop(inner);
 
-            if !safe_copy_to(this.buffer_ptr as *mut u8, temp.as_ptr(), count) {
-                return Poll::Ready(Err(InvocationError::InvalidPointer));
-            }
-
+            let result = unsafe { this.ctx.write_buffer(this.buffer_ptr, &temp) };
             this.endpoint.read_bus.notify_writable();
-            return Poll::Ready(Ok(count));
+            return Poll::Ready(result.map(|()| count));
         }
 
         inner.read_waiters.register(&this.waiter, cx.waker());
@@ -253,14 +250,15 @@ impl Future for SocketReadFuture<'_> {
                     return Poll::Ready(Err(InvocationError::OutOfMemory));
                 }
                 temp.resize(count, 0);
+                if let Err(error) = this.ctx.validate_buffer(this.buffer_ptr, count) {
+                    return Poll::Ready(Err(error));
+                }
                 inner.buffer.pop_slice(&mut temp);
                 drop(inner);
 
-                if !safe_copy_to(this.buffer_ptr as *mut u8, temp.as_ptr(), count) {
-                    return Poll::Ready(Err(InvocationError::InvalidPointer));
-                }
+                let result = unsafe { this.ctx.write_buffer(this.buffer_ptr, &temp) };
                 this.endpoint.read_bus.notify_writable();
-                return Poll::Ready(Ok(count));
+                return Poll::Ready(result.map(|()| count));
             }
         }
 
@@ -269,8 +267,16 @@ impl Future for SocketReadFuture<'_> {
 }
 
 impl<'a> SocketWriteFuture<'a> {
-    fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize) -> Self {
-        Self { endpoint, buffer_ptr, len, waiter: AsyncWaiter::new() }
+    fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, ctx: InvokeContext<'a>) -> Self {
+        Self { endpoint, ctx, buffer_ptr, len, waiter: AsyncWaiter::new() }
+    }
+
+    fn wait_for_space(&self, inner: &mut SocketBusInner, cx: &Context<'_>) -> Poll<Result<usize, InvocationError>> {
+        if self.endpoint.is_nb.load(Ordering::Acquire) {
+            return Poll::Ready(Err(InvocationError::WouldBlock));
+        }
+        inner.write_waiters.register(&self.waiter, cx.waker());
+        Poll::Pending
     }
 }
 
@@ -284,21 +290,17 @@ impl Future for SocketWriteFuture<'_> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
 
-        if this.endpoint.write_bus.is_closed.load(Ordering::Acquire) {
+        let bus = &this.endpoint.write_bus;
+        let mut inner = bus.inner.lock();
+        if inner.reader_closed || bus.is_closed.load(Ordering::Acquire) {
             return Poll::Ready(Err(InvocationError::UnsupportedOperation));
         }
 
-        let mut inner = this.endpoint.write_bus.inner.lock();
         let count = min(this.len, inner.buffer.available_space());
-
         if count == 0 {
-            if this.endpoint.is_nb.load(Ordering::Acquire) {
-                return Poll::Ready(Err(InvocationError::WouldBlock));
-            }
-
-            inner.write_waiters.register(&this.waiter, cx.waker());
-            return Poll::Pending;
+            return this.wait_for_space(&mut inner, cx);
         }
+        drop(inner);
 
         let mut temp = Vec::new();
         if temp.try_reserve_exact(count).is_err() {
@@ -306,11 +308,19 @@ impl Future for SocketWriteFuture<'_> {
         }
         temp.resize(count, 0);
 
-        if !safe_copy_from(temp.as_mut_ptr(), this.buffer_ptr as *const u8, count) {
-            return Poll::Ready(Err(InvocationError::InvalidPointer));
+        if let Err(error) = unsafe { this.ctx.read_buffer(this.buffer_ptr, &mut temp) } {
+            return Poll::Ready(Err(error));
         }
 
+        // A user copy may fault and other writers may use the space meanwhile.
+        let mut inner = bus.inner.lock();
+        if bus.is_closed.load(Ordering::Acquire) {
+            return Poll::Ready(Err(InvocationError::UnsupportedOperation));
+        }
         let written = inner.buffer.push_slice(&temp);
+        if written == 0 {
+            return this.wait_for_space(&mut inner, cx);
+        }
         drop(inner);
 
         this.endpoint.write_bus.notify_readable();
@@ -321,6 +331,7 @@ impl Future for SocketWriteFuture<'_> {
 
 struct SocketWriteFuture<'a> {
     endpoint: &'a SocketEndpoint,
+    ctx: InvokeContext<'a>,
     buffer_ptr: usize,
     len: usize,
     waiter: Arc<AsyncWaiter>,
@@ -390,14 +401,14 @@ impl KernelObject for SocketEndpoint {
                 }
                 let requested_min = min(self.read_bus.read_min.load(Ordering::Acquire), len);
                 let timeout_ds = self.read_bus.read_timeout_ds.load(Ordering::Acquire);
-                ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, requested_min, timeout_ds)).await
+                ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, requested_min, timeout_ds, ctx)).await
             }
             Invocation::File(FileOp::Write { buffer_ptr, len, .. }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 if len == 0 {
                     return Ok(0);
                 }
-                ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len)).await
+                ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len, ctx)).await
             }
             Invocation::Socket(SocketOp::SetNB { nb }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
@@ -477,7 +488,7 @@ impl SocketEndpoint {
         }
         {
             let inner = self.write_bus.inner.lock();
-            if !inner.buffer.is_full() && !self.write_bus.is_closed.load(Ordering::Acquire) {
+            if !inner.buffer.is_full() && !inner.reader_closed && !self.write_bus.is_closed.load(Ordering::Acquire) {
                 signals = signals | Signal::WRITABLE;
             }
         }

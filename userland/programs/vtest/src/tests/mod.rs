@@ -1,9 +1,18 @@
 mod asyncio;
 pub use asyncio::*;
+
+mod timed_wait;
+pub use timed_wait::*;
+
+mod threads;
+pub use threads::*;
+
 use vstd::Error;
 
 pub fn run_all() -> Result<(), Error> {
     asyncio::async_write_read()?;
+    threads::thread_tests()?;
+    timed_wait::timed_wait_test()?;
     Ok(())
 }
 
@@ -15,4 +24,26 @@ pub fn interrupt_probe() -> Result<(), Error> {
     let mut byte = [0];
     Socket::borrow_handle(env::source()).read_exact(&mut byte)?;
     Err(Error::unknown("interrupt probe received unexpected input".into()))
+}
+
+
+#[cfg(feature = "host-diagnostics")]
+pub fn keyboard_probe() -> Result<(), Error> {
+    use vespertine_abi::key::{KeyCode, KeyEvent, KeyState};
+    use vstd::{Read, Write, env, socket::Socket};
+
+    let keyboard = Socket::borrow_handle(env::source());
+    Socket::borrow_handle(env::sink()).write_all(b"R")?;
+
+    let mut raw = [0; size_of::<KeyEvent>()];
+    for (state, character) in [(KeyState::Pressed, 'a'), (KeyState::Released, '\0')] {
+        keyboard.read_exact(&mut raw)?;
+        let code_offset = core::mem::offset_of!(KeyEvent, code);
+        let state_offset = core::mem::offset_of!(KeyEvent, state);
+        let unicode_offset = core::mem::offset_of!(KeyEvent, unicode);
+        assert_eq!(&raw[code_offset..][..2], &(KeyCode::A as u16).to_ne_bytes());
+        assert_eq!(raw[state_offset], state as u8);
+        assert_eq!(&raw[unicode_offset..][..4], &(character as u32).to_ne_bytes());
+    }
+    Ok(())
 }

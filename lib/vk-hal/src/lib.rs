@@ -54,6 +54,7 @@ pub mod context {
         init_thread_stack,
         switch_from_bootstrap,
         switch_threads,
+        user_thread_entry_stack_pointer,
         ContextError,
     };
 }

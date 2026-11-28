@@ -74,13 +74,14 @@ pub enum ProcOp {
     Resume,
     Terminate { reason: u32 },
     GetInfo { info_ptr: usize },
-    SpawnThread { entry: usize, stack_top: usize, arg: usize, priority: u8 },
+    SpawnThread { entry: usize, arg: usize, stack_size: usize, priority: u8 },
     InsertHandle { source_handle: HandleID, rights: AccessRights },
     SetFsBase { fs_base: usize },
     Unmap { vaddr: usize, len: usize },
     Mprotect { vaddr: usize, len: usize, prot: usize },
     SendSignal { code: u32 },
     ClaimNotifications,
+    Exit { code: u32 },
 }
 
 #[repr(C)]
@@ -154,6 +155,7 @@ pub enum ClockOp {
 pub enum WaitOp {
     One(Signal),
     Many { items_ptr: usize, count: usize },
+    ManyTimed { items_ptr: usize, count: usize, timeout_ns: usize },
 }
 
 #[repr(C)]

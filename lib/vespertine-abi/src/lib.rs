@@ -42,6 +42,9 @@ pub use log::LogLevel;
 mod io;
 pub use io::IoCompletion;
 
+mod wire;
+pub use wire::*;
+
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HandleID(pub usize);

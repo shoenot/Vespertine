@@ -20,6 +20,7 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
             unsafe {
                 let target = &(*zombie).wake_target;
                 target.detach();
+                if let Some(object) = (*zombie).handle.as_ref() { object.detach() };
             }
 
             if unsafe { (*zombie).reap_pins.load(Ordering::Acquire) } != 0 {
@@ -29,6 +30,25 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
                 #[cfg(feature = "diagnostics")]
                 crate::tests::note_thread_reap_deferred(tid);
                 continue
+            }
+
+            let cleanup = unsafe {
+                let thread = &*zombie;
+                if let Some(stack) = thread.managed_user_stack.as_ref() {
+                    let mut slot = thread.process.vmm.write();
+                    match slot.as_mut() {
+                        Some(vmm) => vmm.release_managed_stack(stack),
+                        None => Ok(())
+                    }
+                } else {
+                    Ok(())
+                }
+            };
+
+            if let Err(e) = cleanup {
+                let _ = e;
+                GRAVEYARD.lock().push(zombie);
+                continue;
             }
 
             reap_thread(zombie);
@@ -44,9 +64,6 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
 
 fn reap_thread(thread: *mut Thread) {
     unsafe {
-        if let Some(handle) = (*thread).handle.as_ref() {
-            handle.detach();
-        }
         // bootstrap thread (stack base is 0) so cannot be free by the standard heap
         #[cfg(feature = "diagnostics")]
         let tid = (*thread).thread_id;
@@ -63,12 +80,16 @@ fn reap_thread(thread: *mut Thread) {
         let stack_layout = Layout::from_size_align(stack_size, 4096).expect("invalid thread stack layout");
         dealloc(stack_base, stack_layout);
 
+        let exit_code = (*thread).exit_code;
+        let object = (*thread).handle.take();
+
         deallocate_extended_context(extended_context).expect("failed to deallocate thread extended context");
         drop_in_place(thread);
-
         let tcb_layout = Layout::new::<Thread>();
         dealloc(thread as *mut u8, tcb_layout);
         proc.finish_thread_reap();
+
+        if let Some(object) = object { object.publish_reaped(exit_code); }
         #[cfg(feature = "diagnostics")]
         crate::tests::note_thread_reaped(tid);
     }

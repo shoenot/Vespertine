@@ -80,19 +80,19 @@ pub fn launch_base(base: BaseNode, context: &ShellContext) -> ShellResult {
         }
     }
     let mut adapter_failure = None;
-    for adapter in run.adapter_threads {
-        while !adapter.thread.is_done() {
-            sys_yield();
-        }
+    for Adapter { producer, thread, result } in run.adapter_threads {
+        let outcome = match thread.join() {
+            Ok(0) => result.lock().take().unwrap_or_else(|| {
+                Err(Error::unknown("pipeline adapter completed without a result".into()))
+            }),
+            Ok(code) => Err(Error::unknown(format!("pipeline adapter exited with status {code}"))),
+            Err(error) => Err(Error::from(error).context("cannot join pipeline adapter")),
+        };
 
-        let outcome = adapter.result.lock().take().unwrap_or_else(|| {
-            Err(Error::unknown("pipeline adapter completed without a result".into()))
-        });
-
-        if let Err(e) = outcome {
-            if adapter_failure.is_none() {
-                adapter_failure = Some(ShellResult::from_render_error(&adapter.producer, e));
-            }
+        if let Err(error) = outcome {
+            adapter_failure.get_or_insert_with(|| {
+                ShellResult::from_render_error(&producer, error)
+            });
         }
     }
 

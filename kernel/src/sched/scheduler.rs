@@ -473,6 +473,7 @@ fn retire_queued_thread(thread: *mut Thread, exit_code: u32) -> bool {
             return false;
         }
 
+        (*thread).exit_code = exit_code;
         (*thread).set_state(ThreadState::Terminated);
         GRAVEYARD.lock().push(thread);
 
@@ -495,6 +496,7 @@ fn retire_current_thread(thread: *mut Thread, exit_code: u32) -> bool {
             return false;
         }
 
+        (*thread).exit_code = exit_code;
         (*thread).set_state(ThreadState::Terminated);
 
         true

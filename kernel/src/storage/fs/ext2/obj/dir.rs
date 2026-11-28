@@ -6,7 +6,6 @@ use core::{ptr, slice, str};
 use core::ptr::copy_nonoverlapping;
 
 use async_trait::async_trait;
-use hal::usercopy::safe_copy_to;
 use vespertine_abi::protocol::{
     AbiDirEntry,
     DirEntryType,
@@ -27,6 +26,7 @@ use vespertine_abi::{
 use super::file::Ext2File;
 use crate::klogln;
 use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::output::encode_file_stat;
 use crate::object::fs::directory::{
     FILENAME_LEN_MAX,
     Filename,
@@ -67,10 +67,10 @@ impl KernelObject for Ext2Directory {
 
     fn as_directory(&self) -> Option<&dyn KernelDirectory> { Some(self) }
 
-    async fn invoke(&self, invocation: Invocation, _calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let object = KernelDirectory::lookup_child(self, &filename.name).await?;
 
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -79,7 +79,7 @@ impl KernelObject for Ext2Directory {
                 Ok(handle.0)
             }
             Invocation::File(FileOp::Stat { stat_ptr }) => {
-                let inode = self.inode_data.read();
+                let inode = *self.inode_data.read();
 
                 let stat = FileStat {
                     object_type: ObjectType::Directory as u32,
@@ -100,9 +100,7 @@ impl KernelObject for Ext2Directory {
                     ctime_nsec: 0,
                 };
 
-                if !safe_copy_to(stat_ptr as *mut u8, &stat as *const _ as *const u8, size_of::<FileStat>()) {
-                    return Err(InvocationError::InvalidPointer);
-                }
+                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
 
                 Ok(0)
             }
@@ -164,19 +162,19 @@ impl KernelObject for Ext2Directory {
             Invocation::Directory(DirectoryOp::Link { .. }) => Err(InvocationError::UnsupportedOperation),
 
             Invocation::Directory(DirectoryOp::Unlink { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 KernelDirectory::unlink_child(self, &filename.name).await?;
                 Ok(0)
             }
             Invocation::Directory(DirectoryOp::CreateFile { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let owner = current_process().ok_or(InvocationError::InvalidHandle)?.credentials.user();
                 let object = KernelDirectory::create_child_file(self, &filename.name, owner).await?;
                 register_created_object(object)
             }
 
             Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => {
-                let filename = Filename::new(name as *const u8, name_len)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let owner = current_process().ok_or(InvocationError::InvalidHandle)?.credentials.user();
                 let object = KernelDirectory::create_child_dir(self, &filename.name, owner).await?;
                 register_created_object(object)

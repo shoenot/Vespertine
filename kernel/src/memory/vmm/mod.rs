@@ -4,7 +4,7 @@ mod transaction;
 use core::fmt::Debug;
 
 use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
-use crate::memory::{ALLOCATOR, FaultError, Frame4K, PageSize, shootdown::shootdown, vmm::transaction::PagerOp, vmo::MappingPage};
+use crate::memory::{ALLOCATOR, FaultError, Frame4K, PageSize, shootdown::shootdown, vmm::transaction::PagerOp, vmo::{MappingPage, PagedBackingStore}};
 pub use types::*;
 pub use accounting::*;
 
@@ -75,6 +75,13 @@ impl Vma {
 struct PagerState {
     pager: Pager,
     owned_pages: BTreeMap<usize, Arc<Frame4K>>,
+}
+
+#[derive(Debug)]
+pub struct ManagedUserStack {
+    pub base: usize,
+    pub len: usize,
+    pub backing: Arc<dyn PagedBackingStore>,
 }
 
 pub struct VirtMemManager {
@@ -696,6 +703,68 @@ impl VirtMemManager {
     pub fn refresh_kernel_mappings(&self, kernel_root: usize) { self.pager.lock().pager.sync_kernel_mappings(PhysAddr(kernel_root)); }
 
     pub fn validate(&self) -> bool { self.vmas.validate() }
+
+    pub fn reserve_thread_stack(&mut self, usable: usize, backing: Arc<dyn PagedBackingStore>) -> Result<ManagedUserStack, VmError> {
+        let page = PageSize::Size4K.bytes();
+        let len = usable.checked_add(page).ok_or(VmError::Overflow)?;
+        let base = self.vmas.find_gap(len, page, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?
+            .ok_or(VmError::OutOfMemory)?;
+        let inner = base + page;
+
+        let mut tx = VmaTransaction::new();
+        tx.insert(base, inner, Vma::new(VmOptions::guard(), VmaBacking::Vmo(Arc::clone(&backing)), 0));
+        tx.insert(inner, base + len, Vma::new(VmOptions::user_rw(), VmaBacking::Vmo(Arc::clone(&backing)), page));
+        tx.add_reserved(len)?;
+        tx.add_committed(len)?;
+        self.apply_transaction(tx)?;
+
+        Ok(ManagedUserStack { base, len, backing })
+    }
+
+    pub fn rollback_fresh_stack(&mut self, stack: &ManagedUserStack) {
+        let usable_start = stack.base + PageSize::Size4K.bytes();
+        let end = stack.base + stack.len;
+        let spans = [(stack.base, usable_start), (usable_start, end)];
+
+        for (start, stop) in spans {
+            let entry = self.vmas.get_by_start(start).expect("fresh stack VMA missing");
+            assert_eq!(entry.end, stop);
+            assert!(matches!(&entry.value.backing, VmaBacking::Vmo(backing) if Arc::ptr_eq(backing, &stack.backing)));
+        }
+
+        for (start, stop) in spans {
+            self.vmas.remove_exact(start, stop).expect("fresh stack VMA changed");
+        }
+
+        self.accounting.sub_reserved(stack.len);
+        self.accounting.sub_committed(stack.len);
+    }
+
+    #[cfg(feature = "host-diagnostics")]
+    pub(crate) fn diagnostic_stack_layout(&self) -> (usize, usize) {
+        let mut mappings = 0;
+        let mut guards = 0;
+        self.vmas.for_each(|entry| {
+            mappings += 1;
+            if entry.value.permissions == VmPermissions::GUARD {
+                guards += 1;
+            }
+        });
+        (mappings, guards)
+    }
+
+    pub fn release_managed_stack(&mut self, stack: &ManagedUserStack) -> Result<(), VmError> {
+        let end = stack.base + stack.len;
+        for segment in collect_overlapping_vmas_from(&self.vmas, stack.base, end) {
+            let VmaBacking::Vmo(backing) = &segment.vma.backing else { continue };
+            if Arc::ptr_eq(backing, &stack.backing) {
+                let start = segment.start.max(stack.base);
+                let stop = segment.end.min(end);
+                self.unmap_range(start, stop - start)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Drop for VirtMemManager {

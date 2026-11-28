@@ -23,7 +23,7 @@ impl Foreground {
             if let Err(e) = worker.forward_interrupts() {
                 println!("dusk: interrupt worker stopped: {e}");
             }
-        })?;
+        })?.detach();
 
         Ok(foreground)
     }

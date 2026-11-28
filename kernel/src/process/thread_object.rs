@@ -1,19 +1,20 @@
+use core::task::Waker;
+
 use alloc::boxed::Box;
 
 use alloc::sync::Arc;
 use async_trait::async_trait;
 use hal::ipi::send_reschedule_ipi;
 use vespertine_abi::{
-    AccessRights,
-    Invocation,
-    ThreadOp,
+    AccessRights, Invocation, Signal, ThreadOp, WaitOp
 };
 
-use crate::cpu::current_core_id;
+use crate::cpu::{current_core_id, current_core_mut};
+use crate::executor::waiter::{AsyncWaiter, WaiterList, wake_all};
 use crate::klogln;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::obj::KernelObject;
+use crate::object::obj::{KernelObject, ObjectWaitFuture};
 use crate::sched::dispatch::request_thread_termination;
 use crate::sync::TicketLock;
 use crate::sched::{Thread, ThreadPin, ThreadState};
@@ -27,6 +28,13 @@ unsafe impl Send for LiveTcb {}
 pub struct ThreadObject {
     tid: usize,
     live: TicketLock<Option<LiveTcb>>,
+    completion: TicketLock<ThreadCompletion>,
+}
+
+#[derive(Debug)]
+struct ThreadCompletion {
+    exit_code: Option<u32>,
+    waiters: WaiterList,
 }
 
 impl ThreadObject {
@@ -35,6 +43,7 @@ impl ThreadObject {
         let object = Arc::new(Self {
             tid: unsafe { (*tcb).thread_id },
             live: TicketLock::new(Some(LiveTcb(tcb))),
+            completion: TicketLock::new(ThreadCompletion { exit_code: None, waiters: WaiterList::new() }),
         });
 
         unsafe { (*tcb).handle = Some(Arc::clone(&object)) };
@@ -53,25 +62,67 @@ impl ThreadObject {
         };
         request_thread_termination(&pin);
     }
+
+    pub fn publish_reaped(&self, exit_code: u32) {
+        let wakers = {
+            let mut completion = self.completion.lock();
+            assert!(completion.exit_code.is_none(), "thread reaped twice");
+            completion.exit_code = Some(exit_code);
+            completion.waiters.take_wakers()
+        };
+        wake_all(wakers);
+    }
 }
 
 #[async_trait]
 impl KernelObject for ThreadObject {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Thread(ThreadOp::Kill) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.request_kill();
                 Ok(0)
-            }
-            Invocation::Thread(ThreadOp::Join) => Err(InvocationError::UnsupportedOperation),
+            },
+            Invocation::Thread(ThreadOp::Join) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                let current = current_core_mut().scheduler.get_current_thread();
+                if unsafe { current.as_ref() }.is_some_and(|thread| thread.thread_id == self.tid) {
+                    return Err(InvocationError::InvalidArgument);
+                }
+
+                ctx.wait(ObjectWaitFuture::new(self, Signal::TERMINATED)).await?;
+                let code = self.completion.lock().exit_code.expect("ready thread has no exit code");
+                Ok(code as usize)
+            },
             Invocation::Thread(ThreadOp::GetID) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
                 Ok(self.tid)
-            }
+            },
+            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::TERMINATED => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                ctx.wait(ObjectWaitFuture::new(self, signal)).await
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
 
     fn type_name(&self) -> &'static str { "Thread" }
+
+    fn current_signals(&self) -> Signal {
+        if self.completion.lock().exit_code.is_some() {
+            Signal::TERMINATED
+        } else {
+            Signal(0)
+        }
+    }
+
+    fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> Result<(), InvocationError> {
+        if requested != Signal::TERMINATED { return Err(InvocationError::UnsupportedOperation) };
+
+        let mut completion = self.completion.lock();
+        if completion.exit_code.is_none() {
+            completion.waiters.register(waiter, waker);
+        }
+        Ok(())
+    }
 }
