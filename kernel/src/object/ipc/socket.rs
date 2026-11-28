@@ -51,7 +51,6 @@ use crate::object::obj::{
 use crate::sync::Mutex;
 
 #[cfg(feature = "diagnostics")]
-#[path = "socket_tests.rs"]
 mod tests;
 
 const BUFFER_SIZE: usize = 4096;

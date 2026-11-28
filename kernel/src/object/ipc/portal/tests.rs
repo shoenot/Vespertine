@@ -1,5 +1,3 @@
-use alloc::task::Wake;
-use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::{Context, Poll};
 
 use alloc::sync::Arc;
@@ -10,14 +8,7 @@ use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::obj::KernelObject;
 use crate::executor::waiter::{TerminationToken, wake_all};
 
-#[derive(Default)]
-struct WakeCount(AtomicUsize);
-
-impl Wake for WakeCount {
-    fn wake(self: Arc<Self>) {
-        self.0.fetch_add(1, Ordering::Relaxed);
-    }
-}
+use crate::tests::support::counting_waker;
 
 fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     let caller = current_process().expect("test process");
@@ -43,8 +34,7 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
         AccessRights::READ,
         InvokeContext::for_thread(&token),
     );
-    let counter = Arc::new(WakeCount::default());
-    let waker = Arc::clone(&counter).into();
+    let (counter, waker) = counting_waker();
     let mut cx = Context::from_waker(&waker);
 
     assert_eq!(connect.as_mut().poll(&mut cx), Poll::Pending);
@@ -59,7 +49,7 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
         Some(reader)
     };
 
-    assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+    assert_eq!(counter.count(), 1);
     assert_eq!(connect.as_mut().poll(&mut cx), Poll::Ready(Err(expected)));
     assert_eq!(caller.handles.read().entries.len(), initial_handles);
     let mut remaining = alloc::vec![0; queued + 8];

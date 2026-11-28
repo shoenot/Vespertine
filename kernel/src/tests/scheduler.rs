@@ -137,15 +137,24 @@ fn test_two_cpu_wakes_enqueue_blocked_thread_once() {
 }
 
 fn test_wake_immediately_before_blocking_cancels_block() {
+    // Keep timer preemption out of the synthetic state transitions.
+    let restore_interrupts = interrupts_enabled();
+    disable_interrupts();
     let thread = current_thread();
     let awoken = AtomicBool::new(true);
 
     thread.transition(ThreadState::Running, ThreadState::Blocked).expect("test thread was not running");
     assert!(cancel_block_if_awoken(thread, &awoken), "wake-before-block did not cancel blocking");
     assert_eq!(thread.state(), ThreadState::Running);
+    if restore_interrupts {
+        enable_interrupts();
+    }
 }
 
 fn test_wake_immediately_after_blocking_makes_thread_ready() {
+    // Keep timer preemption out of the synthetic state transitions.
+    let restore_interrupts = interrupts_enabled();
+    disable_interrupts();
     let thread = current_thread();
     let awoken = AtomicBool::new(false);
 
@@ -157,6 +166,9 @@ fn test_wake_immediately_after_blocking_makes_thread_ready() {
     thread.transition(ThreadState::Ready, ThreadState::Running).expect("test thread was not ready");
     unsafe {
         (*(thread as *const _ as *mut crate::sched::Thread)).effective_priority = thread.base_priority;
+    }
+    if restore_interrupts {
+        enable_interrupts();
     }
 }
 
@@ -411,7 +423,7 @@ fn test_thread_kill_retires_at_user_return() {
     panic!("thread kill did not retire the test thread");
 }
 
-pub fn run_concurrency_tests() {
+pub(super) fn run() {
     crate::klogln!(Info, "Test/Scheduler", "Thread kill retires at user return");
     test_thread_kill_retires_at_user_return();
     test_registered_wake_before_park();
@@ -425,14 +437,18 @@ pub fn run_concurrency_tests() {
     test_woken_thread_receives_boost();
     crate::klogln!(Info, "Test/Scheduler", "Completed-quantum boost decay");
     test_boost_decays_once_per_completed_quantum();
-    crate::klogln!(Info, "Test/Scheduler", "Atomic wake claim");
-    test_two_cpu_wakes_enqueue_blocked_thread_once();
-    crate::klogln!(Info, "Test/Scheduler", "Idle CPU steals migratable work");
-    test_idle_cpu_obtains_migratable_work();
+    if *NUM_CORES >= 2 {
+        crate::klogln!(Info, "Test/Scheduler", "Atomic wake claim");
+        test_two_cpu_wakes_enqueue_blocked_thread_once();
+        crate::klogln!(Info, "Test/Scheduler", "Idle CPU steals migratable work");
+        test_idle_cpu_obtains_migratable_work();
+        crate::klogln!(Info, "Test/Scheduler", "Migrated wake routing");
+        test_stolen_thread_wakeup_routes_to_assigned_cpu();
+    } else {
+        crate::klogln!(Info, "Test/Scheduler", "Cross-core scheduler tests skipped");
+    }
     crate::klogln!(Info, "Test/Scheduler", "Pinned thread is not donated");
     test_migration_disabled_thread_is_never_donated();
-    crate::klogln!(Info, "Test/Scheduler", "Migrated wake routing");
-    test_stolen_thread_wakeup_routes_to_assigned_cpu();
     crate::klogln!(Info, "Test/Scheduler", "Wake before block");
     test_wake_immediately_before_blocking_cancels_block();
     crate::klogln!(Info, "Test/Scheduler", "Wake after block");

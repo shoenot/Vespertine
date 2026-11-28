@@ -71,12 +71,12 @@ impl Drop for AsyncSleep {
     fn drop(&mut self) { self.registration.cancel(); }
 }
 
+#[cfg(feature = "diagnostics")]
 impl AsyncSleep {
     pub(crate) fn registration(&self) -> Arc<TimerRegistration> { self.registration.clone() }
 }
 
 #[cfg(feature = "diagnostics")]
-#[path = "async_sleep_tests.rs"]
 mod tests;
 
 #[cfg(feature = "diagnostics")]

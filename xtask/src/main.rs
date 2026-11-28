@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod diagnostics;
 mod disk;
 use disk::ensure_disk_layout;
 
@@ -30,6 +31,7 @@ const BUNDLE_APPS: &[&str] = &[
 	"sys",
 	"table",
 	"terminal",
+    "vtest"
 ];
 
 const DEV_HOME_PATH: &str = "Users/Dev";
@@ -83,7 +85,9 @@ enum Commands {
         diagnostics: bool,
     },
     /// build everything
-    Prep, 
+    Prep,
+    /// run diagnostics and a native guest smoke test on one and four vCPUs
+    Diagnostics,
     Run {
         /// launch QEMU with gdb stub and interrupt logging
         #[arg(long)]
@@ -116,13 +120,18 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let root = repo_root();
 
-    let res = match cli.command {
+    let assets_disk = root.join("assets/disk");
+    let stage = root.join("target/build_deps/disk");
+    let disk = root.join("target/disk.img");
+    let iso = root.join("target/build/kernel-x86_64.iso");
+
+    match cli.command {
         Commands::Build { kernel, userland, ports, package } => {
             let build_all = !kernel && !userland && !ports && package.is_none();
 
             if build_all || kernel {
-                build_kernel_asm(&root);
-                build_kernel(&root, false);
+                build_kernel_asm(&root)?;
+                build_kernel(&root, None)?;
             }
 
             if ports {
@@ -131,9 +140,9 @@ fn run() -> Result<(), String> {
             }
 
             if build_all || userland {
-                build_userland(&root, None);
+                build_userland(&root, None, None, &assets_disk)?;
             } else if let Some(pkg) = package {
-                build_userland(&root, Some(&pkg));
+                build_userland(&root, Some(&pkg), None, &assets_disk)?;
             }
             Ok(())
         }
@@ -143,30 +152,30 @@ fn run() -> Result<(), String> {
             build_ports(&root)
         }
         Commands::UpdateDisk => {
-            build_userland(&root, None);
-            stage_disk(&root)?;
-            update_disk_image(&root)
+            build_userland(&root, None, None, &assets_disk)?;
+            stage_disk(&root, &stage)?;
+            update_disk_image(&stage, &disk)
         }
         Commands::Iso { diagnostics } => {
-            build_kernel_asm(&root);
-            build_kernel(&root, diagnostics);
-            build_iso(&root)
+            build_kernel_asm(&root)?;
+            build_kernel(&root, diagnostics.then_some("diagnostics"))?;
+            build_iso(&root, &iso)
         }
         Commands::Prep => {
-            build_kernel_asm(&root);
-            build_kernel(&root, false);
-            build_userland(&root, None);
-            stage_disk(&root)?;
-            update_disk_image(&root)?;
-            build_iso(&root)?;
+            build_kernel_asm(&root)?;
+            build_kernel(&root, None)?;
+            build_userland(&root, None, None, &assets_disk)?;
+            stage_disk(&root, &stage)?;
+            update_disk_image(&stage, &disk)?;
+            build_iso(&root, &iso)?;
             Ok(())
         }
         Commands::Run { debug, smp, mem, no_kvm } => {
             run_qemu(&root, debug, smp, &mem, no_kvm)
         }
+        Commands::Diagnostics => diagnostics::run(&root),
         Commands::Clean => clean(&root),
-    };
-    Ok(())
+    }
 }
 
 fn repo_root() -> PathBuf {
@@ -197,9 +206,9 @@ fn build_ports(root: &Path) -> Result<(), String> {
     run_cmd(cmd, "building ports")
 }
 
-fn build_kernel_asm(root: &Path) {
+fn build_kernel_asm(root: &Path) -> Result<(), String> {
     let obj_dir = root.join("target/build");
-    fs::create_dir_all(&obj_dir).unwrap();
+    create_dir(&obj_dir)?;
 
     for (src, out) in ASM_FILES {
         let mut cmd = Command::new("nasm");
@@ -207,22 +216,28 @@ fn build_kernel_asm(root: &Path) {
             .arg(root.join(src))
             .arg("-o")
             .arg(obj_dir.join(out));
-        run_cmd(cmd, &format!("assembling {}", src)).unwrap();
+        run_cmd(cmd, &format!("assembling {}", src))?;
     }
+    Ok(())
 }
 
-fn build_kernel(root: &Path, diagnostics: bool) {
+fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root).args([
         "build", "-p", "kernel", "--release", "--target", TARGET_NAME,
     ]);
-    if diagnostics {
-        cmd.args(["--features", "diagnostics"]);
+    if let Some(features) = features {
+        cmd.args(["--features", features]);
     }
-    run_cmd(cmd, "building kernel").unwrap();
+    run_cmd(cmd, "building kernel")
 }
 
-fn build_userland(root: &Path, specific_package: Option<&str>) {
+fn build_userland(
+    root: &Path,
+    specific_package: Option<&str>,
+    features: Option<&str>,
+    assets_disk: &Path,
+) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
         .env(
@@ -241,19 +256,21 @@ fn build_userland(root: &Path, specific_package: Option<&str>) {
             cmd.arg("-p").arg(pkg);
         }
     }
-    run_cmd(cmd, "building userland package(s)").unwrap();
+    if let Some(features) = features {
+        cmd.args(["--features", features]);
+    }
+    run_cmd(cmd, "building userland package(s)")?;
 
     let release_dir = root.join("target").join(TARGET_NAME).join("release");
-    let assets_disk = root.join("assets/disk");
 
     // Core daemons -> /System/Core/<name>
     let sys_core = assets_disk.join("System/Core");
-    fs::create_dir_all(&sys_core).unwrap();
+    create_dir(&sys_core)?;
     for &daemon in CORE_DAEMONS {
         if specific_package.is_none() || specific_package == Some(daemon) {
             let src = release_dir.join(daemon);
             let dst = sys_core.join(daemon);
-            fs::copy(&src, &dst).unwrap();
+            copy_file(&src, &dst)?;
         }
     }
 
@@ -263,29 +280,46 @@ fn build_userland(root: &Path, specific_package: Option<&str>) {
         if specific_package.is_none() || specific_package == Some(app) {
             let bundle_dir = programs_dir.join(format!("{}.app", app));
             let bin_dir = bundle_dir.join("bin");
-            fs::create_dir_all(&bin_dir).unwrap();
+            create_dir(&bin_dir)?;
 
             let src_bin = release_dir.join(app);
             let dst_bin = bin_dir.join(app);
-            fs::copy(&src_bin, &dst_bin).unwrap();
+            copy_file(&src_bin, &dst_bin)?;
 
             let src_manifest = root.join("userland/programs").join(app).join("manifest.toml");
             let dst_manifest = bundle_dir.join("manifest.toml");
-            fs::copy(&src_manifest, &dst_manifest)
-                .unwrap_or_else(|err| panic!("copying manifest for {app}: {err}"));
+            copy_file(&src_manifest, &dst_manifest)?;
         }
+    }
+    Ok(())
+}
+
+fn create_dir(path: &Path) -> Result<(), String> {
+    fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", path.display()))
+}
+
+fn remove_dir(path: &Path) -> Result<(), String> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("removing {}: {e}", path.display())),
     }
 }
 
-fn stage_disk(root: &Path) -> Result<(), String> {
-    let stage = root.join("target/build_deps/disk");
+fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::copy(src, dst).map(|_| ()).map_err(|e| {
+        format!("copying {} to {}: {e}", src.display(), dst.display())
+    })
+}
+
+fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
     let assets = root.join("assets/disk");
 
-    let _ = fs::remove_dir_all(&stage);
-    fs::create_dir_all(&stage).unwrap();
+    remove_dir(stage)?;
+    create_dir(stage)?;
 
     let mut cp = Command::new("cp");
-    cp.arg("-a").arg(format!("{}/.", assets.display())).arg(&stage);
+    cp.arg("-a").arg(format!("{}/.", assets.display())).arg(stage);
     run_cmd(cp, "mirroring assets/disk to staging tree")?;
 
     fs::create_dir_all(stage.join("Devices"))
@@ -299,14 +333,9 @@ fn stage_disk(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn update_disk_image(root: &Path) -> Result<(), String> {
-    let disk_img = root.join("target/disk.img");
-    let build_dir = root.join("target/build");
-    fs::create_dir_all(&build_dir).unwrap();
-    let partition_img = build_dir.join("partition.img");
-    let stage = root.join("target/build_deps/disk");
-
-    ensure_disk_layout(&disk_img)?;
+fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
+    let partition_img = disk_img.with_extension("partition.img");
+    ensure_disk_layout(disk_img)?;
 
     let mut dd_zero = Command::new("dd");
     dd_zero
@@ -327,7 +356,7 @@ fn update_disk_image(root: &Path) -> Result<(), String> {
     let mut fakeroot = Command::new("fakeroot");
     fakeroot
         .args(["sh", "-ec", mke2fs_script, "build-ext2"])
-        .arg(&stage)
+        .arg(stage)
         .arg(&partition_img)
         .arg(&home)
         .arg(DEV_HOME_OWNER);
@@ -344,42 +373,39 @@ fn update_disk_image(root: &Path) -> Result<(), String> {
             &format!("count={}", PART_SECTORS),
             "conv=notrunc",
         ]);
-    run_cmd(dd_splice, "splicing partition into target/disk.img")?;
-
-    let _ = fs::remove_file(partition_img);
-    println!("[SUCCESS] target/disk.img updated.");
+    let result = run_cmd(dd_splice, "splicing partition into disk image");
+    let cleanup = fs::remove_file(&partition_img);
+    result?;
+    cleanup.map_err(|e| format!("removing {}: {e}", partition_img.display()))?;
+    println!("[SUCCESS] {} updated.", disk_img.display());
     Ok(())
 }
 
-fn build_iso(root: &Path) -> Result<(), String> {
+fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
     ensure_limine(root)?;
 
-    let iso_root = root.join("iso_root");
-    let _ = fs::remove_dir_all(&iso_root);
-    fs::create_dir_all(iso_root.join("boot/limine")).unwrap();
-    fs::create_dir_all(iso_root.join("EFI/BOOT")).unwrap();
+    let iso_root = iso_path.with_extension("root");
+    remove_dir(&iso_root)?;
+    create_dir(&iso_root.join("boot/limine"))?;
+    create_dir(&iso_root.join("EFI/BOOT"))?;
 
     let kernel_elf = root.join("target").join(TARGET_NAME).join("release/kernel");
-    fs::copy(&kernel_elf, iso_root.join("boot/kernel")).unwrap();
-    fs::copy(
-        root.join("assets/limine.conf"),
-        iso_root.join("boot/limine/limine.conf"),
-    )
-    .unwrap();
+    copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
+    copy_file(
+        &root.join("assets/limine.conf"),
+        &iso_root.join("boot/limine/limine.conf"),
+    )?;
 
     let limine_dir = root.join("target/build_deps/limine");
-    fs::copy(
-        limine_dir.join("limine-uefi-cd.bin"),
-        iso_root.join("boot/limine/limine-uefi-cd.bin"),
-    )
-    .unwrap();
-    fs::copy(
-        limine_dir.join("BOOTX64.EFI"),
-        iso_root.join("EFI/BOOT/BOOTX64.EFI"),
-    )
-    .unwrap();
+    copy_file(
+        &limine_dir.join("limine-uefi-cd.bin"),
+        &iso_root.join("boot/limine/limine-uefi-cd.bin"),
+    )?;
+    copy_file(
+        &limine_dir.join("BOOTX64.EFI"),
+        &iso_root.join("EFI/BOOT/BOOTX64.EFI"),
+    )?;
 
-    let iso_path = root.join("target/build/kernel-x86_64.iso");
     let mut xorriso = Command::new("xorriso");
     xorriso
         .args([
@@ -395,11 +421,10 @@ fn build_iso(root: &Path) -> Result<(), String> {
         ])
         .arg(&iso_root)
         .arg("-o")
-        .arg(&iso_path);
-    run_cmd(xorriso, "generating bootable ISO with xorriso")?;
-
-    let _ = fs::remove_dir_all(&iso_root);
-    Ok(())
+        .arg(iso_path);
+    let result = run_cmd(xorriso, "generating bootable ISO with xorriso");
+    let cleanup = remove_dir(&iso_root);
+    result.and(cleanup)
 }
 
 fn ensure_limine(root: &Path) -> Result<(), String> {
@@ -411,7 +436,7 @@ fn ensure_limine(root: &Path) -> Result<(), String> {
         return Ok(());
     }
 
-    fs::create_dir_all(&limine_dir).unwrap();
+    create_dir(&limine_dir)?;
     let sh_cmd = format!(
         "curl -sL https://github.com/limine-bootloader/limine/releases/latest/download/limine-binary.tar.gz | tar -xz --strip-components=1 -C \"{}\"",
         limine_dir.display()
@@ -428,7 +453,7 @@ fn ensure_ovmf(root: &Path) -> Result<(), String> {
     }
 
     let deps_dir = root.join("target/build_deps");
-    fs::create_dir_all(&deps_dir).unwrap();
+    create_dir(&deps_dir)?;
     let sh_cmd = format!(
         "curl -L https://github.com/osdev0/edk2-ovmf-nightly/releases/latest/download/edk2-ovmf-bins.tar.gz | tar -xzf - -C \"{}\"",
         deps_dir.display()
@@ -438,34 +463,59 @@ fn ensure_ovmf(root: &Path) -> Result<(), String> {
     run_cmd(sh, "Extracting OVMF x86_64 firmware")
 }
 
-fn run_qemu(root: &Path, debug: bool, smp: u32, mem: &str, no_kvm: bool) -> Result<(), String> {
-    ensure_ovmf(root)?;
-
+fn qemu_command(
+    root: &Path,
+    iso: &Path,
+    disk: &Path,
+    smp: u32,
+    mem: &str,
+    no_kvm: bool,
+    serial: &str,
+) -> Command {
     let mut qemu = Command::new("qemu-system-x86_64");
-    qemu.args([
-        "-M",
-        "q35",
-        "-drive",
-        "if=pflash,unit=0,format=raw,file=target/build_deps/edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on",
-        "-cdrom",
-        "target/build/kernel-x86_64.iso",
-        "-drive",
-        "file=target/disk.img,format=raw,id=disk0,if=none",
-        "-device",
-        "virtio-blk-pci,drive=disk0,disable-legacy=on",
-        "-cpu",
-        "host,migratable=no,+invtsc",
-        "-smp",
-        &smp.to_string(),
-        "-m",
-        mem,
-        "-serial",
-        "stdio",
-    ]);
+    // QEMU uses a doubled comma for literal commas in -drive values.
+    let disk_path = disk.display().to_string().replace(',', ",,");
+    qemu.current_dir(root)
+        .args([
+            "-M",
+            "q35",
+            "-drive",
+            "if=pflash,unit=0,format=raw,file=target/build_deps/edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on",
+            "-cdrom",
+        ])
+        .arg(iso)
+        .arg("-drive")
+        .arg(format!("file={disk_path},format=raw,id=disk0,if=none"))
+        .args([
+            "-device",
+            "virtio-blk-pci,drive=disk0,disable-legacy=on",
+            "-cpu",
+            "host,migratable=no,+invtsc",
+            "-smp",
+            &smp.to_string(),
+            "-m",
+            mem,
+            "-serial",
+            serial,
+        ]);
 
     if !no_kvm {
-        qemu.arg("-accel").arg("kvm");
+        qemu.args(["-accel", "kvm"]);
     }
+    qemu
+}
+
+fn run_qemu(root: &Path, debug: bool, smp: u32, mem: &str, no_kvm: bool) -> Result<(), String> {
+    ensure_ovmf(root)?;
+    let mut qemu = qemu_command(
+        root,
+        &root.join("target/build/kernel-x86_64.iso"),
+        &root.join("target/disk.img"),
+        smp,
+        mem,
+        no_kvm,
+        "stdio",
+    );
 
     if debug {
         qemu.args([
@@ -480,18 +530,15 @@ fn run_qemu(root: &Path, debug: bool, smp: u32, mem: &str, no_kvm: bool) -> Resu
         ]);
     }
 
-    println!("[INFO] Launching QEMU...");
-    let mut child = qemu.spawn().map_err(|e| format!("Failed to spawn QEMU: {}", e))?;
-    let _ = child.wait();
-    Ok(())
+    run_cmd(qemu, "running QEMU")
 }
 
 fn clean(root: &Path) -> Result<(), String> {
     let mut cargo = Command::new("cargo");
     cargo.current_dir(root).arg("clean");
-    let _ = cargo.status();
-    let _ = fs::remove_dir_all(root.join("iso_root"));
-    let _ = fs::remove_dir_all(root.join("target/build"));
+    run_cmd(cargo, "cleaning Cargo artifacts")?;
+    remove_dir(&root.join("iso_root"))?;
+    remove_dir(&root.join("target/build"))?;
     println!("[SUCCESS] Clean complete.");
     Ok(())
 }

@@ -279,7 +279,6 @@ impl KernelObject for PortalSession {
 }
 
 #[cfg(feature = "diagnostics")]
-#[path = "portal_tests.rs"]
 mod tests;
 
 #[cfg(feature = "diagnostics")]

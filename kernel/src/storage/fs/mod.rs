@@ -7,8 +7,6 @@ pub use ext2::init::mount_ext2_rootfs;
 use crate::object::invoke::InvocationError;
 
 mod ext2;
-#[cfg(feature = "diagnostics")]
-pub(crate) use ext2::obj::Ext2Directory;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VfsNodeType {

@@ -84,7 +84,7 @@ pub extern "C" fn kmain() -> ! {
 
     init_smp();
     #[cfg(feature = "diagnostics")]
-    tests::shootdown_tests::run_bsp();
+    tests::run_bsp_shootdown();
 
     enumerate_pci_devices();
 

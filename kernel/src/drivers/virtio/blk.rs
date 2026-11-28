@@ -816,7 +816,6 @@ pub extern "C" fn virtio_blk_worker_thread(arg: usize) -> ! {
 }
 
 #[cfg(feature = "diagnostics")]
-#[path = "blk_tests.rs"]
 mod tests;
 
 #[cfg(feature = "diagnostics")]

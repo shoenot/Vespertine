@@ -51,7 +51,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
     spawn_kernel_thread(reaper_daemon as *const () as usize, 0, ThreadPriority::REAPER, KERNEL_PROCESS.clone());
 
     #[cfg(feature = "diagnostics")]
-    tests::thread_lifetime_tests::run();
+    tests::run_thread_lifetime_tests();
 
     // socket pair for keyboard
     let (kbd_source_handle, kbd_sink_handle) = init_ipc_pipeline();
@@ -90,6 +90,9 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         );
 
         let _ = kernel_close(pm_broker_handle);
+
+        #[cfg(feature = "host-diagnostics")]
+        tests::run_guest_smoke(pm_handle).await;
 
         // userspace init proc
         let screen_writer = Arc::new(ScreenWriter {});

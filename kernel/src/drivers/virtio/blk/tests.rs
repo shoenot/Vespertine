@@ -11,6 +11,8 @@ use core::task::{
     Poll,
 };
 
+use crate::tests::support::counting_waker;
+
 use super::{
     BlockCompletion,
     BlockRequest,
@@ -33,16 +35,6 @@ use crate::memory::{
 };
 use crate::storage::blockdev::DmaBuffer;
 
-struct CountingWaker {
-    wakes: AtomicUsize,
-}
-
-impl alloc::task::Wake for CountingWaker {
-    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
-
-    fn wake_by_ref(self: &Arc<Self>) { self.wakes.fetch_add(1, Ordering::Relaxed); }
-}
-
 struct ResultObserver {
     request: Arc<BlockRequest>,
     saw_ready: AtomicBool,
@@ -56,12 +48,6 @@ impl alloc::task::Wake for ResultObserver {
         self.saw_ready.store(self.request.result.load(Ordering::Acquire) == RESULT_OK, Ordering::Release);
         self.wakes.fetch_add(1, Ordering::Relaxed);
     }
-}
-
-fn counting_context() -> (Arc<CountingWaker>, core::task::Waker) {
-    let counter = Arc::new(CountingWaker { wakes: AtomicUsize::new(0) });
-    let waker = counter.clone().into();
-    (counter, waker)
 }
 
 fn observer_context(request: Arc<BlockRequest>) -> (Arc<ResultObserver>, core::task::Waker) {
@@ -143,47 +129,27 @@ fn queued_request(vq: &mut Virtqueue) -> Arc<BlockRequest> {
     request
 }
 
-fn test_dropped_future_leaves_request_queue_owned() {
+fn test_dropped_future_request_lifecycle() {
     let mut vq = test_virtqueue(8, 8);
     let request = queued_request(&mut vq);
-    let future = BlockTransferFuture { request: request.clone(), completion: None };
+    let (counter, waker) = counting_waker();
+    let mut future = BlockTransferFuture { request: request.clone(), completion: None };
+    assert!(poll_future(&mut future, &mut Context::from_waker(&waker)).is_pending());
     drop(future);
 
     assert!(vq.requests.lock()[request.head as usize].is_some(), "queue lost ownership after future drop");
 
     let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
     complete_request(&mut vq, &queued, 0);
-}
-
-fn test_completion_reclaims_descriptors_after_future_drop() {
-    let mut vq = test_virtqueue(8, 8);
-    let request = queued_request(&mut vq);
-    drop(BlockTransferFuture { request: request.clone(), completion: None });
-
-    let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
-    complete_request(&mut vq, &queued, 0);
-
     assert_eq!(drain_descs(&mut vq, 3), alloc::vec![request.status_desc, request.data.as_ref().unwrap().0, request.head]);
-}
-
-fn test_dropped_future_is_not_woken() {
-    let mut vq = test_virtqueue(8, 8);
-    let request = queued_request(&mut vq);
-    let (counter, waker) = counting_context();
-    let mut future = BlockTransferFuture { request: request.clone(), completion: None };
-    assert!(poll_future(&mut future, &mut Context::from_waker(&waker)).is_pending());
-    drop(future);
-
-    let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
-    complete_request(&mut vq, &queued, 0);
-    assert_eq!(counter.wakes.load(Ordering::Acquire), 0);
+    assert_eq!(counter.count(), 0, "completion woke a dropped future");
 }
 
 fn test_completion_before_registration_returns_ready() {
     let header = PhysBuffer::new().expect("header allocation failed");
     let request = BlockRequest::new(0, 2, header, Some((1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
     mark_request_complete(&request, true);
-    let (_, waker) = counting_context();
+    let (_, waker) = counting_waker();
     let mut future = BlockTransferFuture { request: request.clone(), completion: None };
     assert_eq!(poll_future(&mut future, &mut Context::from_waker(&waker)), Poll::Ready(Ok(())));
 }
@@ -191,7 +157,7 @@ fn test_completion_before_registration_returns_ready() {
 fn test_completion_between_check_and_registration_returns_ready() {
     let header = PhysBuffer::new().expect("header allocation failed");
     let request = BlockRequest::new(0, 2, header, Some((1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
-    let (_, waker) = counting_context();
+    let (_, waker) = counting_waker();
     let result = poll_block_request(&request, &mut Context::from_waker(&waker), || {
         mark_request_complete(&request, true);
     });
@@ -244,7 +210,7 @@ fn test_descriptor_allocation_failure_cleans_up_resources() {
 fn test_completion_happens_exactly_once() {
     let mut vq = test_virtqueue(8, 8);
     let request = queued_request(&mut vq);
-    let (_, waker) = counting_context();
+    let (_, waker) = counting_waker();
     request.waiter.register(&waker);
 
     let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
@@ -268,7 +234,7 @@ fn test_read_completion_copies_dma_back_to_destination() {
     let request = BlockRequest::new(0, 2, header, Some((1, dma)));
     mark_request_complete(&request, true);
 
-    let (_, waker) = counting_context();
+    let (_, waker) = counting_waker();
     let mut future = BlockTransferFuture {
         request: request.clone(),
         completion: Some(BlockCompletion::CopyToPhys { dst_phys: destination.phys() }),
@@ -286,12 +252,8 @@ fn test_read_completion_copies_dma_back_to_destination() {
 }
 
 pub(super) fn run() {
-    crate::klogln!(Info, "Test/VirtIO", "Dropped future keeps request");
-    test_dropped_future_leaves_request_queue_owned();
-    crate::klogln!(Info, "Test/VirtIO", "Reclaim after drop");
-    test_completion_reclaims_descriptors_after_future_drop();
-    crate::klogln!(Info, "Test/VirtIO", "Dropped future not woken");
-    test_dropped_future_is_not_woken();
+    crate::klogln!(Info, "Test/VirtIO", "Dropped future leaves request owned until completion");
+    test_dropped_future_request_lifecycle();
     crate::klogln!(Info, "Test/VirtIO", "Completion before registration");
     test_completion_before_registration_returns_ready();
     crate::klogln!(Info, "Test/VirtIO", "Completion during registration");

@@ -27,7 +27,7 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
                 let tid = unsafe { (*zombie).thread_id };
                 GRAVEYARD.lock().push(zombie);
                 #[cfg(feature = "diagnostics")]
-                crate::tests::thread_lifetime_tests::note_deferred(tid);
+                crate::tests::note_thread_reap_deferred(tid);
                 continue
             }
 
@@ -70,6 +70,6 @@ fn reap_thread(thread: *mut Thread) {
         dealloc(thread as *mut u8, tcb_layout);
         proc.finish_thread_reap();
         #[cfg(feature = "diagnostics")]
-        crate::tests::thread_lifetime_tests::note_freed(tid);
+        crate::tests::note_thread_reaped(tid);
     }
 }

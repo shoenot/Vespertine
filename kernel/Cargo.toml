@@ -13,6 +13,7 @@ bench = false
 
 [features]
 diagnostics = []
+host-diagnostics = ["diagnostics"]
 
 [dependencies]
 async-trait = "0.1.89"

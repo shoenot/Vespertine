@@ -61,12 +61,7 @@ extern "C" fn exit_worker(expected_core: usize) -> ! {
     crate::cpu::current_core_mut().scheduler.terminate(0);
 }
 
-pub(crate) fn run() {
-    if *NUM_CORES < 2 {
-        crate::klogln!(Info, "Test/Thread", "Thread lifetime tests skipped (require two CPUs)");
-        return;
-    }
-
+fn test_pinned_tcb_defers_reaping() {
     crate::klogln!(Info, "Test/Thread", "Pinned TCB defers reaping");
 
     let worker_core = if current_core_id() == 0 { 1 } else { 0 };
@@ -115,13 +110,23 @@ pub(crate) fn run() {
     assert!(!after_free.fired());
 
     WATCHED_TID.store(NO_TARGET, Ordering::Release);
+}
+
+pub(crate) fn run() {
+    if *NUM_CORES >= 2 {
+        test_pinned_tcb_defers_reaping();
+    }
 
     crate::klogln!(Info, "Test/Thread", "Terminate a suspended thread");
     test_terminate_suspended();
     crate::klogln!(Info, "Test/Thread", "Resume a suspended thread twice");
     test_resume_suspended_twice();
-    crate::klogln!(Info, "Test/Thread", "Race resume against termination");
-    test_resume_terminate_race();
+    if *NUM_CORES >= 2 {
+        crate::klogln!(Info, "Test/Thread", "Race resume against termination");
+        test_resume_terminate_race();
+    } else {
+        crate::klogln!(Info, "Test/Thread", "Cross-core thread lifetime tests skipped");
+    }
     test_smp_address_space_reap();
     crate::klogln!(Info, "Test/Thread", "Passed");
 }
