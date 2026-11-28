@@ -1,0 +1,13 @@
+[application]
+name = "GNU nano"
+id = "ports.gnu.nano"
+
+[entrypoints.main]
+binary = "nano"
+input = "terminal"
+modes = ["terminal"]
+default = "terminal"
+
+[permissions]
+filesystem = "mutable-exec"
+capabilities = ["term-control", "runtime-libc"]

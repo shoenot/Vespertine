@@ -69,6 +69,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         cells: vec![Cell { char: ' ', fg: FG_COLOR, bg: BG_COLOR }; width_chars * height_chars],
         back_buffer: vec![BG_COLOR; fb.size_in_bytes / size_of::<u32>()],
         present_from: None,
+        saved_screen: None,
         fb,
         app_source: term_stdin.handle(),
     };

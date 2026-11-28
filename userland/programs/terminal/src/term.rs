@@ -39,8 +39,19 @@ pub struct TerminalGrid {
     pub cells: Vec<Cell>,
     pub back_buffer: Vec<u32>,
     pub present_from: Option<usize>,
+    pub saved_screen: Option<SavedScreen>,
     pub fb: Framebuffer,
     pub app_source: HandleID,
+}
+
+pub struct SavedScreen {
+    cells: Vec<Cell>,
+    back_buffer: Vec<u32>,
+    cursor_x: usize,
+    cursor_y: usize,
+    cursor_visible: bool,
+    fg: u32,
+    bg: u32,
 }
 
 impl Perform for TerminalGrid {
@@ -78,7 +89,7 @@ impl Perform for TerminalGrid {
         }
     }
 
-    fn csi_dispatch(&mut self, params: &vte::Params, _intermediates: &[u8], _ignore: bool, action: char) {
+    fn csi_dispatch(&mut self, params: &vte::Params, intermediates: &[u8], ignore: bool, action: char) {
         match action {
             'm' => {
                 for param in params.iter() {
@@ -96,16 +107,16 @@ impl Perform for TerminalGrid {
                         _ => {}
                     }
                 }
-            }
+            },
             'J' => {
                 self.clear_screen();
-            }
+            },
             'N' => {
                 if self.cursor_x > 0 {
                     self.newline();
                     self.cursor_x = 0;
                 }
-            }
+            },
             'n' => {
                 for param in params.iter() {
                     match param {
@@ -116,7 +127,7 @@ impl Perform for TerminalGrid {
                         _ => {}
                     }
                 }
-            }
+            },
             'H' | 'f' => {
                 // set cursor position (cup)
                 let mut row = 1;
@@ -136,27 +147,27 @@ impl Perform for TerminalGrid {
 
                 self.cursor_y = cmp::min(row - 1, self.height_chars - 1);
                 self.cursor_x = cmp::min(col - 1, self.width_chars - 1);
-            }
+            },
             'A' => {
                 // cursor up (cuu)
                 let n = params.iter().next().map(|p| p[0] as usize).unwrap_or(1);
                 self.cursor_y = self.cursor_y.saturating_sub(n);
-            }
+            },
             'B' => {
                 // cursor down (cud)
                 let n = params.iter().next().map(|p| p[0] as usize).unwrap_or(1);
                 self.cursor_y = core::cmp::min(self.cursor_y + n, self.height_chars - 1);
-            }
+            },
             'C' => {
                 // cursor forward/right (cuf)
                 let n = params.iter().next().map(|p| p[0] as usize).unwrap_or(1);
                 self.cursor_x = core::cmp::min(self.cursor_x + n, self.width_chars - 1);
-            }
+            },
             'D' => {
                 // cursor backward/left (cub)
                 let n = params.iter().next().map(|p| p[0] as usize).unwrap_or(1);
                 self.cursor_x = self.cursor_x.saturating_sub(n);
-            }
+            },
             'K' => {
                 // erase in line (el)
                 let mode = params.iter().next().map(|p| p[0]).unwrap_or(0);
@@ -181,23 +192,18 @@ impl Perform for TerminalGrid {
                     }
                     _ => {}
                 }
-            }
-            'h' => {
+            },
+            'h' | 'l' if !ignore && intermediates == b"?" => {
+                let enabled = action == 'h';
                 for param in params.iter() {
                     match param {
-                        [25] => self.cursor_visible = true, // show cursor
+                        [25] => self.cursor_visible = enabled,
+                        [1049] if enabled => self.enter_alternate_screen(),
+                        [1049] => self.leave_alternate_screen(),
                         _ => {}
                     }
                 }
-            }
-            'l' => {
-                for param in params.iter() {
-                    match param {
-                        [25] => self.cursor_visible = false, // hide cursor
-                        _ => {}
-                    }
-                }
-            }
+            },
             _ => {}
         }
     }
@@ -326,6 +332,32 @@ impl TerminalGrid {
                 self.fb.write_pixel(x_start + x, y_start + y, color);
             }
         }
+    }
+
+    fn enter_alternate_screen(&mut self) {
+        if self.saved_screen.is_some() { return };
+        self.saved_screen = Some(SavedScreen {
+            cells: self.cells.clone(),
+            back_buffer: self.back_buffer.clone(),
+            cursor_x: self.cursor_x,
+            cursor_y: self.cursor_y,
+            cursor_visible: self.cursor_visible,
+            fg: self.current_fg,
+            bg: self.current_bg,
+        });
+        self.clear_screen();
+    }
+
+    fn leave_alternate_screen(&mut self) {
+        let Some(saved) = self.saved_screen.take() else { return };
+        self.cells = saved.cells;
+        self.back_buffer = saved.back_buffer;
+        self.cursor_x = saved.cursor_x;
+        self.cursor_y = saved.cursor_y;
+        self.cursor_visible = saved.cursor_visible;
+        self.current_fg = saved.fg;
+        self.current_bg = saved.bg;
+        self.present_from = Some(0);
     }
 }
 

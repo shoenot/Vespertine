@@ -1,0 +1,9 @@
+[application]
+id = "ports.gnu.nano"
+bundle = "nano"
+archetype = "text-editor"
+
+[grants]
+namespace-rights = ["execute"]
+cwd-rights = []
+capabilities = ["runtime-libc"]

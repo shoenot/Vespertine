@@ -174,15 +174,18 @@ impl PolicyStore {
     }
 }
 
+
 fn requested_namespace_rights(manifest: &AppManifest) -> Result<NamespaceRights, Error> {
+    let mutable = AccessRights::READ 
+                  | AccessRights::WRITE 
+                  | AccessRights::CREATE 
+                  | AccessRights::REMOVE 
+                  | AccessRights::TRAVERSE 
+                  | AccessRights::LIST;
     let raw = match manifest.permissions.filesystem.as_str() {
         "read-only" => AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST,
-        "mutable" => AccessRights::READ |
-            AccessRights::WRITE |
-            AccessRights::CREATE |
-            AccessRights::REMOVE |
-            AccessRights::TRAVERSE |
-            AccessRights::LIST,
+        "mutable" => mutable,
+        "mutable-exec" => mutable | AccessRights::EXECUTE,
         "full" => AccessRights::all(),
         _ => return Err(Error::invalid_argument("unknown filesystem permission request".into())),
     };

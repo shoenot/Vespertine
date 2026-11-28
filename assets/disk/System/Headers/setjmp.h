@@ -15,8 +15,6 @@ extern "C" {
 
 typedef struct __jmp_buf {
 	struct __mlibc_jmpbuf_register_state __reg_state;
-	int __savesigs;
-	sigset_t __sigset;
 } jmp_buf[1];
 
 #ifndef __MLIBC_ABI_ONLY
@@ -35,7 +33,13 @@ __attribute__((__noreturn__)) void _longjmp(jmp_buf __buffer, int __value);
 
 #endif /* !__MLIBC_ABI_ONLY */
 
-typedef jmp_buf sigjmp_buf;
+/* POSIX Non-local jumps signal extensions */
+
+typedef struct __sigjmp_buf {
+	struct __mlibc_jmpbuf_register_state __reg_state;
+	int __savesigs;
+	sigset_t __sigset;
+} sigjmp_buf[1];
 
 #ifndef __MLIBC_ABI_ONLY
 
