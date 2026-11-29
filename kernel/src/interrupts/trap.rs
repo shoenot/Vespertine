@@ -125,6 +125,10 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
                     frame.error_code,
                     e
                 );
+                klogln!(
+                    "user fault registers: rbx={:#018X} rsp={:#018X} rbp={:#018X} rax={:#018X}",
+                    frame.rbx, frame.stack_pointer, frame.rbp, frame.rax
+                );
                 terminate_user_fault(frame, PROC_FAULT_PAGE, cr2 as usize);
             }
 

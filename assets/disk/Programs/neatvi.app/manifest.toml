@@ -1,0 +1,14 @@
+[application]
+name = "neatvi"
+id = "ports.aligrudi.neatvi"
+launch-adapter = "posix"
+
+[entrypoints.main]
+binary = "vi"
+input = "terminal"
+modes = ["terminal"]
+default = "terminal"
+
+[permissions]
+filesystem = "mutable-exec"
+capabilities = ["term-control", "runtime-libc"]

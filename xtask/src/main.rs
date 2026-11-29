@@ -217,10 +217,24 @@ fn build_kernel_asm(root: &Path) -> Result<(), String> {
 }
 
 fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), String> {
+    let revision = Command::new("git")
+        .current_dir(root)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| String::from_utf8(output.stdout).ok());
+
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root).args([
         "build", "-p", "kernel", "--release", "--target", TARGET_NAME,
     ]);
+
+    match revision.as_deref().map(str::trim) {
+        Some(commit) if !commit.is_empty() => cmd.env("VESPERTINE_KERNEL_COMMIT", commit),
+        _ => cmd.env_remove("VESPERTINE_KERNEL_COMMIT"),
+    };
+
     if let Some(features) = features {
         cmd.args(["--features", features]);
     }

@@ -51,12 +51,18 @@ use crate::memory::{
 use crate::storage::blockdev::AsyncBlockDevice;
 use crate::init::vfs_init::BLOCK_DEVICE;
 
+pub const KERNEL_NAME: &str = "Vespertine";
+pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const KERNEL_COMMIT: Option<&str> = option_env!("VESPERTINE_KERNEL_COMMIT");
+#[cfg(target_arch = "x86_64")]
+pub const KERNEL_ARCHITECTURE: &str = "x86_64";
+
 #[unsafe(no_mangle)]
 pub extern "C" fn kmain() -> ! {
     LOGGER.lock().init();
 
     let boot_mode = if cfg!(feature = "diagnostics") { "diagnostic boot" } else { "normal boot" };
-    klogln!(Info, "Boot", "Vespertine {} ({boot_mode})", env!("CARGO_PKG_VERSION"));
+    klogln!(Info, "Boot", "Vespertine {} commit {} ({boot_mode})", KERNEL_VERSION, KERNEL_COMMIT);
     memory::init();
     let bootstrap_page = GLOBAL_PMM.lock().alloc(PageSize::Size2M).unwrap() as usize;
     BOOTSTRAP_ALLOC.lock().init(bootstrap_page);

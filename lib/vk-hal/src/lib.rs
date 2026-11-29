@@ -20,6 +20,7 @@ pub mod cpu {
         init_cpu_local_with_hardware_id,
         init_ap_state,
         init_bsp_state,
+        cpuid::cpu_brand_bytes,
         BootAllocFn,
         CpuLocalPtr,
         KernelCorePtr,

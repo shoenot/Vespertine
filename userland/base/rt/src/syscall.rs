@@ -80,7 +80,10 @@ pub fn sys_futex_wait(addr: usize, expected: u32) {
             "syscall",
             in("rdi") addr,
             in("rsi") expected,
-            out("rax") _, out("rcx") _, out("r11") _,
+            out("rax") _,
+            out("rdx") _,
+            out("rcx") _,
+            out("r11") _,
             options(nomem, nostack),
         );
     }
@@ -93,7 +96,10 @@ pub fn sys_futex_wake(addr: usize, count: usize) {
             "syscall",
             in("rdi") addr,
             in("rsi") count,
-            out("rax") _, out("rcx") _, out("r11") _,
+            out("rax") _,
+            out("rdx") _,
+            out("rcx") _,
+            out("r11") _,
             options(nomem, nostack),
         );
     }

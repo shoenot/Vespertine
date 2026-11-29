@@ -198,3 +198,9 @@ pub enum IoQueueOp {
     Pop { completion_ptr: usize },
 }
 
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum InfoOp {
+    GetSnapshot { buffer_ptr: usize, len: usize },
+}

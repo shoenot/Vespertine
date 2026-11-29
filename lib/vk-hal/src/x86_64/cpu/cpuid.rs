@@ -56,3 +56,24 @@ pub fn check_xsave_support() -> bool {
     let leaf1 = __cpuid(1);
     check_bit(leaf1.ecx, 26)
 }
+
+pub fn cpu_brand_bytes() -> Option<[u8; 48]> {
+    const FIRST_BRAND_LEAF: u32 = 0x8000_0002;
+    const LAST_BRAND_LEAF: u32 = 0x8000_0004;
+
+    if __cpuid(0x8000_0000).eax < LAST_BRAND_LEAF { return None; }
+
+    let mut brand = [0u8; 48];
+
+    for (chunk, leaf) in brand
+        .chunks_exact_mut(16)
+        .zip(FIRST_BRAND_LEAF..=LAST_BRAND_LEAF) {
+        let result = __cpuid(leaf);
+        chunk[0..4].copy_from_slice(&result.eax.to_le_bytes());
+        chunk[4..8].copy_from_slice(&result.ebx.to_le_bytes());
+        chunk[8..12].copy_from_slice(&result.ecx.to_le_bytes());
+        chunk[12..16].copy_from_slice(&result.edx.to_le_bytes());
+    }
+
+    Some(brand)
+}

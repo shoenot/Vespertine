@@ -89,3 +89,30 @@ pub struct BrokerRequest {
 pub struct BrokerResponse {
     pub handle: usize,
 }
+
+pub const SYSINFO_SNAPSHOT_SIZE: usize = 360;
+const _: () = assert!(size_of::<SysInfoSnapshot>() == SYSINFO_SNAPSHOT_SIZE);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct SysInfoSnapshot {
+    pub abi_version: u32,
+    pub struct_size: u32,
+
+    pub online_logical_cpus: u32,
+    pub kernel_name_len: u32,
+    pub kernel_version_len: u32,
+    pub kernel_commit_len: u32,
+    pub architechture_len: u32,
+    pub cpu_model_len: u32,
+
+    pub uptime_ns: u64,
+    pub managed_memory_bytes: u64,
+    pub free_memory_bytes: u64,
+
+    pub kernel_name: [u8; 32],
+    pub kernel_version: [u8; 64],
+    pub kernel_commit: [u8; 64],
+    pub architecture: [u8; 16],
+    pub cpu_model: [u8; 128],
+}

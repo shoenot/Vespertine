@@ -20,5 +20,6 @@ applications = [
     "ports.openbsd.grep",
     "ports.openbsd.hexdump",
     "ports.openbsd.ls",
+    "ports.aligrudi.neatvi",
     "ports.openbsd.wc",
 ]

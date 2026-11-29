@@ -68,6 +68,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         current_bg: BG_COLOR,
         cells: vec![Cell { char: ' ', fg: FG_COLOR, bg: BG_COLOR }; width_chars * height_chars],
         back_buffer: vec![BG_COLOR; fb.size_in_bytes / size_of::<u32>()],
+        scroll_region: 0..height_chars,
         present_from: None,
         saved_screen: None,
         fb,
@@ -158,6 +159,19 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                     for event in &kbd_events[..event_count] {
                         translate_key_event(event, &mut translated);
                     }
+
+                    let iflag = grid.termios.c_iflag;
+                    translated.retain_mut(|byte| {
+                        if check_flag(iflag, ISTRIP) { *byte &= 0x7f };
+                        if check_flag(iflag, IUCLC) { *byte = byte.to_ascii_lowercase() };
+                        match *byte {
+                            b'\r' if check_flag(iflag, IGNCR) => return false,
+                            b'\r' if check_flag(iflag, ICRNL) => *byte = b'\n',
+                            b'\n' if check_flag(iflag, INLCR) => *byte = b'\r',
+                            _ => {}
+                        }
+                        true
+                    });
 
                     if !check_flag(grid.termios.c_lflag, ICANON) {
                         // raw mode: forward translated byte sequences directly without canonical editing

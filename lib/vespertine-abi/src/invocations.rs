@@ -5,7 +5,7 @@ use crate::op::*;
 #[derive(Debug)]
 pub enum Invocation {
     Ping,
-    GetInfo,
+    Info(InfoOp),
     Channel(ChannelOp),
     Directory(DirectoryOp),
     File(FileOp),
@@ -29,7 +29,7 @@ impl Invocation {
     pub fn required_rights(&self) -> AccessRights {
         match self {
             Invocation::Ping => AccessRights::READ,
-            Invocation::GetInfo => AccessRights::READ,
+            Invocation::Info(InfoOp::GetSnapshot { .. }) => AccessRights::READ,
             Invocation::Channel(ChannelOp::PushSmall { .. }) => AccessRights::WRITE,
             Invocation::Channel(ChannelOp::PushLarge { .. }) => AccessRights::WRITE,
             Invocation::Channel(ChannelOp::Pull { .. }) => AccessRights::READ,

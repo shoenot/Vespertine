@@ -4,6 +4,7 @@ use core::ptr::{
     write_volatile,
 };
 
+use core::ops::Range;
 use vespertine_abi::app::termios::*;
 use vrt::syscall::sys_write_bytes;
 use vstd::fb::Framebuffer;
@@ -38,6 +39,7 @@ pub struct TerminalGrid {
 
     pub cells: Vec<Cell>,
     pub back_buffer: Vec<u32>,
+    pub scroll_region: Range<usize>,
     pub present_from: Option<usize>,
     pub saved_screen: Option<SavedScreen>,
     pub fb: Framebuffer,
@@ -50,6 +52,7 @@ pub struct SavedScreen {
     cursor_x: usize,
     cursor_y: usize,
     cursor_visible: bool,
+    scroll_region: Range<usize>,
     fg: u32,
     bg: u32,
 }
@@ -230,6 +233,27 @@ impl Perform for TerminalGrid {
                     }
                 }
             },
+            'G' if !ignore && intermediates.is_empty() => {
+                let col = params.iter().next().map_or(1, |p| p[0].max(1) as usize);
+                self.cursor_x = (col - 1).min(self.width_chars - 1);
+            },
+            'r' if !ignore && intermediates.is_empty() => {
+                let mut values = params.iter();
+                let top = values.next().map_or(1, |p| p[0].max(1) as usize);
+                let bottom = values.next().map_or(self.height_chars, |p| {
+                    if p[0] == 0 { self.height_chars } else { p[0] as usize }
+                });
+
+                if top < bottom && bottom <= self.height_chars {
+                    self.scroll_region = (top - 1)..bottom;
+                    self.cursor_x = 0;
+                    self.cursor_y = 0;
+                }
+            },
+            'L' | 'M' if !ignore && intermediates.is_empty() => {
+                let count = params.iter().next().map_or(1, |p| p[0].max(1) as usize);
+                self.shift_rows(self.cursor_y, count, action == 'L');
+            },
             _ => {}
         }
     }
@@ -275,11 +299,48 @@ impl TerminalGrid {
         }
     }
 
-    fn newline(&mut self) {
-        if self.cursor_y < self.height_chars - 1 {
-            self.cursor_y += 1;
+    fn shift_rows(&mut self, row: usize, count: usize, insert: bool) {
+        if !self.scroll_region.contains(&row) {
+            return;
+        }
+
+        let end = self.scroll_region.end;
+        let count = count.min(end - row);
+        let width = self.width_chars;
+        let start_cell = row * width;
+        let end_cell = end * width;
+        let shift = count * width;
+
+        let blank = Cell {
+            char: ' ',
+            fg: self.current_fg,
+            bg: self.current_bg,
+        };
+
+        if insert {
+            self.cells.copy_within(start_cell..end_cell - shift, start_cell + shift);
+            self.cells[start_cell..start_cell + shift].fill(blank);
         } else {
-            self.scroll();
+            self.cells.copy_within(start_cell + shift..end_cell, start_cell);
+            self.cells[end_cell - shift..end_cell].fill(blank);
+        }
+
+        for y in row..end {
+            for x in 0..width {
+                self.draw_cell(x, y);
+            }
+        }
+    }
+
+    fn newline(&mut self) {
+        if self.cursor_y + 1 == self.scroll_region.end {
+            if self.scroll_region.start == 0 && self.scroll_region.end == self.height_chars {
+                self.scroll();
+            } else {
+                self.shift_rows(self.scroll_region.start, 1, false);
+            }
+        } else if self.cursor_y + 1 < self.height_chars {
+            self.cursor_y += 1;
         }
     }
 
@@ -368,9 +429,11 @@ impl TerminalGrid {
             cursor_x: self.cursor_x,
             cursor_y: self.cursor_y,
             cursor_visible: self.cursor_visible,
+            scroll_region: self.scroll_region.clone(),
             fg: self.current_fg,
             bg: self.current_bg,
         });
+        self.scroll_region = 0..self.height_chars;
         self.clear_screen();
     }
 
@@ -381,6 +444,7 @@ impl TerminalGrid {
         self.cursor_x = saved.cursor_x;
         self.cursor_y = saved.cursor_y;
         self.cursor_visible = saved.cursor_visible;
+        self.scroll_region = saved.scroll_region;
         self.current_fg = saved.fg;
         self.current_bg = saved.bg;
         self.present_from = Some(0);
