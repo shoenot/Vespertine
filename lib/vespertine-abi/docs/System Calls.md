@@ -1,3 +1,5 @@
+# System Calls 
+
 Each system call has a number and up to two logical arguments. Calls that return report a status code, where 0 means success. The result is defined only on success.
 
 | Syscall Number | Call                 | First Argument                            | Second Argument                            | Result on success         |
