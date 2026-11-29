@@ -1,3 +1,5 @@
+# Process and thread lifecycle
+
 A process owns an address space, a handle table, credentials, and a default memory pool. Its threads share those resources. Each thread has its own context and kernel stack, and the scheduler runs threads independently. The `ProcessControlBlock` tracks both how many threads are active and how many still need to be reaped.
 
 ```rust
