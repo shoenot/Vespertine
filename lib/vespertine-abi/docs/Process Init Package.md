@@ -1,3 +1,5 @@
+# ProcessInitPackage
+
 The kernel places a `ProcessInitPackage` on the new process's initial user stack. It contains the startup handles, named capability grants, and command line args. An ELF runtime can locate it through the AT_VESPERTINE_INITPKG auxiliary-vector entry (0x6fff_0001). The entry's value is the package's address inside the new process. The package is 88 bytes total, and 8-byte aligned.
 
 | Byte Offset | Field                              | Meaning                                                                                                                                             |
