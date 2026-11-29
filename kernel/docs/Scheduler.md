@@ -1,3 +1,5 @@
+# Scheduler
+
 Vespertine schedules threads. Each CPU has its own `SchedulerState`:
 
 ```rust
