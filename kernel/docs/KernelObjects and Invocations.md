@@ -1,3 +1,5 @@
+# KernelObjects and Invocations
+
 Vespertine presents all kernel resources as invokable objects. A file, process, socket endpoint, mempool etc. all expose different operations through the same interface. To use one, a process supplies a **handle** identifying the object and an **invocation** describing what to do with it. The same FileOp::Read operation can read bytes from an ext2 file or a socket. The object behind the handle determines what 'read' means.
 
 The objects implement the KernelObject trait. The main entry point is: 
