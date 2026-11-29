@@ -13,6 +13,7 @@ use vespertine_abi::{
 extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
+use alloc::collections::BTreeMap;
 
 use vrt::once::OnceCell;
 use vrt::syscall::{
@@ -146,6 +147,7 @@ pub struct Exec {
     name: String,
     argv0: String,
     args: Vec<String>,
+    environment: BTreeMap<String, String>,
     root: HandleID,
     cwd: HandleID,
     source: HandleID,
@@ -194,6 +196,11 @@ impl Exec {
 
     pub fn args(mut self, args: &[String]) -> Self {
         self.args.extend_from_slice(args);
+        self
+    }
+
+    pub fn env(mut self, name: &str, value: &str) -> Self {
+        self.environment.insert(name.into(), value.into());
         self
     }
 
@@ -264,6 +271,7 @@ impl Exec {
             args_buf.extend_from_slice(arg.as_bytes());
             args_buf.push(0);
         }
+        let env_buf = encode_env(&self.environment)?;
         let op = ProcManOp::Spawn {
             name_ptr: self.name.as_ptr() as usize,
             name_len: self.name.len(),
@@ -279,6 +287,8 @@ impl Exec {
             capabilities_len: self.capabilities.len(),
             args_buffer_ptr: args_buf.as_ptr() as usize,
             args_buffer_len: args_buf.len(),
+            env_buffer_ptr: env_buf.as_ptr() as usize,
+            env_buffer_len: env_buf.len(),
             start_suspended: self.start_suspended,
         };
 
@@ -310,6 +320,7 @@ impl Exec {
             name: argv0.clone(),
             argv0,
             args: Vec::new(),
+            environment: BTreeMap::new(),
             root: env::root(),
             cwd: env::cwd(),
             source: env::source(),
@@ -391,3 +402,18 @@ impl Iterator for ReadProcesses {
 pub fn list_processes() -> Result<ReadProcesses, Error> { process_manager()?.list(0) }
 
 pub fn open_process(pid: usize, rights: AccessRights) -> Result<Process, Error> { process_manager()?.open(pid, rights) }
+
+fn encode_env(env: &BTreeMap<String, String>) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    for (name, value) in env {
+        if name.is_empty() || name.as_bytes().contains(&b'=') 
+            || name.as_bytes().contains(&0) || value.as_bytes().contains(&0) {
+                return Err(Error::invalid_argument("invalid environment entry".into()));
+        }
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(b'=');
+        bytes.extend_from_slice(value.as_bytes());
+        bytes.push(0);
+    }
+    Ok(bytes)
+}

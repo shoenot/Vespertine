@@ -191,11 +191,11 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let mut auth = connect_auth()?;
     let default_user = auth.default_user()?;
 
-    println!("[INFO] Launching terminal...");
-    log.write_string("Launching terminal".into())?;
+    println!("[INFO] Launching gloam...");
+    log.write_string("Launching gloam".into())?;
 
     let terminal = launcher::spawn_local(
-        "terminal", 
+        "gloam", 
         AppIoMode::Terminal, 
         &launcher_policy, 
         UserID(default_user.user.id), 

@@ -125,6 +125,9 @@ pub enum ProcManOp {
         args_buffer_ptr: usize,
         args_buffer_len: usize,
 
+        env_buffer_ptr: usize,
+        env_buffer_len: usize,
+
         start_suspended: bool,
     },
     List {

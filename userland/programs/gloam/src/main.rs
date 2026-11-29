@@ -41,7 +41,7 @@ pub const BG_COLOR: u32 = 0x11080d;
 fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let log = SystemLog::connect();
     let fb_grant = env::capability(CAP_FRAMEBUFFER)
-        .ok_or_else(|| Error::access_denied("Terminal requires a framebuffer grant".into()))?;
+        .ok_or_else(|| Error::access_denied("Gloam requires a framebuffer grant".into()))?;
     let fb = Framebuffer::from_handle(fb_grant.id)?;
     let info = fb.info();
 

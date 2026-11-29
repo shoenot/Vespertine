@@ -1,6 +1,6 @@
 [application]
-id = "os.vespertine.terminal"
-bundle = "terminal"
+id = "os.vespertine.gloam"
+bundle = "gloam"
 
 [grants]
 capabilities = ["framebuffer"]

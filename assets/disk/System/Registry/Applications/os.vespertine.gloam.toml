@@ -1,12 +1,12 @@
 version = 1 
 
 [[application]]
-id = "os.vespertine.terminal"
-bundle = "/Programs/terminal.app"
+id = "os.vespertine.gloam"
+bundle = "/Programs/gloam.app"
 default-entrypoint = "main"
 
 [application.aliases]
-terminal = "main"
+gloam = "main"
 
 [installation]
 installed-ts = 2026-06-26T19:00:00Z

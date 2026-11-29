@@ -93,6 +93,8 @@ impl KernelObject for ProcessManager {
                 capabilities_len,
                 args_buffer_ptr,
                 args_buffer_len,
+                env_buffer_ptr,
+                env_buffer_len,
                 start_suspended,
             }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
@@ -108,6 +110,7 @@ impl KernelObject for ProcessManager {
                     .ok_or(InvocationError::InvalidArgument)?;
 
                 if grant_bytes.checked_add(args_buffer_len)
+                    .and_then(|bytes| bytes.checked_add(env_buffer_len))
                     .is_none_or(|bytes| bytes > PAGE_SIZE_4K) {
                         return Err(InvocationError::OutOfMemory);
                 }
@@ -164,6 +167,16 @@ impl KernelObject for ProcessManager {
                 let name_bytes = unsafe { copy_spawn_buffer(ctx, name_ptr, name_len)? };
                 let name_str = String::from_utf8(name_bytes).map_err(|_| InvocationError::InvalidArgument)?;
                 let args_buffer = unsafe { copy_spawn_buffer(ctx, args_buffer_ptr, args_buffer_len)? };
+                let env_buffer = if env_buffer_len == 0 {
+                    Vec::new()
+                } else  {
+                    unsafe { copy_spawn_buffer(ctx, env_buffer_ptr, env_buffer_len)? }
+                };
+                for buffer in [args_buffer.as_slice(), env_buffer.as_slice()] {
+                    if !buffer.is_empty() && buffer.last() != Some(&0) {
+                        return Err(InvocationError::InvalidArgument)
+                    }
+                }
                 let argc = args_buffer.iter().filter(|&&b| b == 0).count();
 
                 // create the process
@@ -213,6 +226,7 @@ impl KernelObject for ProcessManager {
                         &child_capabilities,
                         &args_buffer,
                         argc,
+                        &env_buffer,
                         initpkg,
                         load_result.entry_point,
                         load_result.phdr_addr,

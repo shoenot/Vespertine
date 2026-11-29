@@ -1,0 +1,7 @@
+[defaults]
+TERM = "gloam"
+EDITOR = "nano"
+
+[applications."ports.gnu.nano"]
+HOME = "/Users/Dev/Home"
+XDG_CONFIG_HOME = "/Users/Dev/Config"

@@ -26,3 +26,4 @@ pub mod term;
 pub mod typed;
 pub mod vreg;
 pub mod notifications;
+pub mod launch_adapter;

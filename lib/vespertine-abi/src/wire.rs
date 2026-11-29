@@ -1,6 +1,6 @@
 use crate::{AccessRights, BrokerOp, CapabilityID, ChannelOp, ClockOp, DirectoryOp, FileOp, HandleID, Invocation, IoQueueOp, MemManOp, MemPoolOp, NotificationOp, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, WaitOp};
 
-pub const INVOCATION_WIRE_LEN: usize = 136;
+pub const INVOCATION_WIRE_LEN: usize = 152;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -120,7 +120,9 @@ fn decode_spawn(body: &[u8]) -> Result<ProcManOp, SysError> {
         capabilities_len: word(body, 88)?,
         args_buffer_ptr: word(body, 96)?,
         args_buffer_len: word(body, 104)?,
-        start_suspended: bool_at(body, 112)?,
+        env_buffer_ptr: word(body, 112)?,
+        env_buffer_len: word(body, 120)?,
+        start_suspended: bool_at(body, 128)?,
     })
 }
 

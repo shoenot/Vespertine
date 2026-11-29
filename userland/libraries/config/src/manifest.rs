@@ -20,6 +20,9 @@ pub struct AppManifest {
 pub struct AppMetadata {
     pub name: String,
     pub id: String,
+
+    #[serde(default, rename = "launch-adapter")]
+    pub launch_adapter: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

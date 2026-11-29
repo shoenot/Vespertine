@@ -1,9 +1,9 @@
 [application]
-name = "terminal"
-id = "os.vespertine.terminal"
+name = "gloam"
+id = "os.vespertine.gloam"
 
 [entrypoints.main]
-binary = "terminal"
+binary = "gloam"
 input = "terminal"
 modes = ["terminal"]
 default = "terminal"

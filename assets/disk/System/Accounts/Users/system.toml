@@ -6,5 +6,5 @@ name = "system"
 display-name = "System"
 first-name = "System"
 last-name = ""
-home = "/System"
+root = "/System"
 roles = ["system"]

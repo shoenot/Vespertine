@@ -76,15 +76,11 @@ impl Perform for TerminalGrid {
         match byte {
             b'\n' => {
                 self.newline();
-            }
+            },
             b'\r' => self.cursor_x = 0,
             b'\x08' => {
-                // backspace
-                if self.cursor_x > 0 {
-                    self.cursor_x -= 1;
-                    self.clear_cell(self.cursor_x, self.cursor_y);
-                }
-            }
+                self.cursor_x = self.cursor_x.saturating_sub(1);
+            },
             _ => {}
         }
     }
@@ -167,6 +163,36 @@ impl Perform for TerminalGrid {
                 // cursor backward/left (cub)
                 let n = params.iter().next().map(|p| p[0] as usize).unwrap_or(1);
                 self.cursor_x = self.cursor_x.saturating_sub(n);
+            },
+            'P' | 'X' if !ignore && intermediates.is_empty() => {
+                let count = params.iter()
+                    .next()
+                    .and_then(|param| param.first().copied())
+                    .unwrap_or(1)
+                    .max(1) as usize;
+
+                let row = self.cursor_y;
+                let width = self.width_chars;
+                let col = self.cursor_x.min(width);
+                let count = count.min(width - col);
+
+                if action == 'P' && count != 0 {
+                    let row_start = row * width;
+                    self.cells.copy_within(
+                        row_start + col + count..row_start + width,
+                        row_start + col,
+                    );
+                    for x in col..width - count {
+                        self.draw_cell(x, row);
+                    }
+                    for x in width - count..width {
+                        self.clear_cell(x, row);
+                    }
+                } else {
+                    for x in col..col + count {
+                        self.clear_cell(x, row);
+                    }
+                }
             },
             'K' => {
                 // erase in line (el)

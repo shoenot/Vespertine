@@ -33,11 +33,18 @@ use vstd::vreg::{
     ResolvedApplication,
     VRegistryClient,
 };
+use vstd::NamespaceRights;
+use vstd::launch_adapter::read_environment;
+
 
 use crate::meta::load_manifest;
 use crate::policy::{
     CapabilityPolicy, LaunchPolicy, PolicyStore,
 };
+
+const LAUNCH_ADAPTERS: &[(&str, &str)] = &[
+    ("posix", "/System/Core/posixer"),
+];
 
 struct AcceptedHandle {
     handle: HandleID,
@@ -113,6 +120,12 @@ pub fn handle_request(
 struct PreparedLaunch {
     app: ResolvedApplication,
     policy: LaunchPolicy,
+    adapter_path: Option<&'static str>,
+}
+
+fn resolve_launch_adapter(id: &str) -> Result<&'static str, Error> {
+    LAUNCH_ADAPTERS.iter().find_map(|&(name, path)| (name == id).then_some(path))
+        .ok_or_else(|| Error::invalid_argument(format!("unknown launch adapter '{id}'")))
 }
 
 struct PrepareError {
@@ -157,7 +170,10 @@ fn prepare_launch(name: &str, mode: AppIoMode, policies: &PolicyStore) -> Result
         ));
     }
 
-    Ok(PreparedLaunch { app, policy })
+    let adapter_path = manifest.application.launch_adapter.as_deref().map(resolve_launch_adapter).transpose()
+        .map_err(|error| PrepareError::invalid(error, Some("Invalid launch adapter")))?;
+
+    Ok(PreparedLaunch { app, policy, adapter_path })
 }
 
 pub struct LaunchHandles {
@@ -166,8 +182,34 @@ pub struct LaunchHandles {
     pub cwd: HandleID,
 }
 
-fn spawn_application(launch: PreparedLaunch, user: UserID, handles: LaunchHandles, args: &[String], capabilites: &[AcceptedCapability]) -> Result<Process, Error> {
-    let PreparedLaunch { app, policy } = launch;
+fn run_launch_adapter(path: &str, user: UserID, app_id: &str) -> Result<Vec<(String, String)>, Error> {
+    let rights = AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST;
+
+    let (helper, reply) = Exec::open(&Path::new(path), path.into())?
+        .arg(app_id.into())
+        .user(user)
+        .namespace_rights(NamespaceRights::from_access_rights(rights))
+        .spawn_piped_sink()
+        .map_err(|error| error.context(format_args!("starting launch adapter '{path}'")))?;
+
+    let result = read_environment(&reply)
+        .map_err(|error| error.context(format_args!("launch adapter '{path}'")));
+
+    if result.is_err() {
+        let _ = helper.send_kill();
+    }
+
+    result
+}
+
+fn spawn_application(
+    launch: PreparedLaunch,
+    user: UserID,
+    handles: LaunchHandles,
+    args: &[String],
+    capabilities: &[AcceptedCapability],
+) -> Result<Process, Error> {
+    let PreparedLaunch { app, policy, adapter_path } = launch;
     let binary_path = format!("{}/bin/{}", app.bundle, app.binary);
     let mut exec = Exec::open(&Path::new(&binary_path), app.binary)?
         .start_suspended()
@@ -178,8 +220,18 @@ fn spawn_application(launch: PreparedLaunch, user: UserID, handles: LaunchHandle
         .namespace_rights(policy.namespace_rights)
         .user(user);
 
-    for grant in capabilites {
-        exec = exec.grant_new(grant.handle.handle(), grant.policy.capability, grant.policy.rights)?;
+    for grant in capabilities {
+        exec = exec.grant_new(
+            grant.handle.handle(),
+            grant.policy.capability,
+            grant.policy.rights,
+        )?;
+    }
+
+    if let Some(path) = adapter_path {
+        for (name, value) in run_launch_adapter(path, user, &app.app_id)? {
+            exec = exec.env(&name, &value);
+        }
     }
 
     exec.spawn()

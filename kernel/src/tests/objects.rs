@@ -315,6 +315,8 @@ async fn test_failed_spawn_releases_child() {
         capabilities_len: 0,
         args_buffer_ptr: args.as_ptr() as usize,
         args_buffer_len: args.len(),
+        env_buffer_ptr: 0,
+        env_buffer_len: 0,
         start_suspended: true,
     };
 

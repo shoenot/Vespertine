@@ -1,6 +1,7 @@
 [application]
 name = "GNU nano"
 id = "ports.gnu.nano"
+launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "nano"

@@ -26,7 +26,7 @@ pub struct UserAccount {
     pub display_name: String,
     pub first_name: String,
     pub last_name: String,
-    pub home: String,
+    pub user_root: String,
     pub roles: Vec<String>,
 }
 
@@ -65,24 +65,15 @@ fn validate_name(name: &str) -> Result<(), Error> {
 fn validate_record(record: &UserRecord) -> Result<(), Error> {
     validate_name(&record.name)?;
 
-    if record.id == SYSTEM_USER.0 && record.name != "system" {
-        return Err(Error::invalid_argument("system user must be named system".into()));
-    }
-
-    if record.name == "system" && record.id != SYSTEM_USER.0 {
-        return Err(Error::invalid_argument("system account must use user ID 0".into()));
-    }
-
-    if record.home.is_empty() || record.home.contains('\0') {
-        return Err(Error::invalid_argument("invalid user home directory".into()));
-    }
-
     if record.id == SYSTEM_USER.0 {
-        if record.home != "/System" {
-            return Err(Error::invalid_argument("system account home must be /System".into()));
+        if record.user_root != "/System" {
+            return Err(Error::invalid_argument("system account root must be /System".into()));
         }
-    } else if !record.home.starts_with("/Users/") {
-        return Err(Error::invalid_argument("user home directory must be under /Users".into()));
+    } else {
+        let directory = record.user_root.strip_prefix("/Users/").ok_or_else(|| {
+            Error::invalid_argument("user root directory must be under /Users".into())
+        })?;
+        validate_name(directory).map_err(|error| error.context("invalid account root directory"))?;
     }
 
     if record.display_name.is_empty() {
@@ -100,7 +91,7 @@ impl UserAccount {
     pub fn info(&self) -> Result<AccountInfo, Error> {
         Ok(AccountInfo {
             user: named_user_value(self.id.0, &self.name, &self.display_name, &self.first_name, &self.last_name)?,
-            home: self.home.clone(),
+            user_root: self.user_root.clone(),
             roles: self.roles.clone(),
         })
     }
@@ -151,7 +142,7 @@ impl AccountStore {
                 display_name: file.user.display_name,
                 first_name: file.user.first_name,
                 last_name: file.user.last_name,
-                home: file.user.home,
+                user_root: file.user.user_root,
                 roles: file.user.roles,
             };
 

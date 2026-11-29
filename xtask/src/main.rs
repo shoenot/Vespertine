@@ -18,7 +18,8 @@ const CORE_DAEMONS: &[&str] = &[
     "auth",
 	"hesper",
 	"vreg",
-	"vlog"
+	"vlog",
+    "posixer",
 ];
 
 const BUNDLE_APPS: &[&str] = &[
@@ -31,12 +32,12 @@ const BUNDLE_APPS: &[&str] = &[
 	"stream",
 	"sys",
 	"table",
-	"terminal",
+	"gloam",
     "vtest"
 ];
 
-const DEV_HOME_PATH: &str = "Users/Dev";
-const DEV_HOME_OWNER: &str = "1000:1000";
+const DEV_USER_ROOT: &str = "Users/Dev";
+const DEV_ROOT_OWNER: &str = "1000:1000";
 
 static ASM_FILES: &[(&str, &str)] = &[
     ("lib/vk-hal/src/x86_64/fpu/fpu.asm", "fpu.o"),
@@ -322,8 +323,12 @@ fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
         .map_err(|err| format!("creating system services directory: {err}"))?;
     fs::create_dir_all(stage.join("System/Logs"))
         .map_err(|err| format!("creating system logs directory: {err}"))?;
-    fs::create_dir_all(stage.join(DEV_HOME_PATH))
-        .map_err(|err| format!("creating staged home directory: {err}"))?;
+    let account_root = stage.join(DEV_USER_ROOT);
+    for name in ["Home", "Config"] {
+        let path = account_root.join(name);
+        fs::create_dir_all(&path)
+            .map_err(|err| format!("creating staged directory {}: {err}", path.display()))?;
+    }
     Ok(())
 }
 
@@ -338,12 +343,12 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
         .arg(format!("of={}", partition_img.display()));
     run_cmd(dd_zero, "Zeroing partition image")?;
 
-    let home = stage.join(DEV_HOME_PATH);
+    let account_root = stage.join(DEV_USER_ROOT);
     let mke2fs_script = r#"
         chown -R 0:0 "$1"
         chmod 0755 "$1/Users"
-        chmod 0700 "$3"
-        chown "$4" "$3"
+        chmod 0700 "$3" "$3/Home" "$3/Config"
+        chown -hR -P "$4" "$3"
         mke2fs -q -F -t ext2 -d "$1" "$2"
     "#;
 
@@ -352,8 +357,8 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
         .args(["sh", "-ec", mke2fs_script, "build-ext2"])
         .arg(stage)
         .arg(&partition_img)
-        .arg(&home)
-        .arg(DEV_HOME_OWNER);
+        .arg(&account_root)
+        .arg(DEV_ROOT_OWNER);
 
     run_cmd(fakeroot, "building ext2 partition with fakeroot mke2fs")?;
 

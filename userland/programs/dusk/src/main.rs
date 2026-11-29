@@ -23,7 +23,8 @@ use crate::sys::foreground::Foreground;
 fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
     let user= Process::info_from_handle(env::self_handle())?.user;
     let account = AuthClient::connect()?.lookup_id(user)?;
-    runtime.context.change_dir(Path::new(&account.home).to_path_buf())
+    let home = account.home();
+    runtime.context.change_dir(Path::new(&home).to_path_buf())
 }
 
 #[vapp::main]

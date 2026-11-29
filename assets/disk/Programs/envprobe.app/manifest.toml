@@ -1,0 +1,13 @@
+[application]
+name = "envprobe"
+id = "core.vespertine.envprobe"
+launch-adapter = "posix"
+
+[entrypoints.main]
+binary = "envprobe"
+input = "text"
+modes = ["text"]
+output = "text"
+
+[permissions]
+capabilities = ["runtime-libc"]

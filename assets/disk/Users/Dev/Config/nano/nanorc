@@ -1,0 +1,6 @@
+set linenumbers
+set constantshow
+set smarthome
+set softwrap
+set atblanks
+include "/System/POSIX/share/nano/*.nanorc"

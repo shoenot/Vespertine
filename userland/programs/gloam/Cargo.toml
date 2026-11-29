@@ -1,10 +1,10 @@
 [package]
-name = "terminal"
+name = "gloam"
 version = "0.1.0"
 edition = "2024"
 
 [[bin]]
-name = "terminal"
+name = "gloam"
 test = false
 bench = false
 

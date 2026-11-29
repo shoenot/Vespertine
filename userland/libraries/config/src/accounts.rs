@@ -29,7 +29,9 @@ pub struct UserRecord {
     pub display_name: String,
     pub first_name: String,
     pub last_name: String,
-    pub home: String,
+
+    #[serde(rename = "root")]
+    pub user_root: String,
 
     #[serde(default)]
     pub roles: Vec<String>,

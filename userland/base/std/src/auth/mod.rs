@@ -1,6 +1,7 @@
 extern crate alloc;
 
 use alloc::string::String;
+use alloc::format;
 use alloc::vec::Vec;
 use core::ptr::read_unaligned;
 use core::slice;
@@ -32,15 +33,24 @@ use crate::{
 
 const MAX_USER_NAME: usize = 64;
 const MAX_USER_DISPLAY_NAME: usize = 255;
-const MAX_HOME_PATH: usize = 4096;
+const MAX_USER_ROOT_PATH: usize = 4096;
 const MAX_ROLE: usize = 64;
 const MAX_ROLES: usize = 32;
 
 #[derive(Debug, Clone)]
 pub struct AccountInfo {
     pub user: UserValue,
-    pub home: String,
+    pub user_root: String,
     pub roles: Vec<String>,
+}
+
+impl AccountInfo {
+    pub fn home(&self) -> String {
+        if self.user_root == "/System" {
+            return self.user_root.clone();
+        }
+        format!("{}/Home", self.user_root)
+    }
 }
 
 #[derive(Debug)]
@@ -78,7 +88,7 @@ fn read_user_value(reader: &mut PayloadReader<'_>) -> Result<UserValue, Error> {
 
 fn write_account(output: &mut Vec<u8>, account: &AccountInfo) -> Result<(), Error> {
     write_user_value(output, &account.user);
-    write_string(output, &account.home, MAX_HOME_PATH, "account home")?;
+    write_string(output, &account.user_root, MAX_USER_ROOT_PATH, "account user root")?;
     if account.roles.len() > MAX_ROLES {
         return Err(Error::invalid_argument("account has too many roles".into()));
     }
@@ -92,7 +102,7 @@ fn write_account(output: &mut Vec<u8>, account: &AccountInfo) -> Result<(), Erro
 
 fn read_account(reader: &mut PayloadReader<'_>) -> Result<AccountInfo, Error> {
     let user = read_user_value(reader)?;
-    let home = reader.read_string(MAX_HOME_PATH, "account home")?;
+    let user_root = reader.read_string(MAX_USER_ROOT_PATH, "account user root")?;
     let role_count = reader.read_u32()? as usize;
 
     if role_count > MAX_ROLES {
@@ -105,7 +115,7 @@ fn read_account(reader: &mut PayloadReader<'_>) -> Result<AccountInfo, Error> {
         roles.push(reader.read_string(MAX_ROLE, "account role")?);
     }
 
-    Ok(AccountInfo { user, home, roles })
+    Ok(AccountInfo { user, user_root, roles })
 }
 
 pub fn send_default_user_request(socket: &Socket, request_id: u32) -> Result<(), Error> {
