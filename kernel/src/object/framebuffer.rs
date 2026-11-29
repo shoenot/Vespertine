@@ -13,14 +13,14 @@ use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::vmo::VmoObject;
 use crate::object::obj::KernelObject;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::drivers::video::FramebufferInfo;
 
 #[derive(Debug)]
 pub struct FramebufferDevice {
     pub vmo: Arc<VmoObject>,
     pub info: FramebufferInfo,
-    pub offset: TicketLock<usize>,
+    pub offset: IrqTicketLock<usize>,
 }
 
 #[async_trait]

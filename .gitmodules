@@ -1,3 +1,0 @@
-[submodule "ports"]
-	path = ports
-	url = https://github.com/shoenot/vespertine-ports.git

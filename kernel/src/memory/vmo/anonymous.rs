@@ -8,12 +8,12 @@ use crate::memory::pool::{PoolReservation, PoolState};
 use crate::memory::Frame4K;
 use crate::memory::PAGE_SIZE_4K;
 use crate::object::invoke::InvocationError;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct AnonymousVmo {
     size: usize,
-    pages: TicketLock<BTreeMap<usize, Arc<Frame4K>>>,
+    pages: IrqTicketLock<BTreeMap<usize, Arc<Frame4K>>>,
     _reservation: Option<PoolReservation>,
 }
 
@@ -28,7 +28,7 @@ impl AnonymousVmo {
     }
 
     fn with_reservation(size: usize, reservation: Option<PoolReservation>) -> Arc<Self> {
-        Arc::new(Self { size, pages: TicketLock::new(BTreeMap::new()), _reservation: reservation })
+        Arc::new(Self { size, pages: IrqTicketLock::new(BTreeMap::new()), _reservation: reservation })
     }
 
     pub fn get_page(&self, offset: usize) -> Result<Arc<Frame4K>, ()> {

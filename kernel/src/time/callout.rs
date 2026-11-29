@@ -12,7 +12,7 @@ use hal::interrupts::{
 
 use crate::KERNEL_PROCESS;
 use crate::cpu::{KernelCoreData, current_core_id, current_core_mut};
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::ThreadState;
 use crate::sched::dispatch::{cancel_block_if_awoken, create_tcb};
 use crate::sched::priority::ThreadPriority;
@@ -21,12 +21,12 @@ use crate::time::get_time;
 pub struct TimerRegistration {
     active: AtomicBool,
     fired: AtomicBool,
-    waker: TicketLock<Option<Waker>>,
+    waker: IrqTicketLock<Option<Waker>>,
 }
 
 impl TimerRegistration {
     pub fn new() -> Arc<Self> {
-        Arc::new(Self { active: AtomicBool::new(true), fired: AtomicBool::new(false), waker: TicketLock::new(None) })
+        Arc::new(Self { active: AtomicBool::new(true), fired: AtomicBool::new(false), waker: IrqTicketLock::new(None) })
     }
 
     pub fn register(&self, waker: &Waker) {

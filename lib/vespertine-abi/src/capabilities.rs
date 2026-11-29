@@ -7,6 +7,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct CapabilityID(pub usize);
 
+/// Associates capability name with a handle and its granted rights in the new process.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct CapabilityGrant {

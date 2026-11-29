@@ -28,7 +28,7 @@ use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::obj::KernelObject;
 use crate::sync::{
     KernelOnceCell,
-    TicketLock,
+    IrqTicketLock,
 };
 
 pub const COLOR_BG: u32 = 0x11080d;
@@ -44,7 +44,7 @@ fn load_font() -> Psf<'static> {
     }
 }
 
-pub static LOGGER: TicketLock<Logger> = TicketLock::new(Logger {
+pub static LOGGER: IrqTicketLock<Logger> = IrqTicketLock::new(Logger {
     serial_writer: MaybeUninit::uninit(),
     screen_enabled: true,
     current_row: 0,

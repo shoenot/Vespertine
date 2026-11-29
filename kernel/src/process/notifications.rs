@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use vespertine_abi::{AccessRights, HandleID, Invocation, NotificationOp, Signal, WaitOp};
 
 use crate::object::invoke::InvokeContext;
-use crate::{executor::waiter::{AsyncWaiter, WaiterList}, object::{help::RightsWrapper, invoke::InvocationError, obj::{KernelObject, ObjectWaitFuture}}, sync::TicketLock as IrqTicketLock};
+use crate::{executor::waiter::{AsyncWaiter, WaiterList}, object::{help::RightsWrapper, invoke::InvocationError, obj::{KernelObject, ObjectWaitFuture}}, sync::IrqTicketLock};
 
 #[derive(Debug, Clone, Copy)]
 enum NotificationState {

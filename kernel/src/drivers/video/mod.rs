@@ -3,7 +3,7 @@ use hal::boot::{self, BootFramebuffer};
 
 use crate::object::framebuffer::FramebufferDevice;
 use crate::object::vmo::VmoObject;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::drivers::logger;
 use crate::memory::vmo::DeviceVmo;
 
@@ -42,5 +42,5 @@ pub fn init_framebuffer() -> FramebufferDevice {
     let fb_vmo_obj = Arc::new(VmoObject::new(fb_vmo));
 
     let info = FramebufferInfo { width: fb.width, height: fb.height, pitch: fb.pitch, bpp: fb.bpp };
-    FramebufferDevice { vmo: fb_vmo_obj, info, offset: TicketLock::new(0) }
+    FramebufferDevice { vmo: fb_vmo_obj, info, offset: IrqTicketLock::new(0) }
 }

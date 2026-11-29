@@ -15,7 +15,7 @@ use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::invoke::output::encode_file_stat;
 use crate::object::vmo::{VmoObject, install_private_file_vmo, new_private_file_vmo};
 use crate::object::obj::KernelObject;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::process::current_process;
 use crate::memory::vmo::AnonymousVmo;
 use crate::memory::PAGE_SIZE_4K;
@@ -25,7 +25,7 @@ use crate::memory::PAGE_SIZE_4K;
 pub struct FileObj {
     addr: *const u8,
     size: usize,
-    offset: TicketLock<usize>,
+    offset: IrqTicketLock<usize>,
 }
 
 unsafe impl Send for FileObj {}
@@ -129,7 +129,7 @@ impl KernelObject for FileObj {
 }
 
 impl FileObj {
-    pub const fn new(addr: *const u8, size: usize) -> Self { Self { addr, size, offset: TicketLock::new(0) } }
+    pub const fn new(addr: *const u8, size: usize) -> Self { Self { addr, size, offset: IrqTicketLock::new(0) } }
 
     // unix behavior: returns 0 if there's nothing to read
     fn read_file(&self, offset: usize, buffer_ptr: usize, req_len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {

@@ -32,7 +32,7 @@ use hal::interrupts::{
 };
 
 use crate::cpu::{current_core_id, current_core_mut};
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::dispatch::{
     cancel_block_if_awoken,
     wake_thread,
@@ -46,7 +46,7 @@ use crate::time::arm_sleep_ns;
 
 static TASK_ID_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-pub static RUN_QUEUE: TicketLock<VecDeque<Arc<Task>>> = TicketLock::new(VecDeque::new());
+pub static RUN_QUEUE: IrqTicketLock<VecDeque<Arc<Task>>> = IrqTicketLock::new(VecDeque::new());
 
 pub static EXECUTOR_THREAD_PTR: AtomicPtr<Thread> = AtomicPtr::new(null_mut());
 static EXECUTOR_AWOKEN: AtomicBool = AtomicBool::new(false);
@@ -64,13 +64,13 @@ enum TaskState {
 pub struct Task {
     task_id: usize,
     state: AtomicU8,
-    future: TicketLock<Pin<Box<dyn Future<Output = ()> + Send>>>,
+    future: IrqTicketLock<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl Task {
     pub fn new(future: impl Future<Output = ()> + 'static + Send) -> Self {
         let id = TASK_ID_COUNTER.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        Self { task_id: id, state: AtomicU8::new(TaskState::Idle as u8), future: TicketLock::new(Box::pin(future)) }
+        Self { task_id: id, state: AtomicU8::new(TaskState::Idle as u8), future: IrqTicketLock::new(Box::pin(future)) }
     }
 
     pub fn poll(&self, context: &mut Context<'_>) -> Poll<()> {

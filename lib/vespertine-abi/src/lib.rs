@@ -1,7 +1,6 @@
 #![no_std]
 #![no_main]
 pub mod app;
-mod bitwise;
 pub mod op;
 pub mod protocol;
 pub mod tag;

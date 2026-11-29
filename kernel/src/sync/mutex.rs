@@ -16,7 +16,7 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::wait::WaitQueue;
 use crate::sched::{
@@ -25,7 +25,7 @@ use crate::sched::{
 
 pub struct Mutex<T> {
     is_locked: AtomicBool,
-    wait_queue: TicketLock<WaitQueue>,
+    wait_queue: IrqTicketLock<WaitQueue>,
     data: UnsafeCell<T>,
 }
 
@@ -44,7 +44,7 @@ pub struct MutexGuard<'a, T> {
 
 impl<T> Mutex<T> {
     pub const fn new(data: T) -> Self {
-        Self { is_locked: AtomicBool::new(false), wait_queue: TicketLock::new(WaitQueue::new()), data: UnsafeCell::new(data) }
+        Self { is_locked: AtomicBool::new(false), wait_queue: IrqTicketLock::new(WaitQueue::new()), data: UnsafeCell::new(data) }
     }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {

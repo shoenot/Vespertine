@@ -31,7 +31,7 @@ use crate::cpu::{current_core, current_core_id};
 use crate::cpu::current_core_mut;
 use crate::executor::EXECUTOR_THREAD_PTR;
 use crate::executor::waiter::AsyncWaiter;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::dispatch::{
     cancel_block_if_awoken,
     wake_thread,
@@ -112,7 +112,7 @@ pub struct Virtqueue {
     pub last_seen_used: u16,
     pub queue_notify_off: u16,
 
-    pub requests: TicketLock<Vec<Option<Arc<BlockRequest>>>>,
+    pub requests: IrqTicketLock<Vec<Option<Arc<BlockRequest>>>>,
 }
 
 impl Drop for Virtqueue {
@@ -127,7 +127,7 @@ impl Drop for Virtqueue {
 
 #[derive(Debug)]
 pub struct VirtqueueState {
-    pub vq: TicketLock<Virtqueue>,
+    pub vq: IrqTicketLock<Virtqueue>,
     pub worker_tcb: AtomicPtr<Thread>,
     pub has_interrupts: AtomicBool,
     pub awoken: AtomicBool,
@@ -286,7 +286,7 @@ pub fn vq_setup(drv: &VirtioBlockDriver, q_idx: u16) -> Option<Virtqueue> {
 
         let mut requests = Vec::new();
         requests.resize(q_size as usize, None);
-        let requests = TicketLock::new(requests);
+        let requests = IrqTicketLock::new(requests);
 
         Some(Virtqueue {
             desc: desc_virt,
@@ -332,7 +332,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
         for i in 0..num_to_setup {
             let vq = vq_setup(&drv, i as u16)?;
             queues.push(VirtqueueState {
-                vq: TicketLock::new(vq),
+                vq: IrqTicketLock::new(vq),
                 worker_tcb: AtomicPtr::new(core::ptr::null_mut()),
                 has_interrupts: AtomicBool::new(false),
                 awoken: AtomicBool::new(false),

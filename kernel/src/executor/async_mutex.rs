@@ -14,11 +14,11 @@ use core::task::{
     Waker,
 };
 
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct AsyncMutex<T> {
-    inner: TicketLock<AsyncMutexInner<T>>,
+    inner: IrqTicketLock<AsyncMutexInner<T>>,
 }
 
 #[derive(Debug)]
@@ -31,11 +31,11 @@ struct AsyncMutexInner<T> {
 #[derive(Debug)]
 struct Waiter {
     active: AtomicBool,
-    waker: TicketLock<Option<Waker>>,
+    waker: IrqTicketLock<Option<Waker>>,
 }
 
 impl Waiter {
-    fn new() -> Self { Self { active: AtomicBool::new(true), waker: TicketLock::new(None) } }
+    fn new() -> Self { Self { active: AtomicBool::new(true), waker: IrqTicketLock::new(None) } }
 }
 
 unsafe impl<T: Send> Send for AsyncMutex<T> {}
@@ -50,7 +50,7 @@ unsafe impl<T: Sync> Sync for AsyncMutexGuard<'_, T> {}
 
 impl<T> AsyncMutex<T> {
     pub const fn new(value: T) -> Self {
-        Self { inner: TicketLock::new(AsyncMutexInner { locked: false, waiters: VecDeque::new(), data: UnsafeCell::new(value) }) }
+        Self { inner: IrqTicketLock::new(AsyncMutexInner { locked: false, waiters: VecDeque::new(), data: UnsafeCell::new(value) }) }
     }
 
     pub fn lock(&self) -> AsyncMutexLockFuture<'_, T> { AsyncMutexLockFuture { mutex: self, waiter: Arc::new(Waiter::new()) } }

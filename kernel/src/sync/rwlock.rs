@@ -16,7 +16,7 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::wait::WaitQueue;
 use crate::sched::{
@@ -28,8 +28,8 @@ const WRITER_BIT: usize = 1 << (usize::BITS - 1);
 pub struct RwLock<T> {
     state: AtomicUsize,
     writers_waiting: AtomicUsize,
-    writer_queue: TicketLock<WaitQueue>,
-    reader_queue: TicketLock<WaitQueue>,
+    writer_queue: IrqTicketLock<WaitQueue>,
+    reader_queue: IrqTicketLock<WaitQueue>,
     data: UnsafeCell<T>,
 }
 
@@ -49,8 +49,8 @@ impl<T> RwLock<T> {
         Self {
             state: AtomicUsize::new(0),
             writers_waiting: AtomicUsize::new(0),
-            writer_queue: TicketLock::new(WaitQueue::new()),
-            reader_queue: TicketLock::new(WaitQueue::new()),
+            writer_queue: IrqTicketLock::new(WaitQueue::new()),
+            reader_queue: IrqTicketLock::new(WaitQueue::new()),
             data: UnsafeCell::new(data),
         }
     }

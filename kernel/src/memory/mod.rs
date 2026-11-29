@@ -32,7 +32,7 @@ use pmm::*;
 use vespertine_common::slab::SlabAllocator;
 
 use crate::cpu::current_core_mut;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::process::current_process;
 use crate::{
     klogln,
@@ -84,9 +84,9 @@ pub fn kernel_heap_allocated() -> usize { KERNEL_HEAP_ALLOCATED.load(Ordering::R
 #[global_allocator]
 pub static KERNEL_ALLOCATOR: KernelAllocatorWrapper = KernelAllocatorWrapper(SlabAllocator::new(KernelPageProvider));
 
-pub static GLOBAL_PMM: TicketLock<Allocator> = TicketLock::new(Allocator::new());
+pub static GLOBAL_PMM: IrqTicketLock<Allocator> = IrqTicketLock::new(Allocator::new());
 pub static ALLOCATOR: PCAllocator = PCAllocator {};
-pub static PAGER: TicketLock<Pager> = TicketLock::new(Pager::new(PhysAddr(0)));
+pub static PAGER: IrqTicketLock<Pager> = IrqTicketLock::new(Pager::new(PhysAddr(0)));
 
 pub fn handle_page_fault(addr: usize, error_code: usize) -> Result<(), FaultError> {
     if let Some(proc) = current_process() {

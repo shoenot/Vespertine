@@ -7,7 +7,7 @@ use core::sync::atomic::{
 
 use crate::sched::{Thread, ThreadPin};
 use crate::sched::dispatch::{wake_registered_thread, wake_thread};
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct ThreadWakeRegistration {
@@ -23,14 +23,14 @@ unsafe impl Send for WakeTcb {}
 
 #[derive(Debug)]
 pub struct WakeTarget {
-    live: TicketLock<Option<WakeTcb>>,
+    live: IrqTicketLock<Option<WakeTcb>>,
 }
 
 impl WakeTarget {
     // install this target on the given tcb before publishing the tcb
     // the reaper must detach the target before freeing the tcb
     pub unsafe fn new(thread: *mut Thread) -> Arc<Self> {
-        Arc::new(Self { live: TicketLock::new(Some(WakeTcb(thread))) })
+        Arc::new(Self { live: IrqTicketLock::new(Some(WakeTcb(thread))) })
     }
 
     pub fn detach(&self) {

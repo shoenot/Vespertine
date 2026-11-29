@@ -23,21 +23,21 @@ use vespertine_abi::{
 use crate::cpu::current_core_mut;
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::vfs::kernel_invoke;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::block::{ThreadWakeRegistration, WakeTarget};
 use crate::sched::dispatch::resume_registered_if_awoken;
 use crate::sched::scheduler::ScheduleReason;
 
 struct ThreadWaker {
     target: Arc<WakeTarget>,
-    registration: TicketLock<Arc<ThreadWakeRegistration>>,
+    registration: IrqTicketLock<Arc<ThreadWakeRegistration>>,
     awoken: AtomicBool,
 }
 
 impl ThreadWaker {
     fn new(target: Arc<WakeTarget>) -> Arc<Self> {
         let reg = ThreadWakeRegistration::new(Arc::clone(&target));
-        Arc::new(Self { target, registration: TicketLock::new(reg), awoken: AtomicBool::new(false) })
+        Arc::new(Self { target, registration: IrqTicketLock::new(reg), awoken: AtomicBool::new(false) })
     }
 
     fn arm(&self) -> Arc<ThreadWakeRegistration> {

@@ -20,7 +20,7 @@ use vespertine_abi::{
 
 use crate::cpu::current_core_mut;
 use crate::process::ProcTermination;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::dispatch::{run_user_kernel_entry, wake_thread};
 use crate::process::current_process;
 use crate::sched::scheduler::ScheduleReason;
@@ -29,7 +29,7 @@ use crate::drivers::keyboard;
 use crate::klogln;
 use crate::memory::handle_page_fault;
 
-pub static IRQ_HANDLERS: TicketLock<Vec<Option<(extern "C" fn(arg: usize), usize)>>> = TicketLock::new(Vec::new());
+pub static IRQ_HANDLERS: IrqTicketLock<Vec<Option<(extern "C" fn(arg: usize), usize)>>> = IrqTicketLock::new(Vec::new());
 
 pub extern "C" fn register_irq_entry(vector: u8, handler: extern "C" fn(arg: usize), arg: usize) {
     let mut table = IRQ_HANDLERS.lock();

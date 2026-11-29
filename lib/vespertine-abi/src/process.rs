@@ -13,8 +13,8 @@ pub const AT_VESPERTINE_INITPKG: usize = 0x6fff_0001;
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct ProcessInitPackage {
-    pub self_handle: HandleID,
     pub root_handle: HandleID,
+    pub self_handle: HandleID,
     pub source_handle: HandleID,
     pub sink_handle: HandleID,
     pub memory_pool_handle: HandleID,

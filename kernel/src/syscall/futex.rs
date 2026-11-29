@@ -3,7 +3,7 @@ use core::{future::poll_fn, sync::atomic::{AtomicBool, Ordering}, task::{Poll, W
 use alloc::{collections::{btree_map::BTreeMap, vec_deque::VecDeque}, sync::Arc, vec::Vec};
 use hal::usercopy::{copy_from_user, load_user_u32_nofault};
 
-use crate::{executor::waiter::wake_all, memory::vmm::USER_SPACE_LIMIT, object::invoke::InvocationError, sync::TicketLock};
+use crate::{executor::waiter::wake_all, memory::vmm::USER_SPACE_LIMIT, object::invoke::InvocationError, sync::IrqTicketLock};
 
 #[derive(Debug)]
 struct Entry {
@@ -13,7 +13,7 @@ struct Entry {
 
 #[derive(Debug)]
 pub struct FutexTable {
-    queues: TicketLock<BTreeMap<usize, VecDeque<Entry>>>,
+    queues: IrqTicketLock<BTreeMap<usize, VecDeque<Entry>>>,
 }
 
 struct Wait<'a> {
@@ -25,7 +25,7 @@ struct Wait<'a> {
 
 impl FutexTable {
     pub fn new() -> Self {
-        Self { queues: TicketLock::new(BTreeMap::new()) }
+        Self { queues: IrqTicketLock::new(BTreeMap::new()) }
     }
 
     pub async fn wait(&self, addr: usize, expected: u32) -> Result<(), InvocationError> {

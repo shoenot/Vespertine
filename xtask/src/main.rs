@@ -5,6 +5,7 @@ use std::process::Command;
 
 mod diagnostics;
 mod disk;
+mod ports;
 use disk::ensure_disk_layout;
 
 use clap::{Parser, Subcommand};
@@ -74,8 +75,10 @@ enum Commands {
     },
     /// generate C ABI headers 
     Headers,
-    /// builds ports
+    /// build and install mlibc and package the ports
     Ports,
+    /// build and install mlibc into the disk assets
+    Mlibc,
     /// rebuild ext2 partition image and update target/disk.img
     UpdateDisk,
     /// build bootable ISO image
@@ -135,8 +138,7 @@ fn run() -> Result<(), String> {
             }
 
             if ports {
-                build_headers(&root)?;
-                build_ports(&root)?;
+                ports::build_ports(&root, &assets_disk)?;
             }
 
             if build_all || userland {
@@ -147,10 +149,8 @@ fn run() -> Result<(), String> {
             Ok(())
         }
         Commands::Headers => build_headers(&root),
-        Commands::Ports => {
-            build_headers(&root)?;
-            build_ports(&root)
-        }
+        Commands::Ports => ports::build_ports(&root, &assets_disk),
+        Commands::Mlibc => ports::build_mlibc(&root, &assets_disk),
         Commands::UpdateDisk => {
             build_userland(&root, None, None, &assets_disk)?;
             stage_disk(&root, &stage)?;
@@ -198,12 +198,6 @@ fn build_headers(root: &Path) -> Result<(), String> {
     let mut cmd = Command::new("make");
     cmd.current_dir(root).args(["-C", "lib"]);
     run_cmd(cmd, "generating ABI headers")
-}
-
-fn build_ports(root: &Path) -> Result<(), String> {
-    let mut cmd = Command::new("make");
-    cmd.current_dir(root).args(["-C", "ports"]);
-    run_cmd(cmd, "building ports")
 }
 
 fn build_kernel_asm(root: &Path) -> Result<(), String> {

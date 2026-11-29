@@ -9,7 +9,7 @@ use core::sync::atomic::{
 use crate::cpu::current_core_mut;
 use crate::sync::{
     Semaphore,
-    TicketLock,
+    IrqTicketLock,
 };
 use crate::impl_queue_methods;
 
@@ -29,14 +29,14 @@ pub struct WorkItemQueue {
 }
 
 pub struct WorkQueue {
-    pub items: TicketLock<WorkItemQueue>,
+    pub items: IrqTicketLock<WorkItemQueue>,
     pub items_ready: Semaphore,
 }
 
 impl WorkQueue {
     pub const fn new() -> Self {
         WorkQueue {
-            items: TicketLock::new(WorkItemQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() }),
+            items: IrqTicketLock::new(WorkItemQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() }),
             items_ready: Semaphore::new(0),
         }
     }

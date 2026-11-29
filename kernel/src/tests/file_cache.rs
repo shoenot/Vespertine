@@ -12,19 +12,19 @@ use crate::memory::vmo::FileVmo;
 use crate::memory::{DIRECT_MAP_OFFSET, PAGE_SIZE_4K as PAGE};
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::storage::fs::{VfsNode, VfsNodeType, VfsReadError};
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 const PATTERN: u8 = 0xa7;
 
 // Each event has one waiting task. Once signaled, it stays signaled.
 #[derive(Debug)]
 struct Event {
-    state: TicketLock<(bool, Option<Waker>)>,
+    state: IrqTicketLock<(bool, Option<Waker>)>,
 }
 
 impl Event {
     fn new() -> Self {
-        Self { state: TicketLock::new((false, None)) }
+        Self { state: IrqTicketLock::new((false, None)) }
     }
 
     async fn wait(&self) {

@@ -25,12 +25,11 @@ use vespertine_abi::op::ProcOp;
 use vespertine_abi::{
     AccessRights, HandleID, Invocation, ProcInfo, ProcSignal, ProcState, ProcTermReason, Signal, WaitItem, WaitOp,
 };
-use vespertine_common::lock::TicketLock;
 use crate::executor::async_sleep::{AsyncSleep, sleep_async_ns};
 use crate::memory::vmo::{AnonymousVmo, PagedBackingStore};
 use crate::object::mempool::MemPool;
 use crate::process::notifications::{NotificationClaim, NotificationReceiver};
-use crate::sync::TicketLock as IrqTicketLock;
+use crate::sync::IrqTicketLock;
 
 use crate::executor::waiter::{
     AsyncWaiter,
@@ -105,7 +104,7 @@ pub struct ProcessControlBlock {
     unreaped_threads: AtomicUsize,
 
     pub lifecycle: IrqTicketLock<LifecycleState>,
-    pub completion_waiters: TicketLock<WaiterList>,
+    pub completion_waiters: IrqTicketLock<WaiterList>,
 
     pub futexes: FutexTable,
 }
@@ -291,7 +290,7 @@ impl ProcessControlBlock {
             unreaped_threads: AtomicUsize::new(0),
 
             lifecycle,
-            completion_waiters: TicketLock::new(WaiterList::new()),
+            completion_waiters: IrqTicketLock::new(WaiterList::new()),
 
             futexes: FutexTable::new(),
         }))

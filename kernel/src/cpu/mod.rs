@@ -19,7 +19,7 @@ use hal::smp::start_application_cores;
 use crate::cpu::ap_entry::ap_entry;
 use crate::sync::{
     KernelOnceCell,
-    TicketLock,
+    IrqTicketLock,
 };
 use crate::sched::Thread;
 use crate::sched::scheduler::SchedulerState;
@@ -36,7 +36,7 @@ pub struct KernelCoreData {
     pub logical_id: usize,
     pub scheduler: SchedulerState,
     pub work_queue: WorkQueue,
-    pub callout_queue: TicketLock<BinaryHeap<Callout>>,
+    pub callout_queue: IrqTicketLock<BinaryHeap<Callout>>,
     pub timer_daemon_tcb: *mut Thread,
     pub timer_daemon_awoken: AtomicBool,
     pub magazine: Magazine,
@@ -52,7 +52,7 @@ impl KernelCoreData {
             logical_id,
             scheduler,
             work_queue: WorkQueue::new(),
-            callout_queue: TicketLock::new(BinaryHeap::new()),
+            callout_queue: IrqTicketLock::new(BinaryHeap::new()),
             timer_daemon_tcb: null_mut(),
             timer_daemon_awoken: AtomicBool::new(false),
             magazine: Magazine::init(),

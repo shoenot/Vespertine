@@ -18,7 +18,7 @@ use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::invoke::output::encode_io_completion;
 use crate::object::obj::{KernelObject, ObjectWaitFuture};
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 const MAX_QUEUE_ENTRIES: usize = 64;
 const MAX_TOTAL_ENTRIES: usize = 256;
@@ -47,7 +47,7 @@ struct QueueState {
 #[derive(Debug)]
 struct QueueInner {
     budget: Arc<QueueBudget>,
-    state: TicketLock<QueueState>,
+    state: IrqTicketLock<QueueState>,
     consumer: AsyncMutex<()>,
 }
 
@@ -79,7 +79,7 @@ impl IoQueue {
         Ok(Self {
             inner: Arc::new(QueueInner {
                 budget,
-                state: TicketLock::new(QueueState {
+                state: IrqTicketLock::new(QueueState {
                     pending: 0,
                     completed,
                     waiters: WaiterList::new(),

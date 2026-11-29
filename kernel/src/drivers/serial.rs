@@ -10,7 +10,7 @@ use hal::io::{
 };
 use vespertine_abi::{AccessRights, BrokerOp, Invocation, SYSTEM_USER, tag::CAP_SERIAL_WRITE};
 
-use crate::{executor::{Executor, async_sleep::sleep_async}, object::{help::RightsWrapper, invoke::{InvocationError, InvokeContext}, ipc::socket::SocketEndpoint, obj::KernelObject}, process::current_process, security::permissions::FilePermissions, sync::TicketLock};
+use crate::{executor::{Executor, async_sleep::sleep_async}, object::{help::RightsWrapper, invoke::{InvocationError, InvokeContext}, ipc::socket::SocketEndpoint, obj::KernelObject}, process::current_process, security::permissions::FilePermissions, sync::IrqTicketLock};
 
 //////////////
 /// DRIVER ///
@@ -34,7 +34,7 @@ impl SerialWriter {
     pub fn new() -> SerialWriter { SerialWriter }
 }
 
-static TX_LOCK: TicketLock<()> = TicketLock::new(());
+static TX_LOCK: IrqTicketLock<()> = IrqTicketLock::new(());
 
 fn try_write_byte(byte: u8) -> bool {
     let _guard = TX_LOCK.lock();

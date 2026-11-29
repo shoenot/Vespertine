@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 
 use crate::sync::{
     KernelOnceCell,
-    TicketLock,
+    IrqTicketLock,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +27,7 @@ struct AllocState {
     handles: BTreeMap<usize, Vec<VectorMeta>>,
 }
 
-static ALLOC_STATE: TicketLock<AllocState> = TicketLock::new(AllocState { next_handle: 1, next_vector: 0x40, handles: BTreeMap::new() });
+static ALLOC_STATE: IrqTicketLock<AllocState> = IrqTicketLock::new(AllocState { next_handle: 1, next_vector: 0x40, handles: BTreeMap::new() });
 
 pub struct ArchMsiFns {
     pub program_msi: fn(vector: u8, target_apic_id: u32, data: u32),

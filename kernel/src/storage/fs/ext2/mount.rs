@@ -6,7 +6,7 @@ use core::ptr;
 use crate::executor::async_mutex::AsyncMutex;
 use crate::memory::PhysBuffer;
 use crate::storage::blockdev::{AsyncBlockDevice, BlockCache};
-use crate::sync::{Mutex, TicketLock};
+use crate::sync::{Mutex, IrqTicketLock};
 
 use super::Ext2FileSystem;
 use super::structs::{DiskGroupDesc, DiskInode, DiskSuperblock};
@@ -236,10 +236,10 @@ impl Ext2FileSystem {
             blocks_per_group: geometry.blocks_per_group,
             inode_size: geometry.inode_size,
             directory_file_types: geometry.directory_file_types,
-            bgdt: TicketLock::new(descriptors),
+            bgdt: IrqTicketLock::new(descriptors),
             allocation_lock: AsyncMutex::new(()),
             namespace_lock: AsyncMutex::new(()),
-            reclaim_queue: TicketLock::new(VecDeque::new()),
+            reclaim_queue: IrqTicketLock::new(VecDeque::new()),
             active_files: Mutex::new(BTreeMap::new()),
             active_dirs: Mutex::new(BTreeMap::new()),
             dirty_files: Mutex::new(BTreeMap::new()),

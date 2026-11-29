@@ -25,6 +25,7 @@ pub enum Invocation {
 }
 
 impl Invocation {
+    /// Returns the minimum rights checked before dispatch.
     pub fn required_rights(&self) -> AccessRights {
         match self {
             Invocation::Ping => AccessRights::READ,

@@ -62,6 +62,7 @@ impl Display for SysError {
 }
 
 impl SysError {
+    /// Converts a syscall status code. Unrecognized values get mapped to SysError::UnknownSyscall.
     pub fn from_raw(status: usize) -> Self {
         match status {
             0 => SysError::Success,

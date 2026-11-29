@@ -17,7 +17,7 @@ use hal::ipi::send_reschedule_ipi;
 use crate::cpu::{
     NO_STEAL_REQUEST, NUM_CORES, current_core_mut, get_core_data_for, hal_boot_alloc
 };
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::idle::*;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::{
@@ -45,8 +45,8 @@ pub const RFLAGS_IF: u64 = 0x202; // bit 9 is interrupt enable and bit 1 is alwa
 
 pub const DEFAULT_QUANTUM: usize = 10_000_000;
 
-pub static GRAVEYARD: TicketLock<TCBQueue> =
-    TicketLock::new(TCBQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() });
+pub static GRAVEYARD: IrqTicketLock<TCBQueue> =
+    IrqTicketLock::new(TCBQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() });
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum ScheduleReason {
@@ -99,7 +99,7 @@ pub struct SchedulerState {
     pub active_priorities: u32,
 
     pub sleep_queue_head: *mut Thread,
-    pub mailbox: TicketLock<TCBQueue>,
+    pub mailbox: IrqTicketLock<TCBQueue>,
     pub idle_thread: *mut Thread,
 
     pub current_thread: *mut Thread,
@@ -121,7 +121,7 @@ impl SchedulerState {
             active_priorities: 0,
 
             sleep_queue_head: null_mut(),
-            mailbox: TicketLock::new(TCBQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() }),
+            mailbox: IrqTicketLock::new(TCBQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() }),
             idle_thread: null_mut(),
 
             current_thread: null_mut(),

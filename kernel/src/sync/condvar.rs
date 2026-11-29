@@ -9,7 +9,7 @@ use hal::interrupts::{
 use crate::cpu::current_core_mut;
 use crate::sync::{
     MutexGuard,
-    TicketLock,
+    IrqTicketLock,
 };
 use crate::sched::dispatch::wake_thread;
 use crate::sched::scheduler::ScheduleReason;
@@ -19,11 +19,11 @@ use crate::sched::{
 };
 
 struct CondVar {
-    wait_queue: TicketLock<WaitQueue>,
+    wait_queue: IrqTicketLock<WaitQueue>,
 }
 
 impl CondVar {
-    pub const fn new() -> Self { Self { wait_queue: TicketLock::new(WaitQueue::new()) } }
+    pub const fn new() -> Self { Self { wait_queue: IrqTicketLock::new(WaitQueue::new()) } }
 
     pub fn wait<'a, T>(&self, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
         let int_state = interrupts_enabled();

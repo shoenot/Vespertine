@@ -45,7 +45,7 @@ fn rights(b: &[u8], at: usize) -> Result<AccessRights, SysError> {
 }
 
 
-/// decode an invocation copied into a local byte buffer by the dispatcher
+/// Decode an invocation copied into a local byte buffer by the dispatcher.
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> {
     let op = &bytes[8..];
     Ok(match u32_at(bytes, 0)? {

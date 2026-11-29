@@ -11,7 +11,7 @@ use crate::executor::async_mutex::AsyncMutex;
 use crate::object::invoke::InvocationError;
 use crate::sync::{
     Mutex,
-    TicketLock,
+    IrqTicketLock,
 };
 use crate::memory::PhysBuffer;
 use crate::storage::blockdev::{
@@ -69,10 +69,10 @@ pub struct Ext2FileSystem {
     pub blocks_per_group: u32,
     pub inode_size: u32,
 
-    pub bgdt: TicketLock<Vec<DiskGroupDesc>>,
+    pub bgdt: IrqTicketLock<Vec<DiskGroupDesc>>,
     pub allocation_lock: AsyncMutex<()>,
     namespace_lock: AsyncMutex<()>,
-    reclaim_queue: TicketLock<VecDeque<reclaim::ReclaimJob>>,
+    reclaim_queue: IrqTicketLock<VecDeque<reclaim::ReclaimJob>>,
     pub active_files: Mutex<BTreeMap<u32, Weak<Ext2File>>>,
     pub active_dirs: Mutex<BTreeMap<u32, Weak<Ext2Directory>>>,
     pub dirty_files: Mutex<BTreeMap<u32, Arc<Ext2File>>>,

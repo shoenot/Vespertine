@@ -11,16 +11,16 @@ use core::sync::atomic::{
 };
 use core::task::{Poll, Waker};
 
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct AsyncWaiter {
     active: AtomicBool,
-    waker: TicketLock<Option<Waker>>,
+    waker: IrqTicketLock<Option<Waker>>,
 }
 
 impl AsyncWaiter {
-    pub fn new() -> Arc<Self> { Arc::new(Self { active: AtomicBool::new(true), waker: TicketLock::new(None) }) }
+    pub fn new() -> Arc<Self> { Arc::new(Self { active: AtomicBool::new(true), waker: IrqTicketLock::new(None) }) }
 
     pub fn register(&self, waker: &Waker) {
         self.active.store(true, Ordering::Release);
@@ -55,12 +55,12 @@ impl AsyncWaiter {
 #[derive(Debug)]
 pub struct TerminationToken {
     requested: AtomicBool,
-    waiters: TicketLock<WaiterList>,
+    waiters: IrqTicketLock<WaiterList>,
 }
 
 impl TerminationToken {
     pub fn new() -> Self {
-        Self { requested: AtomicBool::new(false), waiters: TicketLock::new(WaiterList::new()) }
+        Self { requested: AtomicBool::new(false), waiters: IrqTicketLock::new(WaiterList::new()) }
     }
 
     pub fn is_requested(&self) -> bool {

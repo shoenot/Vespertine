@@ -15,7 +15,7 @@ use crate::process::{
     Process,
     ProcessControlBlock,
 };
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::block::{ThreadWakeRegistration, WakeTarget};
 use crate::sched::scheduler::get_new_tid;
 use crate::sched::wait::WaitQueue;
@@ -69,7 +69,7 @@ pub struct Thread {
 
     pub assigned_core: AtomicUsize,
     pub migration_disabled: AtomicBool,
-    pub block_state: TicketLock<Option<Arc<ThreadWakeRegistration>>>,
+    pub block_state: IrqTicketLock<Option<Arc<ThreadWakeRegistration>>>,
     pub exit_code: u32,
 
     pub wake_target: Arc<WakeTarget>,
@@ -115,7 +115,7 @@ impl Thread {
 
             ptr::write(&mut self.assigned_core, AtomicUsize::new(assigned_core));
             ptr::write(&mut self.migration_disabled, AtomicBool::new(false));
-            ptr::write(&mut self.block_state, TicketLock::new(None));
+            ptr::write(&mut self.block_state, IrqTicketLock::new(None));
             ptr::write(&mut self.exit_code, 0);
 
             ptr::write(&mut self.wake_target, WakeTarget::new(thread_ptr));

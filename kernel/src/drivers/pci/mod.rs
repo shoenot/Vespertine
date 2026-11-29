@@ -1,6 +1,6 @@
 use core::fmt::Display;
 
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::util::bitwise::check_bit;
 
 mod config;
@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 pub use config::*;
 pub use enumerate::enumerate_pci_devices;
 
-pub static PCI_DEVICES: TicketLock<Vec<PCIDevice>> = TicketLock::new(Vec::new());
+pub static PCI_DEVICES: IrqTicketLock<Vec<PCIDevice>> = IrqTicketLock::new(Vec::new());
 
 #[derive(Debug, Copy, Clone)]
 pub struct PCIDevice {

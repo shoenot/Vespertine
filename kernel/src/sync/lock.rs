@@ -75,12 +75,12 @@ impl<'a, R: RawLock, T> Drop for LockGuard<'_, R, T> {
 // Clean constructors
 
 pub type SpinLock<T> = Lock<RawSpinLock, T>;
-pub type TicketLock<T> = Lock<RawTicketLock, T>;
+pub type IrqTicketLock<T> = Lock<RawTicketLock, T>;
 
 impl<T> SpinLock<T> {
     pub const fn new(val: T) -> Self { Self { raw: RawSpinLock::new(), data: UnsafeCell::new(val) } }
 }
 
-impl<T> TicketLock<T> {
+impl<T> IrqTicketLock<T> {
     pub const fn new(val: T) -> Self { Self { raw: RawTicketLock::new(), data: UnsafeCell::new(val) } }
 }

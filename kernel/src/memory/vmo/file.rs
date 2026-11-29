@@ -2,7 +2,7 @@ use core::{future::poll_fn, task::Poll};
 
 use alloc::{boxed::Box, collections::BTreeMap, sync::{Arc, Weak}, vec::Vec};
 
-use crate::{executor::{Executor, async_mutex::AsyncMutex, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::{Frame4K, PAGE_SIZE_4K, vmo::MappingPage}, object::invoke::InvocationError, sync::TicketLock};
+use crate::{executor::{Executor, async_mutex::AsyncMutex, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::{Frame4K, PAGE_SIZE_4K, vmo::MappingPage}, object::invoke::InvocationError, sync::IrqTicketLock};
 
 use crate::{executor::syscall_bridge::block_on, memory::vmo::PagedBackingStore, storage::fs::{VfsNode, VfsReadError}};
 
@@ -20,12 +20,12 @@ struct FillState {
 
 #[derive(Debug)]
 pub struct PageFill {
-    state: TicketLock<FillState>,
+    state: IrqTicketLock<FillState>,
 }
 
 impl PageFill {
     fn new() -> Self {
-        Self { state: TicketLock::new(FillState { result: None, waiters: WaiterList::new() }) }
+        Self { state: IrqTicketLock::new(FillState { result: None, waiters: WaiterList::new() }) }
     }
 
     pub async fn wait(&self) -> Result<(), InvocationError> {
@@ -64,8 +64,8 @@ struct CachedPage {
 #[derive(Debug)]
 pub struct FileVmo {
     node: Weak<dyn VfsNode>,
-    pages: TicketLock<BTreeMap<usize, CachedPage>>,
-    fills: TicketLock<BTreeMap<usize, Arc<PageFill>>>,
+    pages: IrqTicketLock<BTreeMap<usize, CachedPage>>,
+    fills: IrqTicketLock<BTreeMap<usize, Arc<PageFill>>>,
     pub io_lock: AsyncMutex<()>,
 }
 
@@ -73,8 +73,8 @@ impl FileVmo {
     pub fn new(node: Weak<dyn VfsNode>) -> Arc<Self> {
         Arc::new(Self { 
             node, 
-            pages: TicketLock::new(BTreeMap::new()), 
-            fills: TicketLock::new(BTreeMap::new()),
+            pages: IrqTicketLock::new(BTreeMap::new()), 
+            fills: IrqTicketLock::new(BTreeMap::new()),
             io_lock: AsyncMutex::new(()),
         })
     }

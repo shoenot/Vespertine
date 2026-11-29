@@ -27,20 +27,25 @@ pub enum DirectoryOp {
     List { offset: usize, sink: HandleID },
     CreateFile { name: usize, name_len: usize },
     CreateDir { name: usize, name_len: usize },
+    /// Resolves a path beneath the invoked directory. Relative paths start at start. The returned handle carries the requested rights.
     Resolve { start: HandleID, path_ptr: usize, path_len: usize, rights: AccessRights },
 }
 
 #[repr(C)]
 #[derive(Debug)]
 pub enum FileOp {
+    /// For an open file description, usize::MAX uses and advances the current cursor. An explicit offset leaves the cursor unchanged.
     Read { offset: usize, buffer_ptr: usize, len: usize },
+    /// For an open file description, usize::MAX uses and advances the current cursor. An explicit offset leaves the cursor unchanged.
     Write { offset: usize, buffer_ptr: usize, len: usize },
     Stat { stat_ptr: usize },
     GetVmo,
     Seek { offset: i64, whence: u32 },
     Truncate { size: usize },
+    /// Copies the requested file range into private anonymous backing and returns a VMO handle.
     GetPrivateVmo { offset: usize, len: usize },
     Sync,
+    /// Queues a read into a VMO. The completion reports the byte count and status with the supplied cookie.
     SubmitReadAt {
         queue: HandleID,
         file_offset: usize,
@@ -49,6 +54,7 @@ pub enum FileOp {
         len: usize,
         cookie: usize,
     },
+    /// Queues a write from a VMO. Successful completion reports acceptance into the buffered write path. Use Sync to request writeback.
     SubmitWriteAt {
         queue: HandleID,
         file_offset: usize,
@@ -71,6 +77,7 @@ pub enum VmoOp {
 #[repr(C)]
 #[derive(Debug)]
 pub enum ProcOp {
+    /// Enqueues the initial thread of a process created suspended. Repeated calls leave it unchanged.
     Resume,
     Terminate { reason: u32 },
     GetInfo { info_ptr: usize },
@@ -97,6 +104,8 @@ pub const PROC_NAME_LEN_MAX: usize = 128;
 #[repr(C)]
 #[derive(Debug)]
 pub enum ProcManOp {
+    /// Creates a process from an executable handle. Arguments are supplied as NUL-terminated strings in a single buffer. 
+    /// start_suspended defers enqueueing the initial thread until Resume.
     Spawn {
         name_ptr: usize,
         name_len: usize,

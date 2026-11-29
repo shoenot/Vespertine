@@ -8,7 +8,7 @@ use crate::memory::{ALLOCATOR, FaultError, Frame4K, PageSize, shootdown::shootdo
 pub use types::*;
 pub use accounting::*;
 
-use crate::{memory::{PAGER, PCAllocator, range_tree::{RangeEntry, RangeMap}, vmm::transaction::{AccountingDelta, VmaTransaction}}, sync::TicketLock};
+use crate::{memory::{PAGER, PCAllocator, range_tree::{RangeEntry, RangeMap}, vmm::transaction::{AccountingDelta, VmaTransaction}}, sync::IrqTicketLock};
 use hal::{mmu::{PageFlags, PhysAddr, VirtAddr, pager::{PageTable, Pager, PagerError}}};
 pub use hal::usercopy::USER_SPACE_LIMIT;
 
@@ -86,7 +86,7 @@ pub struct ManagedUserStack {
 
 pub struct VirtMemManager {
     vmas:               RangeMap<Vma>,
-    pager:              TicketLock<PagerState>,
+    pager:              IrqTicketLock<PagerState>,
     allocator:          &'static PCAllocator,
     accounting:         Arc<VmAccounting>,
 }
@@ -112,7 +112,7 @@ impl VirtMemManager {
 
         Ok(Self {
             vmas: RangeMap::new(),
-            pager: TicketLock::new(PagerState { pager, owned_pages: BTreeMap::new() }),
+            pager: IrqTicketLock::new(PagerState { pager, owned_pages: BTreeMap::new() }),
             allocator,
             accounting: Arc::new(VmAccounting::new()),
         })

@@ -16,7 +16,7 @@ use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::obj::{KernelObject, ObjectWaitFuture};
 use crate::sched::dispatch::request_thread_termination;
-use crate::sync::TicketLock;
+use crate::sync::IrqTicketLock;
 use crate::sched::{Thread, ThreadPin, ThreadState};
 
 #[derive(Debug)]
@@ -27,8 +27,8 @@ unsafe impl Send for LiveTcb {}
 #[derive(Debug)]
 pub struct ThreadObject {
     tid: usize,
-    live: TicketLock<Option<LiveTcb>>,
-    completion: TicketLock<ThreadCompletion>,
+    live: IrqTicketLock<Option<LiveTcb>>,
+    completion: IrqTicketLock<ThreadCompletion>,
 }
 
 #[derive(Debug)]
@@ -42,8 +42,8 @@ impl ThreadObject {
     pub unsafe fn attach(tcb: *mut Thread) -> Arc<Self> {
         let object = Arc::new(Self {
             tid: unsafe { (*tcb).thread_id },
-            live: TicketLock::new(Some(LiveTcb(tcb))),
-            completion: TicketLock::new(ThreadCompletion { exit_code: None, waiters: WaiterList::new() }),
+            live: IrqTicketLock::new(Some(LiveTcb(tcb))),
+            completion: IrqTicketLock::new(ThreadCompletion { exit_code: None, waiters: WaiterList::new() }),
         });
 
         unsafe { (*tcb).handle = Some(Arc::clone(&object)) };
