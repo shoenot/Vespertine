@@ -1,3 +1,5 @@
+# Boot initialization steps
+
 1. Start logging
 2. Initialize the physical allocator, and set aside a 2 MiB block for bootstrap allocations
 3. Initialize the interrupt and platform hardware
