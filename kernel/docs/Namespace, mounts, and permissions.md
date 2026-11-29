@@ -1,3 +1,5 @@
+# Namespace, mounts, and permissions
+
 Vespertine's filesystem namespace is a tree of named kernel objects. Directories implement `KernelDirectory` to look up children. A child can be an ext2 file, another directory, a device, or a service. Resolving a path gives the caller a handle to the object at that path. 
 ### Resolving a path
 The native library invokes `DirectoryOp::Resolve` on the process's root handle and passes its working directory handle as the starting point for relative paths. Absolute paths start at the supplied root. Eventually scoped namespaces for userspace apps similar to plan9 are planned, which this system fully supports.
