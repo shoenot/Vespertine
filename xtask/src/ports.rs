@@ -17,8 +17,8 @@ use crate::{
 };
 
 // Source checkout defaults. Relative paths are resolved from the home directory.
-const VESPERTINE_PORTS_DIR: &str = "projects/vespertine-workspace/vespertine-ports";
-const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine-workspace/vespertine-mlibc";
+const VESPERTINE_PORTS_DIR: &str = "projects/vespertine/ports";
+const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
 
 pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(), String> {
     let target_dir = root.join("target/ports/libvespertine");
