@@ -13,11 +13,33 @@ use crate::{
     create_dir,
     remove_dir,
     run_cmd,
+    TARGET_NAME,
 };
 
 // Source checkout defaults. Relative paths are resolved from the home directory.
-const VESPERTINE_PORTS_DIR: &str = "projects/vespertine-ports";
-const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine-mlibc";
+const VESPERTINE_PORTS_DIR: &str = "projects/vespertine-workspace/vespertine-ports";
+const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine-workspace/vespertine-mlibc";
+
+pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(), String> {
+    let target_dir = root.join("target/ports/libvespertine");
+    let mut cargo = Command::new("cargo");
+    cargo.current_dir(root)
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env("RUSTFLAGS", "-C relocation-model=pic")
+        .args(["build", "--release", "--target", TARGET_NAME, "-p", "libvespertine"])
+        .arg("--target-dir")
+        .arg(&target_dir);
+    run_cmd(cargo, "building libvespertine")?;
+
+    let archive = target_dir.join(TARGET_NAME).join("release/libvespertine.a");
+    let header = root.join("lib/libvespertine/include/vespertine/system.h");
+    let libraries = assets_disk.join("System/Libraries");
+    let headers = assets_disk.join("System/Headers/vespertine");
+    create_dir(&libraries)?;
+    create_dir(&headers)?;
+    copy_file(&archive, &libraries.join("libvespertine.a"))?;
+    copy_file(&header, &headers.join("system.h"))
+}
 
 pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String> {
     let source = checkout("VESPERTINE_MLIBC_DIR", VESPERTINE_MLIBC_DIR, "meson.build")?;
@@ -55,6 +77,7 @@ pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String>
 pub(crate) fn build_ports(root: &Path, assets_disk: &Path) -> Result<(), String> {
     let ports = checkout("VESPERTINE_PORTS_DIR", VESPERTINE_PORTS_DIR, "recipes/application.mk")?;
     let apps = port_apps(&ports)?;
+    build_libvespertine(root, assets_disk)?;
     build_mlibc(root, assets_disk)?;
 
     let work = root.join("target/ports");

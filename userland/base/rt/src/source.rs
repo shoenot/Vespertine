@@ -4,7 +4,7 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::syscall::sys_invoke;
+use vsys::sys_invoke;
 
 pub fn read_line(buf: &mut [u8]) -> usize {
     let mut total = 0;

@@ -12,7 +12,7 @@ use clap::{Parser, Subcommand};
 
 const TARGET_NAME: &str = "x86_64-unknown-none";
 const PART_START: u64 = 2048;
-const PART_SECTORS: u64 = 128991;
+const PART_SECTORS: u64 = 260_063;
 
 const CORE_DAEMONS: &[&str] = &[
     "auth",
@@ -76,8 +76,10 @@ enum Commands {
     },
     /// generate C ABI headers 
     Headers,
-    /// build and install mlibc and package the ports
+    /// build the native C library, install mlibc, and package the ports
     Ports,
+    /// build and stage libvespertine and its C header
+    Libvespertine,
     /// build and install mlibc into the disk assets
     Mlibc,
     /// rebuild ext2 partition image and update target/disk.img
@@ -151,6 +153,7 @@ fn run() -> Result<(), String> {
         }
         Commands::Headers => build_headers(&root),
         Commands::Ports => ports::build_ports(&root, &assets_disk),
+        Commands::Libvespertine => ports::build_libvespertine(&root, &assets_disk),
         Commands::Mlibc => ports::build_mlibc(&root, &assets_disk),
         Commands::UpdateDisk => {
             build_userland(&root, None, None, &assets_disk)?;

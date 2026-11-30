@@ -1,6 +1,6 @@
 use core::fmt::Display;
 
-use vrt::syscall::SysError;
+use vsys::SysError;
 extern crate alloc;
 use alloc::string::String;
 use alloc::format;

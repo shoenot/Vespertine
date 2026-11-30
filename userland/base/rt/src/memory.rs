@@ -10,7 +10,7 @@ use vespertine_abi::{
 };
 use vespertine_common::slab::PageProvider;
 
-use crate::syscall::{
+use vsys::{
     SysError,
     sys_close,
     sys_invoke,

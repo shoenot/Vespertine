@@ -23,11 +23,7 @@ use crate::hesper::{
     encode_io_modes,
 };
 use crate::payload::{
-    PayloadReader,
-    write_string,
-    write_u8,
-    write_u16,
-    write_u32,
+    PayloadReader, write_string, write_u8, write_u16, write_u32, write_u64,
 };
 use crate::socket::Socket;
 use crate::typed::{
@@ -67,16 +63,16 @@ pub struct ResolvedApplication {
 pub enum VRegistryRequest {
     Resolve { request_id: u32, name: String },
     List { request_id: u32 },
+    Count { request_id: u32 },
     Reload { request_id: u32 },
 }
 
 #[derive(Debug)]
 pub enum VRegistryResponse {
     Resolve { request_id: u32, status: u32, app: Option<ResolvedApplication> },
-
     ListEntry { request_id: u32, app: ResolvedApplication },
-
     ListEnd { request_id: u32, status: u32 },
+    Count { request_id: u32, status: u32, count: u64 },
     Reload { request_id: u32, status: u32 },
 }
 
@@ -151,6 +147,12 @@ pub fn send_list_request(socket: &Socket, request_id: u32) -> Result<(), Error> 
     socket.send_frame(VREG_LIST_REQUEST, &payload)
 }
 
+pub fn send_count_request(socket: &Socket, request_id: u32) -> Result<(), Error> {
+    let mut payload = Vec::new();
+    write_vreg_header(&mut payload, request_id);
+    socket.send_frame(VREG_COUNT_REQUEST, &payload)
+}
+
 pub fn send_reload_request(socket: &Socket, request_id: u32) -> Result<(), Error> {
     let mut payload = Vec::new();
     write_vreg_header(&mut payload, request_id);
@@ -194,6 +196,14 @@ pub fn send_reload_response(socket: &Socket, request_id: u32, status: u32) -> Re
     socket.send_frame(VREG_RELOAD_RESPONSE, &payload)
 }
 
+pub fn send_count(socket: &Socket, request_id: u32, status: u32, count: u64) -> Result<(), Error> {
+    let mut payload = Vec::new();
+    write_vreg_header(&mut payload, request_id);
+    write_u32(&mut payload, status);
+    write_u64(&mut payload, count);
+    socket.send_frame(VREG_COUNT_RESPONSE, &payload)
+}
+
 pub fn recv_vreg_request(socket: &Socket) -> Result<VRegistryRequest, Error> {
     let frame = socket.recv_frame()?;
     let mut reader = PayloadReader::new(&frame.payload);
@@ -204,15 +214,19 @@ pub fn recv_vreg_request(socket: &Socket) -> Result<VRegistryRequest, Error> {
             let name = reader.read_string(MAX_APP_NAME, "application name")?;
             reader.finish()?;
             Ok(VRegistryRequest::Resolve { request_id, name })
-        }
+        },
         VREG_LIST_REQUEST => {
             reader.finish()?;
             Ok(VRegistryRequest::List { request_id })
-        }
+        },
         VREG_RELOAD_REQUEST => {
             reader.finish()?;
             Ok(VRegistryRequest::Reload { request_id })
-        }
+        },
+        VREG_COUNT_REQUEST => {
+            reader.finish()?;
+            Ok(VRegistryRequest::Count { request_id })
+        },
         _ => Err(Error::invalid_argument("unknown vreg request type".into())),
     }
 }
@@ -228,22 +242,27 @@ pub fn recv_vreg_response(socket: &Socket) -> Result<VRegistryResponse, Error> {
             let app = if status == VREG_STATUS_OK { Some(read_application(&mut reader)?) } else { None };
             reader.finish()?;
             Ok(VRegistryResponse::Resolve { request_id, status, app })
-        }
+        },
         VREG_LIST_ENTRY => {
             let app = read_application(&mut reader)?;
             reader.finish()?;
             Ok(VRegistryResponse::ListEntry { request_id, app })
-        }
+        },
         VREG_LIST_END => {
             let status = reader.read_u32()?;
             reader.finish()?;
             Ok(VRegistryResponse::ListEnd { request_id, status })
-        }
+        },
         VREG_RELOAD_RESPONSE => {
             let status = reader.read_u32()?;
             reader.finish()?;
             Ok(VRegistryResponse::Reload { request_id, status })
-        }
+        },
+        VREG_COUNT_RESPONSE => {
+            let status = reader.read_u32()?;
+            let count = if status == VREG_STATUS_OK { reader.read_u64()? } else { 0 };
+            Ok(VRegistryResponse::Count { request_id, status, count })
+        },
         _ => Err(Error::invalid_argument("unknown vreg response type".into())),
     }
 }
@@ -321,10 +340,30 @@ impl VRegistryClient {
                         _ => Error::unknown("vreg returned an unknown list status".into()),
                     });
                 }
-                VRegistryResponse::Resolve { .. } | VRegistryResponse::Reload { .. } => {
-                    return Err(Error::invalid_argument("vreg returned the wrong response type".into()));
-                }
+                _ => return Err(Error::invalid_argument("vreg returned the wrong response type".into())),
             }
+        }
+    }
+
+    pub fn count(&mut self) -> Result<u64, Error> {
+        let request_id = self.next_id();
+
+        send_count_request(&self.socket, request_id)?;
+        match recv_vreg_response(&self.socket)? {
+            VRegistryResponse::Count { request_id: response_id, status, count } => {
+                if response_id != request_id {
+                    return Err(Error::invalid_argument("vreg response ID mismatch".into()));
+                }
+                if status == VREG_STATUS_OK {
+                    return Ok(count);
+                }
+                return Err(match status {
+                    VREG_STATUS_INVALID_REQUEST => Error::invalid_argument("vreg rejected count request".into()),
+                    VREG_STATUS_INTERNAL_ERROR => Error::unknown("vreg count failed".into()),
+                    _ => Error::unknown("vreg returned an unknown count status".into()),
+                })
+            },
+            _ => return Err(Error::invalid_argument("vreg returned the wrong response type".into())),
         }
     }
 

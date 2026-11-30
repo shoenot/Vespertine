@@ -1,6 +1,7 @@
 use vespertine_abi::{AccessRights, HandleID, Invocation, Signal, WaitItem, WaitOp};
-use vrt::{syscall::{SysError, sys_invoke, sys_write_bytes}, thread};
+use vrt::thread;
 use vstd::{Error, Read, Write, clock::Time, env, socket::Socket};
+use vsys::{SysError, sys_invoke, sys_write_bytes};
 
 const MS: usize = 1_000_000;
 const READABLE: Signal = Signal::READABLE;

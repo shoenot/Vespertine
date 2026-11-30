@@ -6,7 +6,7 @@ use vespertine_abi::{
     Invocation,
     PortalOp,
 };
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_invoke,
 };

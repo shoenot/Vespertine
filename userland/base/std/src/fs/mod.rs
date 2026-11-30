@@ -11,7 +11,7 @@ use vespertine_abi::{
     HandleID,
     Invocation,
 };
-use vrt::syscall::sys_invoke;
+use vsys::sys_invoke;
 
 use crate::{
     Error, ErrorKind, env,

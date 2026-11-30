@@ -7,7 +7,7 @@ use vespertine_abi::{
 };
 
 use crate::get_init_pkg;
-use crate::syscall::sys_invoke;
+use vsys::sys_invoke;
 
 pub struct SinkWriter {
     buf: [u8; 1024],

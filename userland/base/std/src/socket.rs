@@ -14,7 +14,7 @@ use vespertine_abi::{
     Signal,
 };
 use vrt::once::OnceCell;
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_create_socket,
     sys_read,

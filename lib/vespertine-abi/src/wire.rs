@@ -1,4 +1,4 @@
-use crate::{AccessRights, BrokerOp, CapabilityID, ChannelOp, ClockOp, DirectoryOp, FileOp, HandleID, Invocation, IoQueueOp, MemManOp, MemPoolOp, NotificationOp, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, WaitOp};
+use crate::{AccessRights, BrokerOp, CapabilityID, ChannelOp, ClockOp, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, MemManOp, MemPoolOp, NotificationOp, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, WaitOp};
 
 pub const INVOCATION_WIRE_LEN: usize = 152;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
@@ -50,7 +50,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
     let op = &bytes[8..];
     Ok(match u32_at(bytes, 0)? {
         0 => Invocation::Ping,
-        1 => Invocation::GetInfo,
+        1 => Invocation::Info(decode_info(op)?),
         2 => Invocation::Channel(decode_channel(op)?),
         3 => Invocation::Directory(decode_directory(op)?),
         4 => Invocation::File(decode_file(op)?),
@@ -160,6 +160,14 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
         6 => DirectoryOp::Resolve {
             start: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, rights: rights(b, 24)?,
         },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_info(op: &[u8]) -> Result<InfoOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => InfoOp::GetSnapshot { buffer_ptr: word(b, 0)?, len: word(b, 8)? },
         _ => return Err(BAD),
     })
 }

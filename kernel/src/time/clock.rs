@@ -21,6 +21,18 @@ pub fn init_realtime() {
     BOOT_TIMESTAMP.get_or_init(|| get_time() as i64);
 }
 
+pub fn get_boot_time() -> i64 { 
+    *BOOT_RTC_TIMESTAMP
+}
+
+pub fn get_uptime_ns() -> i64 {
+    let elapsed_ticks = (get_time() as i64 - *BOOT_TIMESTAMP).max(0) as u128;
+    let fq = hal::timer::counter_frequency() as u128;
+    ((elapsed_ticks * 1_000_000_000) / fq) as i64
+}
+
+// add time passed between boot timestamp and current timestamp to boot rtc timestamp
+// this is because rtc is not very accurate
 pub fn get_realtime() -> (i64, i64) {
     let current_time = get_time() as i64;
     let elapsed_ticks = current_time - *BOOT_TIMESTAMP;
@@ -46,6 +58,7 @@ pub fn ns_to_ticks(ns: usize) -> usize {
     hal::timer::ns_to_ticks(ns)
 }
 
+// time since timer started, in nanoseconds
 pub fn get_time() -> usize {
     hal::timer::read_counter()
 }

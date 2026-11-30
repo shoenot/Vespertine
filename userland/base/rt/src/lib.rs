@@ -5,7 +5,6 @@ pub mod mutex;
 pub mod once;
 pub mod sink;
 pub mod source;
-pub mod syscall;
 pub mod thread;
 
 use core::alloc::{
@@ -30,7 +29,7 @@ use vespertine_common::slab::SlabAllocator;
 
 use crate::memory::UserPageProvider;
 use crate::mutex::Mutex;
-use crate::syscall::{
+use vsys::{
     sys_close,
     sys_invoke,
     sys_terminate,

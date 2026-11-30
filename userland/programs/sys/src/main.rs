@@ -19,6 +19,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     match command.as_str() {
         "procs" => command::procs(command_args)?,
+        "info" => command::sysinfo(command_args)?,
         _ => return Err(Error::invalid_argument(HELP_TEXT.into())),
     }
 

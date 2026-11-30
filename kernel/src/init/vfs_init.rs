@@ -2,7 +2,7 @@ use alloc::sync::Arc;
 
 use vespertine_abi::{AccessRights, CapabilityID, HandleID};
 use vespertine_abi::tag::{
-    CAP_CLOCK, CAP_LOGGER, CAP_PORTAL_FACTORY, CAP_PROCMAN, CAP_SOCKFAC,
+    CAP_CLOCK, CAP_LOGGER, CAP_PORTAL_FACTORY, CAP_PROCMAN, CAP_SOCKFAC, CAP_SYSINFO,
 };
 
 use crate::object::broker::Broker;
@@ -17,6 +17,7 @@ use crate::object::namespace::{
 };
 use crate::object::ipc::portal::PortalFactory;
 use crate::object::obj::KernelObject;
+use crate::object::system::System;
 use crate::process::procman::ProcessManager;
 use crate::object::ipc::socket::SocketFactory;
 use crate::object::vfs::{
@@ -64,6 +65,9 @@ pub async fn init_vfs() {
     let mut clock_broker = Broker::new();
     clock_broker.publish(CAP_CLOCK, clock, AccessRights::READ | AccessRights::WRITE);
     link_kernel_object(srv_dir.clone(), "Clock", Arc::new(clock_broker)).await.expect("Failed to mount Clock");
+
+    init_service(Arc::new(System {}), "System", CAP_SYSINFO, AccessRights::READ, AccessRights::READ).await
+        .expect("Failed to mount System service");
 
     let socket_fac = Arc::new(SocketFactory {});
     let mut sockfac_broker = Broker::new();

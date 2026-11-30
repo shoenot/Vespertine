@@ -7,7 +7,7 @@ use vespertine_abi::{
     HandleID,
     Invocation,
 };
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_create_file,
     sys_invoke,

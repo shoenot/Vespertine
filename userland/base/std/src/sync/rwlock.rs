@@ -8,7 +8,7 @@ use core::sync::atomic::{
     Ordering,
 };
 
-use vrt::syscall::{
+use vsys::{
     sys_futex_wait,
     sys_futex_wake,
 };

@@ -6,6 +6,8 @@ members = [
 
     "lib/vespertine-abi",
     "lib/vespertine-common",
+    "lib/vespertine-sys",
+    "lib/libvespertine",
 
     "userland/base/rt", 
     "userland/base/std", 
@@ -41,6 +43,8 @@ hal     = { package = "vk-hal", path = "lib/vk-hal" }
 
 vespertine-abi    = { package = "vespertine-abi", path = "lib/vespertine-abi" }
 vespertine-common  = { package = "vespertine-common", path = "lib/vespertine-common" }
+vsys    = { package = "vespertine-sys", path = "lib/vespertine-sys" }
+libvespertine  = { package = "libvespertine", path = "lib/libvespertine" }
 
 # userland base
 vrt     = { package = "vespertine-rt", path = "userland/base/rt" }

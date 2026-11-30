@@ -13,6 +13,7 @@ pub const CAP_FRAMEBUFFER: CapabilityID = CapabilityID(0x2005);
 pub const CAP_LOG_READER: CapabilityID = CapabilityID(0x2006);
 pub const CAP_SERIAL_WRITE: CapabilityID = CapabilityID(0x2007);
 pub const CAP_LIBC: CapabilityID = CapabilityID(0x2008);
+pub const CAP_SYSINFO: CapabilityID = CapabilityID(0x2009);
 
 pub const CAP_LAUNCHER_CONNECT: CapabilityID = CapabilityID(0x2100);
 pub const CAP_VREG_CONNECT: CapabilityID = CapabilityID(0x2101);

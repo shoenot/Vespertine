@@ -7,7 +7,7 @@ mod read;
 mod write;
 
 
-use vrt::syscall::{
+use vsys::{
     sys_read,
     sys_write,
 };

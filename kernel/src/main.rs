@@ -26,6 +26,7 @@ use hal::platform::PlatformInit;
 
 use ::core::sync::atomic::Ordering;
 use crate::cpu::{KernelCoreData, current_core_mut, hal_boot_alloc, init_bootstrap_core};
+use crate::object::system::System;
 use crate::process::KERNEL_PROCESS;
 use crate::time::callout::init_timer_daemon;
 use cpu::ap_entry::BSP_CR3;
@@ -62,7 +63,7 @@ pub extern "C" fn kmain() -> ! {
     LOGGER.lock().init();
 
     let boot_mode = if cfg!(feature = "diagnostics") { "diagnostic boot" } else { "normal boot" };
-    klogln!(Info, "Boot", "Vespertine {} commit {} ({boot_mode})", KERNEL_VERSION, KERNEL_COMMIT);
+    klogln!(Info, "Boot", "Vespertine {} commit {} ({boot_mode})", KERNEL_VERSION, KERNEL_COMMIT.unwrap_or("--"));
     memory::init();
     let bootstrap_page = GLOBAL_PMM.lock().alloc(PageSize::Size2M).unwrap() as usize;
     BOOTSTRAP_ALLOC.lock().init(bootstrap_page);

@@ -10,7 +10,7 @@ use vespertine_abi::app::termios::*;
 use vespertine_abi::key::KeyEvent;
 use vespertine_abi::protocol::PacketType;
 use vespertine_abi::tag::{CAP_APP_TERMCTRL, CAP_FRAMEBUFFER};
-use vrt::syscall::{
+use vsys::{
     sys_read,
     sys_set_read_policy,
     sys_write_bytes,

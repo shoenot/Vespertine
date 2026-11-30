@@ -12,6 +12,7 @@ vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
 vrt = { workspace = true }
 vstd = { workspace = true }
+vsys = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,7 +1,7 @@
 use alloc::collections::btree_map::BTreeMap;
 
 use vespertine_abi::{ProcSignal, ProcTermReason};
-use vrt::syscall::sys_close;
+use vsys::sys_close;
 use vstd::fs::resolve_from;
 use vstd::prelude::*;
 

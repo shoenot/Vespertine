@@ -8,7 +8,7 @@ mod accounts;
 
 use vespertine_abi::app::auth::AUTH_STATUS_OK;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;
-use vrt::syscall::sys_close;
+use vsys::sys_close;
 use vrt::thread as rt_thread;
 use vstd::auth::{
     AuthRequest,

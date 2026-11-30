@@ -21,6 +21,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     match command.as_str() {
         "i" | "installed" => command::installed(command_args)?,
         "I" | "info" => command::info(command_args)?,
+        "c" | "count" => command::count(command_args)?,
         _ => return Err(Error::invalid_argument(HELP_TEXT.into())),
     }
 

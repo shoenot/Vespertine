@@ -1,7 +1,5 @@
 use core::arch::asm;
-
 pub use vespertine_abi::SysError;
-
 use vespertine_abi::{
     ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, VmoOp, WaitOp
 };
@@ -80,10 +78,10 @@ pub fn sys_futex_wait(addr: usize, expected: u32) {
             "syscall",
             in("rdi") addr,
             in("rsi") expected,
-            out("rax") _,
-            out("rdx") _,
-            out("rcx") _,
-            out("r11") _,
+            out("rax") _,   // clobbered
+            out("rdx") _,   // clobbered
+            out("rcx") _,   // clobbered
+            out("r11") _,   // clobbered
             options(nomem, nostack),
         );
     }
@@ -96,10 +94,10 @@ pub fn sys_futex_wake(addr: usize, count: usize) {
             "syscall",
             in("rdi") addr,
             in("rsi") count,
-            out("rax") _,
-            out("rdx") _,
-            out("rcx") _,
-            out("r11") _,
+            out("rax") _,   // clobbered
+            out("rdx") _,   // clobbered
+            out("rcx") _,   // clobbered
+            out("r11") _,   // clobbered
             options(nomem, nostack),
         );
     }
@@ -249,3 +247,7 @@ pub fn sys_get_time(clock_handle: HandleID) -> (usize, usize) {
     sys_invoke(clock_handle, &op).expect("[PANIC] Failed to get time.");
     (s, ns)
 }
+
+//----------------------------------------------------------//
+//---------------------- SYSTEM HELPERS --------------------//
+//----------------------------------------------------------//

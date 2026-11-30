@@ -1,6 +1,7 @@
 use alloc::{sync::Arc, vec::Vec};
 use vespertine_abi::{Signal, app::termios::{ISIG, Termios}};
-use vrt::{mutex::Mutex, println, syscall::sys_wait, thread};
+use vrt::{mutex::Mutex, println, thread};
+use vsys::sys_wait;
 use vstd::{Error, Process, notifications::Notifications, term::{enable_signals, get_terminfo, set_terminfo}};
 
 

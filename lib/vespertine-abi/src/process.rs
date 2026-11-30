@@ -1,5 +1,4 @@
 use core::slice;
-extern crate alloc;
 
 use crate::{
     CapabilityGrant,

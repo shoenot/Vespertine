@@ -15,6 +15,7 @@ applications = [
     "os.vespertine.gloam",
     "ports.0xAether.cowsay",
     "ports.antirez.kilo",
+    "ports.fastfetch-cli.fastfetch",
     "ports.gnu.nano",
     "ports.madler.minigzip",
     "ports.openbsd.grep",

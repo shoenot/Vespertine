@@ -6,7 +6,7 @@ use vespertine_abi::{
     Invocation,
     VmoOp,
 };
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_invoke,
     sys_read,

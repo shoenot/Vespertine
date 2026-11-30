@@ -1,0 +1,14 @@
+[application]
+name = "fastfetch"
+id = "ports.fastfetch-cli.fastfetch"
+launch-adapter = "posix"
+
+[entrypoints.main]
+binary = "fastfetch"
+input = "any"
+modes = ["text"]
+default = "text"
+
+[permissions]
+filesystem = "mutable-exec"
+capabilities = ["runtime-libc"]

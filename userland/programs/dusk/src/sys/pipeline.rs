@@ -1,6 +1,6 @@
 use vespertine_abi::app::hesper::AppIoMode;
 use vrt::mutex::Mutex;
-use vrt::syscall::sys_yield;
+use vsys::sys_yield;
 use vrt::thread as rt_thread;
 use vstd::prelude::*;
 use vstd::term::unset_raw_mode;

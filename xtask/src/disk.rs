@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use crate::*;
 
-const DISK_BYTES: u64 = 64 * 1024 * 1024;
+const DISK_BYTES: u64 = 128 * 1024 * 1024;
 const SECTOR_BYTES: u64 = 512;
 
 fn read_at(file: &mut File, offset: u64, buf: &mut [u8]) -> Result<(), String> {

@@ -274,6 +274,10 @@ impl AppRegistry {
         Ok(entries)
     }
 
+    pub fn count(&self) -> usize {
+        self.apps.len()
+    }
+
     fn resolve_target_metadata(&self, target: LaunchTarget) -> Result<ResolvedApplication, Error> {
         let app_record = self.apps.get(&target.app_id).ok_or_else(|| Error::not_found("application not found".into()))?;
 

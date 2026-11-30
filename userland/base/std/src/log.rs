@@ -3,7 +3,7 @@ use vespertine_abi::{
     AccessRights, HandleID, LogLevel,
 };
 use vrt::mutex::Mutex;
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_read,
     sys_write,

@@ -11,7 +11,7 @@ use vespertine_abi::{ProcState, UserID};
 use vespertine_abi::tag::{
     CAP_LAUNCHER_CONNECT, CAP_LOG_READER, CAP_SERIAL_WRITE,
 };
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_yield,
 };

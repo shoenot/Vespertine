@@ -14,7 +14,7 @@ use core::str;
 use core::fmt::Write as _;
 
 use vespertine_common::datetime::epoch_to_datetime;
-use vrt::syscall::sys_close;
+use vsys::sys_close;
 use vstd::clock::Time;
 use vstd::fs::{link_object, resolve};
 use vstd::log::MAX_LOG_MESSAGE_BYTES;

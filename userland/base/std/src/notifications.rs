@@ -1,5 +1,5 @@
 use vespertine_abi::{HandleID, Signal, SysError};
-use vrt::syscall::{sys_claim_notifications, sys_close, sys_try_take_notifications, sys_wait};
+use vsys::{sys_claim_notifications, sys_close, sys_try_take_notifications, sys_wait};
 
 use crate::{Error, env};
 

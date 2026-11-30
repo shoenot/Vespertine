@@ -7,7 +7,7 @@ mod registry;
 
 use vespertine_abi::app::vreg::VREG_STATUS_OK;
 use vespertine_abi::tag::CAP_VREG_CONNECT;
-use vrt::syscall::sys_close;
+use vsys::sys_close;
 use vrt::thread as rt_thread;
 use vstd::fs::{
     link_object,
@@ -19,13 +19,7 @@ use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::sync::RwLock;
 use vstd::vreg::{
-    VRegistryRequest,
-    recv_vreg_request,
-    send_list_end,
-    send_list_entry,
-    send_reload_response,
-    send_resolve_response,
-    status_from_error,
+    VRegistryRequest, recv_vreg_request, send_count, send_list_end, send_list_entry, send_reload_response, send_resolve_response, status_from_error,
 };
 
 use crate::registry::AppRegistry;
@@ -53,7 +47,7 @@ fn handle_request(socket: &Socket, request: VRegistryRequest, registry: &SharedR
                     Err(error)
                 }
             }
-        }
+        },
         VRegistryRequest::List { request_id } => {
             let entries = {
                 let registry = registry.read();
@@ -72,6 +66,13 @@ fn handle_request(socket: &Socket, request: VRegistryRequest, registry: &SharedR
             }
 
             send_list_end(socket, request_id, VREG_STATUS_OK)
+        },
+        VRegistryRequest::Count { request_id } => {
+            let count = {
+                let registry = registry.read();
+                registry.count() as u64
+            };
+            send_count(socket, request_id, VREG_STATUS_OK, count)
         }
         VRegistryRequest::Reload { request_id } => {
             let loaded = match AppRegistry::load() {
@@ -85,7 +86,7 @@ fn handle_request(socket: &Socket, request: VRegistryRequest, registry: &SharedR
             registry.replace(loaded);
             let _ = log.write_string("vreg registry reloaded".into());
             send_reload_response(socket, request_id, VREG_STATUS_OK)
-        }
+        },
     }
 }
 

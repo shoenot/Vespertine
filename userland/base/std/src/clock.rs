@@ -4,7 +4,7 @@ use vespertine_abi::{
     HandleID,
 };
 use vrt::once::OnceCell;
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_get_time,
     sys_sleep,
@@ -47,14 +47,12 @@ static WRITE_CLOCK: OnceCell<Clock> = OnceCell::new();
 
 impl Time {
     pub fn now() -> (usize, usize) {
-        let clock =
-            READ_CLOCK.get_or_init(|| Clock::request(AccessRights::READ).expect("Program does not have the appropriate Clock capability"));
+        let clock = READ_CLOCK.get_or_init(|| Clock::request(AccessRights::READ).expect("Program does not have the appropriate Clock capability"));
         clock.now()
     }
 
     pub fn sleep_ms(ms: usize) -> Result<(), Error> {
-        let clock = WRITE_CLOCK
-            .get_or_init(|| Clock::request(AccessRights::WRITE).expect("Program does not have the appropriate Clock capability"));
+        let clock = WRITE_CLOCK.get_or_init(|| Clock::request(AccessRights::WRITE).expect("Program does not have the appropriate Clock capability"));
         clock.sleep_ms(ms)
     }
 }

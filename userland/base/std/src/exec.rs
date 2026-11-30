@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 use alloc::collections::BTreeMap;
 
 use vrt::once::OnceCell;
-use vrt::syscall::{
+use vsys::{
     sys_close, sys_invoke, sys_send_signal,
 };
 

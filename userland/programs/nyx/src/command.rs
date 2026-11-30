@@ -106,6 +106,22 @@ pub fn info(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+pub fn count(args: &[String]) -> Result<(), Error> {
+    let matches = Command::new("count").parse(args).map_err(Error::from)?;
+
+    if matches.positional_count() > 0 {
+        return Err(Error::invalid_argument("\'nyx count\' does not take any further args".into()));
+    }
+
+    let mut reg = VRegistryClient::connect()?;
+    let count = reg.count()?;
+
+    let out = TypedWriter::out();
+    out.value(&TypedValue::Integer(count.into()))?;
+
+    Ok(())
+}
+
 fn mode_name(mode: AppIoMode) -> &'static str {
     match mode {
         AppIoMode::Any => "any",

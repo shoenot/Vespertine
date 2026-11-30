@@ -1,7 +1,7 @@
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use vstd::Error;
-use vrt::syscall::{SysError, sys_futex_wait, sys_futex_wake, sys_yield};
+use vsys::{SysError, sys_futex_wait, sys_futex_wake, sys_yield};
 use vrt::thread;
 
 static RELEASE: AtomicU32 = AtomicU32::new(0);

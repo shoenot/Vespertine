@@ -13,7 +13,7 @@ use vespertine_abi::{
 };
 
 use crate::get_init_pkg;
-use crate::syscall::{
+use vsys::{
     SysError, sys_close, sys_invoke, sys_terminate
 };
 

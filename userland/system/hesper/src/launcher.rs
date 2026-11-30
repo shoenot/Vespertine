@@ -8,7 +8,7 @@ use vespertine_abi::app::hesper::{
     HESPER_STATUS_OK,
 };
 use vespertine_abi::tag::{CAP_FRAMEBUFFER, CAP_LIBC, CAP_PROCMAN};
-use vrt::syscall::{
+use vsys::{
     sys_close,
     sys_yield,
 };

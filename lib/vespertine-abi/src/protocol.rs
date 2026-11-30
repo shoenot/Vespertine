@@ -103,7 +103,7 @@ pub struct SysInfoSnapshot {
     pub kernel_name_len: u32,
     pub kernel_version_len: u32,
     pub kernel_commit_len: u32,
-    pub architechture_len: u32,
+    pub architecture_len: u32,
     pub cpu_model_len: u32,
 
     pub uptime_ns: u64,
@@ -115,4 +115,30 @@ pub struct SysInfoSnapshot {
     pub kernel_commit: [u8; 64],
     pub architecture: [u8; 16],
     pub cpu_model: [u8; 128],
+}
+
+impl SysInfoSnapshot {
+    pub const fn zeroed() -> Self {
+        SysInfoSnapshot {
+            abi_version: 0,
+            struct_size: 0,
+
+            online_logical_cpus: 0,
+            kernel_name_len: 0,
+            kernel_version_len: 0,
+            kernel_commit_len: 0,
+            architecture_len: 0,
+            cpu_model_len: 0,
+
+            uptime_ns: 0,
+            managed_memory_bytes: 0,
+            free_memory_bytes: 0,
+
+            kernel_name: [0; 32],
+            kernel_version: [0; 64],
+            kernel_commit: [0; 64],
+            architecture: [0; 16],
+            cpu_model: [0; 128],
+        }
+    }
 }

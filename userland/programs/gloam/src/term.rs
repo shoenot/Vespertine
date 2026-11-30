@@ -6,7 +6,7 @@ use core::ptr::{
 
 use core::ops::Range;
 use vespertine_abi::app::termios::*;
-use vrt::syscall::sys_write_bytes;
+use vsys::sys_write_bytes;
 use vstd::fb::Framebuffer;
 use vstd::prelude::*;
 use vte::Perform;

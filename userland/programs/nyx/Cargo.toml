@@ -11,6 +11,7 @@ bench = false
 [dependencies]
 vrt = { workspace = true }
 vespertine-abi = { workspace = true }
+vsys = { workspace = true }
 vstd = { workspace = true }
 vapp = { workspace = true }
 vcli = { workspace = true }

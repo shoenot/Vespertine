@@ -28,6 +28,7 @@ dependencies = [
  "vespertine-config",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -79,6 +80,7 @@ dependencies = [
  "vespertine-config",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -92,6 +94,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -103,6 +106,7 @@ dependencies = [
  "vespertine-liner",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -119,6 +123,7 @@ dependencies = [
  "vespertine-app",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
  "vte",
 ]
 
@@ -131,6 +136,7 @@ dependencies = [
  "vespertine-config",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -142,6 +148,15 @@ dependencies = [
  "vespertine-abi",
  "vespertine-common",
  "vk-hal",
+]
+
+[[package]]
+name = "libvespertine"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-common",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -165,6 +180,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -185,6 +201,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -258,6 +275,7 @@ dependencies = [
  "vespertine-common",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -287,6 +305,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -349,6 +368,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -382,6 +402,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -393,6 +414,7 @@ dependencies = [
  "vespertine-cli",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -471,6 +493,7 @@ dependencies = [
  "vespertine-common",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -493,6 +516,7 @@ dependencies = [
  "vespertine-common",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -501,6 +525,7 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -510,6 +535,14 @@ dependencies = [
  "vespertine-abi",
  "vespertine-common",
  "vespertine-rt",
+ "vespertine-sys",
+]
+
+[[package]]
+name = "vespertine-sys"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
 ]
 
 [[package]]
@@ -529,6 +562,7 @@ dependencies = [
  "vespertine-common",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -541,6 +575,7 @@ dependencies = [
  "vespertine-config",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]
@@ -561,6 +596,7 @@ dependencies = [
  "vespertine-app",
  "vespertine-rt",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]

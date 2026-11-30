@@ -4,7 +4,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vespertine_abi::HandleID;
-use vrt::syscall::{
+use vsys::{
     sys_read,
     sys_write,
 };

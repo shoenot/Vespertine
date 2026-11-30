@@ -11,6 +11,13 @@ pub struct DateTime {
     pub second: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElapsedTimeHMS {
+    pub hours: u32,
+    pub minutes: u32,
+    pub seconds: u32,
+}
+
 pub struct IsoFormat<'a>(&'a DateTime);
 
 impl<'a> Deref for IsoFormat<'a> {
@@ -77,4 +84,12 @@ pub fn datetime_to_epoch(dt: DateTime) -> i64 {
 
     // add time
     (ts as i64) * 86400 + (dt.hour * 3600) as i64 + (dt.minute * 60) as i64 + dt.second as i64
+}
+
+pub fn ns_to_elapsedtimehms(ns: i64) -> ElapsedTimeHMS {
+    let total_seconds = ns / 1_000_000_000;
+    let s = total_seconds % 60;
+    let m = (total_seconds / 60) % 60;
+    let h = (total_seconds / 3600) % 24;
+    ElapsedTimeHMS { hours: h as u32, minutes: m as u32, seconds: s as u32 } 
 }
