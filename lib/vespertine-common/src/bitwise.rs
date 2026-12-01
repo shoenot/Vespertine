@@ -93,31 +93,31 @@ macro_rules! define_bitflags {
             pub const fn union(self, other: Self) -> Self {
                 Self(self.0 | other.0)
             }
-            
+
             /// Returns the bitwise AND (`&`) of `self` and `other`.
             #[inline(always)]
             pub const fn intersection(self, other: Self) -> Self {
                 Self(self.0 & other.0)
             }
-            
+
             /// Returns the set difference (`self & !other`), removing `other`'s flags from `self`.
             #[inline(always)]
             pub const fn difference(self, other: Self) -> Self {
                 Self(self.0 & !other.0)
             }
-            
+
             /// Returns the bitwise NOT (`!`) of `self`, inverting all bits.
             #[inline(always)]
             pub const fn complement(self) -> Self {
                 Self(!self.0)
             }
-            
+
             /// Returns `true` if no flags are currently set (`0`).
             #[inline(always)]
             pub const fn is_empty(self) -> bool {
                 self.0 == 0
             }
-            
+
             #[doc = concat!("Returns the underlying raw `", stringify!($ty), "` bit value.")]
             #[inline(always)]
             pub const fn bits(self) -> $ty {

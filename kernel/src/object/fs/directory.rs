@@ -6,22 +6,20 @@ use alloc::string::{
 };
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::str;
 use core::borrow::Borrow;
-use core::cmp;
+use core::str;
 
 use async_trait::async_trait;
 use vespertine_abi::op::{
     DirectoryOp,
     FileOp,
 };
-use vespertine_abi::protocol::{
-    AbiDirEntry,
-    DirEntryType,
-    PacketFlags,
-    PacketHeader,
-    VESPER_MAGIC,
+use vespertine_abi::packet::{
+    KIND_ITEM,
+    KIND_TYPE_DESCRIPTION,
+    TYPE_FIRST_RECORD,
 };
+use vespertine_abi::protocol::DirEntryType;
 use vespertine_abi::{
     AccessRights,
     FileStat,
@@ -29,20 +27,41 @@ use vespertine_abi::{
     Invocation,
     ObjectType,
 };
+use vpacket::packet::record::{
+    Field,
+    NUMBER,
+    TEXT,
+    encode_description,
+    encode_record,
+};
+use vpacket::packet::{
+    RecordDescriptor,
+    ReplyBody,
+    encode_item,
+};
 
+use crate::memory::PAGE_SIZE_4K;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::{encode_file_stat, encode_packet_header};
+use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::ipc::stream::{
+    write_list_frame,
+    write_list_reply,
+};
 use crate::object::obj::{
     KernelDirectory,
     KernelObject,
 };
-use crate::object::vfs::write_all_to_object;
-use crate::sync::RwLock;
 use crate::process::current_process;
-use crate::memory::PAGE_SIZE_4K;
+use crate::sync::RwLock;
 
 pub const FILENAME_LEN_MAX: usize = 254;
+
+const DIR_ENTRY: RecordDescriptor =
+    RecordDescriptor { id: TYPE_FIRST_RECORD, name: "vespertine.os.DirEntry", version: 1, fields: &[("name", TEXT), ("kind", NUMBER)] };
 
 #[derive(Debug)]
 pub struct Directory {
@@ -110,18 +129,18 @@ impl KernelObject for Directory {
 
                 KernelDirectory::link_child(self, &filename.name, object).await?;
                 Ok(0)
-            }
+            },
             Invocation::Directory(DirectoryOp::Unlink { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 KernelDirectory::unlink_child(self, &filename.name).await?;
                 Ok(0)
-            }
+            },
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let object = KernelDirectory::lookup_child(self, &filename.name).await?;
                 register_lookup_result(object)
-            }
-            Invocation::Directory(DirectoryOp::List { offset, sink }) => self.list_contents(offset, sink).await,
+            },
+            Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => self.list_contents(offset, sink, request_id).await,
             Invocation::File(FileOp::Stat { stat_ptr }) => {
                 let stat = FileStat {
                     object_type: ObjectType::Directory as u32,
@@ -144,7 +163,7 @@ impl KernelObject for Directory {
 
                 unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
                 Ok(0)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
@@ -184,60 +203,61 @@ impl KernelDirectory for Directory {
 impl Directory {
     pub const fn new() -> Self { Self { tree: RwLock::new(BTreeMap::new()) } }
 
-    async fn list_contents(&self, _offset: usize, sink: HandleID) -> Result<usize, InvocationError> {
-        let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-
-        let sink_obj = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
-
-        let entries: Vec<(String, &'static str)> = {
-            let tree = self.tree.read();
-            tree.iter().map(|(name, obj)| (name.name.to_string(), obj.type_name())).collect()
-        }; // drop read lock
-
-        crate::executor::Executor::new().spawn(async move {
-            let mut iter = entries.iter().peekable();
-            while let Some((name_str, type_name)) = iter.next() {
-                let mut entry = AbiDirEntry {
-                    entry_type: match *type_name {
-                        "Directory" => DirEntryType::Directory as u8,
-                        "File" => DirEntryType::File as u8,
-                        _ => DirEntryType::Object as u8,
-                    },
-                    name_len: cmp::min(name_str.len(), 254) as u8,
-                    name: [0u8; 254],
+    async fn list_contents(&self, offset: usize, sink: HandleID, request_id: u32) -> Result<usize, InvocationError> {
+        let entries = self
+            .tree
+            .read()
+            .iter()
+            .skip(offset)
+            .map(|(name, object)| {
+                let kind = match object.type_name() {
+                    "Directory" => DirEntryType::Directory,
+                    "File" => DirEntryType::File,
+                    _ => DirEntryType::Object,
                 };
-                let len = entry.name_len as usize;
-                entry.name[..len].copy_from_slice(&name_str.as_bytes()[..len]);
-
-                // Dynamically set HAS_NEXT if there are more entries in the vector
-                let mut flags = PacketFlags::IS_STREAM;
-                if iter.peek().is_some() {
-                    flags = flags.insert(PacketFlags::HAS_NEXT);
-                }
-
-                let header = PacketHeader {
-                    magic: VESPER_MAGIC,
-                    version: 1,
-                    packet_flags: flags, // Use the correct flags
-                    packet_type: 1,
-                    payload_len: size_of::<AbiDirEntry>() as u32,
-                    reserved: 0,
-                };
-
-                let mut buffer = [0u8; size_of::<PacketHeader>() + size_of::<AbiDirEntry>()];
-                let (header_bytes, entry_bytes) = buffer.split_at_mut(size_of::<PacketHeader>());
-                header_bytes.copy_from_slice(&encode_packet_header(&header));
-                entry_bytes[0] = entry.entry_type;
-                entry_bytes[1] = entry.name_len;
-                entry_bytes[2..].copy_from_slice(&entry.name);
-
-                if write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await.is_err() {
-                    break;
-                }
-
-            }
-        });
-
-        Ok(0)
+                (name.name.to_string(), kind)
+            })
+            .collect();
+        start_directory_list(sink, request_id, entries)
     }
+}
+
+pub fn start_directory_list(sink: HandleID, request_id: u32, entries: Vec<(String, DirEntryType)>) -> Result<usize, InvocationError> {
+    let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
+    let endpoint = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
+
+    let description = encode_description(DIR_ENTRY.id, DIR_ENTRY.name, DIR_ENTRY.version, DIR_ENTRY.fields)
+        .map_err(|_| InvocationError::InvalidArgument)?;
+
+    crate::executor::Executor::new().spawn(async move {
+        let sink = endpoint.as_ref();
+        if write_list_frame(sink, KIND_TYPE_DESCRIPTION, &description).await.is_err() {
+            return;
+        }
+
+        for (name, kind) in entries {
+            let fields = [Field::Text(&name), Field::Number(kind as u64)];
+            let item = encode_record(DIR_ENTRY, &fields).and_then(|record| encode_item(request_id, &record));
+
+            let payload = match item {
+                Ok(payload) => payload,
+                Err(_) => {
+                    let code = core::num::NonZeroU32::new(vespertine_abi::SysError::InvalidEncoding as u32)
+                        .expect("InvalidEncoding is a failure status");
+
+                    let body = ReplyBody::Failure { code, message: "invalid directory record" };
+                    let _ = write_list_reply(sink, request_id, body).await;
+                    return;
+                },
+            };
+
+            if write_list_frame(sink, KIND_ITEM, &payload).await.is_err() {
+                return;
+            }
+        }
+
+        let _ = write_list_reply(sink, request_id, ReplyBody::Success(&[])).await;
+    });
+
+    Ok(0)
 }

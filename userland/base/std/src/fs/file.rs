@@ -42,10 +42,8 @@ pub struct File {
 impl File {
     pub fn open(path: &Path<'_>) -> Result<Self, Error> { Self::open_with_rights(path, AccessRights::READ) }
 
-    pub fn open_with_rights(path: &Path<'_>, rights: AccessRights) -> Result<Self, Error> { 
-        resolve(path, rights)
-            .map(File::from_handle)
-            .map_err(|error| error.context(format_args!("cannot open file '{}'", path.as_str())))
+    pub fn open_with_rights(path: &Path<'_>, rights: AccessRights) -> Result<Self, Error> {
+        resolve(path, rights).map(File::from_handle).map_err(|error| error.context(format_args!("cannot open file '{}'", path.as_str())))
     }
 
     pub fn handle(&self) -> HandleID { self.handle }
@@ -62,7 +60,7 @@ impl File {
         let (offset, whence) = match from {
             SeekFrom::Start(offset) => {
                 (i64::try_from(offset).map_err(|_| Error { kind: ErrorKind::InvalidArgument, message: "".into() })?, 0)
-            }
+            },
             SeekFrom::Current(offset) => (offset, 1),
             SeekFrom::End(offset) => (offset, 2),
         };
@@ -71,14 +69,10 @@ impl File {
     }
 
     pub fn create(path: &Path<'_>) -> Result<Self, Error> {
-        let context = |error: Error| {
-            error.context(format_args!("cannot create file '{}'", path.as_str()))
-        };
+        let context = |error: Error| error.context(format_args!("cannot create file '{}'", path.as_str()));
 
-        let (parent_path, dir_name) = split_parent_name(path)
-            .map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE)
-            .map_err(context)?;
+        let (parent_path, dir_name) = split_parent_name(path).map_err(|error| context(error.into()))?;
+        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE).map_err(context)?;
 
         let res = sys_create_file(parent, dir_name).map(File::from_handle);
         let _ = sys_close(parent);
@@ -95,18 +89,21 @@ impl File {
     }
 
     pub fn sync(&self) -> Result<(), Error> {
-        sys_invoke(self.handle, &Invocation::File(FileOp::Sync)).map(|_| ())
-            .map_err(|e| Error::from(e).context("cannot sync file"))
+        sys_invoke(self.handle, &Invocation::File(FileOp::Sync)).map(|_| ()).map_err(|e| Error::from(e).context("cannot sync file"))
     }
 }
 
 impl Read for File {
+    type Error = Error;
+
     fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
         sys_read(self.handle, buf.as_mut_ptr(), buf.len(), usize::MAX).map_err(Error::from)
     }
 }
 
 impl Write for File {
+    type Error = Error;
+
     fn write(&self, buf: &[u8]) -> Result<usize, Error> { sys_write(self.handle, buf.as_ptr(), buf.len(), usize::MAX).map_err(Error::from) }
 }
 

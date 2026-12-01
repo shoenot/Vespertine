@@ -28,25 +28,15 @@ pub struct BootMemoryRegion {
     pub kind: BootMemoryKind,
 }
 
-pub fn check() -> bool {
-    limine::check()
-}
+pub fn check() -> bool { limine::check() }
 
-pub fn direct_map_offset() -> usize {
-    limine::direct_map_offset()
-}
+pub fn direct_map_offset() -> usize { limine::direct_map_offset() }
 
-pub fn framebuffer() -> Option<BootFramebuffer> {
-    limine::framebuffer()
-}
+pub fn framebuffer() -> Option<BootFramebuffer> { limine::framebuffer() }
 
-pub fn for_each_memory_region(f: impl FnMut(BootMemoryRegion)) {
-    limine::for_each_memory_region(f);
-}
+pub fn for_each_memory_region(f: impl FnMut(BootMemoryRegion)) { limine::for_each_memory_region(f); }
 
-pub(crate) fn acpi_rsdp_addr() -> usize {
-    limine::acpi_rsdp_addr()
-}
+pub(crate) fn acpi_rsdp_addr() -> usize { limine::acpi_rsdp_addr() }
 
 pub(crate) type ApplicationProcessorEntry = extern "C" fn(CpuLocalPtr) -> !;
 
@@ -55,11 +45,8 @@ pub(crate) struct ApplicationProcessor {
     pub hardware_id: usize,
 }
 
-pub(crate) fn for_each_ap(mut f: impl FnMut(ApplicationProcessor)) {
-    limine::for_each_ap(|processor| f(processor));
-}
+pub(crate) fn for_each_ap(mut f: impl FnMut(ApplicationProcessor)) { limine::for_each_ap(|processor| f(processor)); }
 
-pub(crate) fn start_ap(processor: ApplicationProcessor, entry: ApplicationProcessorEntry, cpu_local:
-CpuLocalPtr) {
+pub(crate) fn start_ap(processor: ApplicationProcessor, entry: ApplicationProcessorEntry, cpu_local: CpuLocalPtr) {
     limine::start_ap(processor, entry, cpu_local);
 }

@@ -6,7 +6,6 @@ mod echo;
 mod read;
 mod write;
 
-
 use vsys::{
     sys_read,
     sys_write,
@@ -35,16 +34,22 @@ pub struct Sink {
 }
 
 impl Read for Source {
+    type Error = Error;
+
     fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
         sys_read(self.handle, buf.as_mut_ptr(), buf.len(), usize::MAX).map_err(Error::from)
     }
 }
 
 impl Write for Sink {
+    type Error = Error;
+
     fn write(&self, buf: &[u8]) -> Result<usize, Error> { sys_write(self.handle, buf.as_ptr(), buf.len(), usize::MAX).map_err(Error::from) }
 }
 
 impl Read for Input<'_> {
+    type Error = Error;
+
     fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
         let result = match self {
             Self::File { file, .. } => file.read(buf),
@@ -62,7 +67,7 @@ pub fn input_from_path(path: Option<&str>) -> Result<Input<'_>, Error> {
 }
 
 #[vapp::main]
-fn main(pkg: &ProcessInitPackage) -> Result<(), Error> {
+fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let args = env::args();
 
     let Some(command) = args.get(1) else {

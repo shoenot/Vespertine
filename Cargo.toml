@@ -6,7 +6,9 @@ members = [
 
     "lib/vespertine-abi",
     "lib/vespertine-common",
+    "lib/vespertine-io",
     "lib/vespertine-sys",
+    "lib/vespertine-packet",
     "lib/libvespertine",
 
     "userland/base/rt", 
@@ -43,6 +45,8 @@ hal     = { package = "vk-hal", path = "lib/vk-hal" }
 
 vespertine-abi    = { package = "vespertine-abi", path = "lib/vespertine-abi" }
 vespertine-common  = { package = "vespertine-common", path = "lib/vespertine-common" }
+vespertine-io  = { package = "vespertine-io", path = "lib/vespertine-io" }
+vpacket    = { package = "vespertine-packet", path = "lib/vespertine-packet" }
 vsys    = { package = "vespertine-sys", path = "lib/vespertine-sys" }
 libvespertine  = { package = "libvespertine", path = "lib/libvespertine" }
 

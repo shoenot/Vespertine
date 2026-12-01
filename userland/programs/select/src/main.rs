@@ -2,128 +2,105 @@
 #![no_std]
 
 extern crate alloc;
-use alloc::collections::BTreeMap;
 
-use vespertine_abi::typed::STREAM_INTENT_DETAILS;
+use alloc::string::ToString;
+
 use vcli::args::{
     Command,
     Opt,
 };
-use vstd::prelude::*;
-use vstd::typed::RecordFieldInfo as StdRecordFieldInfo;
+use vespertine_abi::packet::{
+    KIND_ERROR,
+    KIND_TYPE_DESCRIPTION,
+    KIND_VALUE,
+    MAX_FRAME_BODY,
+};
+use vstd::packet::record::{
+    SchemaTable,
+    decode_fields,
+};
+use vstd::packet::{
+    PacketOutput,
+    PacketReader,
+    PacketRef,
+    Presentation,
+};
+use vstd::socket::Socket;
 use vstd::{
-    HandleReader,
-    HandleWriter,
+    Error,
+    env,
 };
 
-static SELECT_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
-
-struct Presentation {
-    schema_id: u64,
-    presentation: u16,
-    fields: Vec<u16>,
-}
-
-struct Record {
-    schema_id: u64,
-    fields: Vec<TypedValue>,
-}
+const HELP: &str = "usage: select <index>";
+const PACKET_LIMIT: usize = 8 * 1024 * 1024;
+const OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
 
 #[vapp::main]
-fn main() -> Result<(), Error> {
-    let args = env::args();
-    let matches = Command::new("select").options(SELECT_OPTIONS).parse(&args[1..]).map_err(Error::from)?;
+fn main() {
+    let sink = Socket::borrow_handle(env::sink());
+    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+
+    if let Err(error) = run(&mut out) {
+        let message = error.to_string();
+        let _ = out.send(PacketRef::new(KIND_ERROR, message.as_bytes()));
+        let _ = vsys::sys_close(env::sink());
+        vsys::sys_terminate(1);
+    }
+}
+
+fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+    let argv = env::args();
+    let matches = Command::new("select").options(OPTIONS).parse(argv.get(1..).unwrap_or_default()).map_err(Error::from)?;
 
     if matches.flag("help") {
-        println!("usage: select [index]");
-        return Ok(());
+        return out.emit_text(HELP);
     }
 
-    if matches.positional_count() != 1 {
-        return Err(Error::invalid_argument("usage: select [index]".into()));
-    }
+    let [index] = matches.positionals() else {
+        return Err(Error::invalid_argument(HELP.into()));
+    };
 
-    let index = parse_index(matches.require_positional(0, "index").map_err(Error::from)?)?;
+    let mut remaining = Some(parse_index(index)?);
+    let source = Socket::borrow_handle(env::source());
+    let mut reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(PACKET_LIMIT);
+    let mut schemas = SchemaTable::default();
 
-    let reader = TypedReader::new(HandleReader::new(env::source()));
+    while let Some(packet) = reader.read_packet(&source)? {
+        match packet.kind {
+            KIND_TYPE_DESCRIPTION => {
+                schemas.declare(&packet.payload)?;
+                out.send(packet.as_ref())?;
+            },
+            KIND_VALUE => {
+                let schema =
+                    schemas.lookup(&packet.payload)?.ok_or_else(|| Error::invalid_argument("select expected a record stream".into()))?;
 
-    let mut schemas = BTreeMap::new();
-    let mut presentations = Vec::new();
-    let mut records = Vec::new();
-
-    while let Some(value) = reader.next_value()? {
-        match value {
-            ShellValue::StreamIntent { .. } => {}
-            ShellValue::RecordSchema { schema_id, fields } => {
-                schemas.insert(schema_id, fields);
-            }
-            ShellValue::RecordPresentation { schema_id, presentation, fields } => {
-                presentations.push(Presentation { schema_id, presentation, fields });
-            }
-            ShellValue::Value(TypedValue::Record { schema_id, fields }) => {
-                records.push(Record { schema_id, fields });
-            }
-            ShellValue::Value(_) => {
-                return Err(Error::invalid_argument("select expected a record stream".into()));
-            }
-            ShellValue::StreamEnd => {
-                break;
-            }
-            ShellValue::Error(message) => {
-                return Err(Error::invalid_argument(message));
-            }
+                match remaining {
+                    Some(0) => {
+                        decode_fields(&schema, &packet.payload)?;
+                        out.send(packet.as_ref())?;
+                        remaining = None;
+                    },
+                    Some(count) => remaining = Some(count - 1),
+                    None => {},
+                }
+            },
+            KIND_ERROR => return out.send(packet.as_ref()),
+            _ => {},
         }
     }
 
-    let Some(record) = records.get(index) else {
+    if remaining.is_some() {
         return Err(Error::invalid_argument("selected index is out of range".into()));
-    };
-
-    let Some(schema) = schemas.get(&record.schema_id) else {
-        return Err(Error::invalid_argument("selected record has no schema".into()));
-    };
-
-    let writer = TypedWriter::new(HandleWriter::new(env::sink()));
-
-    writer.stream_intent(STREAM_INTENT_DETAILS, 0)?;
-    write_schema(&writer, record.schema_id, schema)?;
-
-    for presentation in &presentations {
-        if presentation.schema_id == record.schema_id {
-            writer.record_presentation(presentation.schema_id, presentation.presentation, &presentation.fields)?;
-        }
     }
-
-    writer.value(&TypedValue::Record { schema_id: record.schema_id, fields: record.fields.clone() })?;
-
-    writer.stream_end()?;
 
     Ok(())
 }
 
 fn parse_index(value: &str) -> Result<usize, Error> {
-    if value.is_empty() {
-        return Err(Error::invalid_argument("index cannot be empty".into()));
+    if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(Error::invalid_argument("index must be a non-negative integer".into()));
     }
 
-    let mut index = 0usize;
-
-    for byte in value.as_bytes() {
-        if !byte.is_ascii_digit() {
-            return Err(Error::invalid_argument("index must be a non-negative integer".into()));
-        }
-
-        index = index
-            .checked_mul(10)
-            .and_then(|value| value.checked_add((byte - b'0') as usize))
-            .ok_or_else(|| Error::invalid_argument("index is too large".into()))?;
-    }
-
-    Ok(index)
-}
-
-fn write_schema(writer: &TypedWriter<HandleWriter>, schema_id: u64, fields: &[StdRecordFieldInfo]) -> Result<(), Error> {
-    let specs = fields.iter().map(|field| (field.name.as_str(), field.ty)).collect::<Vec<_>>();
-
-    writer.record_schema(schema_id, &specs)
+    value.parse::<usize>().map_err(|_| Error::invalid_argument("index is too large".into()))
 }

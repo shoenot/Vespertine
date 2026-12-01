@@ -27,11 +27,8 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         Err(e) => return Err(e),
     };
 
-    let write_output = |bytes: &[u8]| {
-        outfile.write_all(bytes).map_err(|error| {
-            error.context(format_args!("cannot write '{}'", path.as_str()))
-        })
-    };
+    let write_output =
+        |bytes: &[u8]| outfile.write_all(bytes).map_err(|error| error.context(format_args!("cannot write '{}'", path.as_str())));
 
     if matches.positional_count() != 0 {
         let mut s = String::new();
@@ -47,10 +44,7 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         let reader = TypedReader::new(HandleReader::new(env::source()));
         let mut wrote_value = false;
 
-        while let Some(value) = reader
-            .next_value()
-            .map_err(|error| error.context("cannot read typed input"))?
-        {
+        while let Some(value) = reader.next_value().map_err(|error| error.context("cannot read typed input"))? {
             match value {
                 ShellValue::Value(v) => {
                     if wrote_value {
@@ -60,11 +54,11 @@ pub fn run(args: &[String]) -> Result<(), Error> {
                     let rendered = v.display_with(Default::default());
                     write_output(rendered.as_bytes())?;
                     wrote_value = true;
-                }
+                },
                 ShellValue::StreamEnd => break,
-                ShellValue::RecordSchema { .. } | ShellValue::RecordPresentation { .. } => {}
+                ShellValue::RecordSchema { .. } | ShellValue::RecordPresentation { .. } => {},
                 ShellValue::Error(message) => return Err(Error::application(message)),
-                ShellValue::StreamIntent { .. } => {}
+                ShellValue::StreamIntent { .. } => {},
             }
         }
     };

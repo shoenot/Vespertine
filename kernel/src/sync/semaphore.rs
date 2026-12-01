@@ -11,12 +11,10 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::IrqTicketLock;
+use crate::sched::ThreadState;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::wait::WaitQueue;
-use crate::sched::{
-    ThreadState,
-};
+use crate::sync::IrqTicketLock;
 
 pub struct Semaphore {
     counter: AtomicIsize,
@@ -31,7 +29,9 @@ unsafe impl Sync for Semaphore {}
 unsafe impl Send for Semaphore {}
 
 impl Semaphore {
-    pub const fn new(counter: isize) -> Self { Self { counter: AtomicIsize::new(counter), wait_queue: IrqTicketLock::new(WaitQueue::new()) } }
+    pub const fn new(counter: isize) -> Self {
+        Self { counter: AtomicIsize::new(counter), wait_queue: IrqTicketLock::new(WaitQueue::new()) }
+    }
 
     pub fn try_wait(&self) -> bool {
         let mut counter = self.counter.load(Ordering::Relaxed);
@@ -51,10 +51,10 @@ impl Semaphore {
                 match self.counter.compare_exchange_weak(counter, counter - 1, Ordering::Acquire, Ordering::Relaxed) {
                     Ok(_) => {
                         return;
-                    }
+                    },
                     Err(v) => {
                         counter = v;
-                    }
+                    },
                 }
             } else {
                 let int_state = interrupts_enabled();

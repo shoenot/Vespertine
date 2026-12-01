@@ -11,14 +11,21 @@ use vespertine_abi::{
     ObjectType,
 };
 
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::encode_file_stat;
-use crate::object::vmo::{VmoObject, install_private_file_vmo, new_private_file_vmo};
-use crate::object::obj::KernelObject;
-use crate::sync::IrqTicketLock;
-use crate::process::current_process;
-use crate::memory::vmo::AnonymousVmo;
 use crate::memory::PAGE_SIZE_4K;
+use crate::memory::vmo::AnonymousVmo;
+use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::KernelObject;
+use crate::object::vmo::{
+    VmoObject,
+    install_private_file_vmo,
+    new_private_file_vmo,
+};
+use crate::process::current_process;
+use crate::sync::IrqTicketLock;
 
 #[repr(C)]
 #[derive(Debug)]
@@ -107,15 +114,10 @@ impl KernelObject for FileObj {
                 for dst_offset in (0..len).step_by(PAGE_SIZE_4K) {
                     let src_offset = offset + dst_offset;
                     let bytes = (self.size - src_offset).min(PAGE_SIZE_4K);
-                    let frame = backing.get_page(dst_offset)
-                        .map_err(|_| InvocationError::OutOfMemory)?;
+                    let frame = backing.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
 
                     unsafe {
-                        core::ptr::copy_nonoverlapping(
-                            self.addr.add(src_offset),
-                            frame.virt() as *mut u8,
-                            bytes,
-                        );
+                        core::ptr::copy_nonoverlapping(self.addr.add(src_offset), frame.virt() as *mut u8, bytes);
                     }
                 }
 
@@ -157,8 +159,7 @@ impl FileObj {
 
         for dst_offset in (0..bytes).step_by(page) {
             let count = (bytes - dst_offset).min(page);
-            let frame = backing.get_page(dst_offset)
-                .map_err(|_| InvocationError::OutOfMemory)?;
+            let frame = backing.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
 
             unsafe {
                 core::ptr::copy_nonoverlapping(self.addr.add(offset + dst_offset), frame.virt() as *mut u8, count);

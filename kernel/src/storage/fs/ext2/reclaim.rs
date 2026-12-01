@@ -1,12 +1,17 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::{ptr, slice};
-
-use crate::memory::PhysBuffer;
-use crate::time::get_realtime;
+use core::{
+    ptr,
+    slice,
+};
 
 use super::structs::DiskInode;
-use super::{Ext2Error, Ext2FileSystem};
+use super::{
+    Ext2Error,
+    Ext2FileSystem,
+};
+use crate::memory::PhysBuffer;
+use crate::time::get_realtime;
 
 #[derive(Debug)]
 pub(super) enum ReclaimJob {
@@ -38,7 +43,7 @@ impl PointerEdit {
             Self::Set { index, value, .. } => {
                 let offset = index * size_of::<u32>();
                 bytes[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
-            }
+            },
         }
     }
 }
@@ -88,7 +93,8 @@ impl Ext2FileSystem {
         if retired.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Ext2Error::InvalidMetadata);
         }
-        let sectors = u32::try_from(retired.len()).ok()
+        let sectors = u32::try_from(retired.len())
+            .ok()
             .and_then(|count| count.checked_mul(self.sectors_per_block))
             .ok_or(Ext2Error::InvalidMetadata)?;
         inode.blocks = inode.blocks.checked_sub(sectors).ok_or(Ext2Error::InvalidMetadata)?;
@@ -98,13 +104,7 @@ impl Ext2FileSystem {
     }
 
     async fn plan_table_trim(
-        &self,
-        block: u32,
-        depth: usize,
-        fanout: usize,
-        keep: usize,
-        edits: &mut Vec<PointerEdit>,
-        retired: &mut Vec<u32>,
+        &self, block: u32, depth: usize, fanout: usize, keep: usize, edits: &mut Vec<PointerEdit>, retired: &mut Vec<u32>,
     ) -> Result<bool, Ext2Error> {
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
         self.read_metadata_block(block, &buffer).await?;
@@ -119,9 +119,7 @@ impl Ext2FileSystem {
         // Only one child can straddle the new EOF.
         if remainder != 0 {
             let child = pointers[whole];
-            if child != 0
-                && Box::pin(self.plan_table_trim(child, depth - 1, fanout, remainder, edits, retired)).await?
-            {
+            if child != 0 && Box::pin(self.plan_table_trim(child, depth - 1, fanout, remainder, edits, retired)).await? {
                 any_kept = true;
                 clear_from += 1;
             }
@@ -143,13 +141,7 @@ impl Ext2FileSystem {
         Ok(any_kept)
     }
 
-    async fn collect_subtree(
-        &self,
-        root: u32,
-        depth: usize,
-        fanout: usize,
-        retired: &mut Vec<u32>,
-    ) -> Result<(), Ext2Error> {
+    async fn collect_subtree(&self, root: u32, depth: usize, fanout: usize, retired: &mut Vec<u32>) -> Result<(), Ext2Error> {
         if depth == 0 {
             return push(retired, root);
         }
@@ -172,12 +164,7 @@ impl Ext2FileSystem {
         Ok(())
     }
 
-    pub(super) async fn write_inode_and_tables(
-        &self,
-        inode_num: u32,
-        inode: &DiskInode,
-        edits: &[PointerEdit],
-    ) -> Result<(), Ext2Error> {
+    pub(super) async fn write_inode_and_tables(&self, inode_num: u32, inode: &DiskInode, edits: &[PointerEdit]) -> Result<(), Ext2Error> {
         let mut blocks = [0; 3];
         if edits.len() > blocks.len() {
             return Err(Ext2Error::InvalidMetadata);
@@ -188,15 +175,12 @@ impl Ext2FileSystem {
         self.write_inode_with_blocks(inode_num, inode, &blocks[..edits.len()], |id, bytes| {
             let edit = edits.iter().find(|edit| edit.block() == id).unwrap();
             edit.apply(bytes);
-        }).await
+        })
+        .await
     }
 
     pub(super) async fn write_inode_with_blocks(
-        &self,
-        inode_num: u32,
-        inode: &DiskInode,
-        extra_blocks: &[u32],
-        mut edit: impl FnMut(u32, &mut [u8]) + Send,
+        &self, inode_num: u32, inode: &DiskInode, extra_blocks: &[u32], mut edit: impl FnMut(u32, &mut [u8]) + Send,
     ) -> Result<(), Ext2Error> {
         let (block, offset) = self.inode_location(inode_num)?;
         let block = block as usize;
@@ -209,13 +193,16 @@ impl Ext2FileSystem {
             *key = id as usize;
         }
 
-        self.cache.update_blocks(&keys[..=extra_blocks.len()], |id, bytes| {
-            if id == block {
-                unsafe { ptr::write(bytes.as_mut_ptr().add(offset).cast::<DiskInode>(), *inode) };
-            } else {
-                edit(id as u32, bytes);
-            }
-        }).await.map_err(|_| Ext2Error::BlockWrite)
+        self.cache
+            .update_blocks(&keys[..=extra_blocks.len()], |id, bytes| {
+                if id == block {
+                    unsafe { ptr::write(bytes.as_mut_ptr().add(offset).cast::<DiskInode>(), *inode) };
+                } else {
+                    edit(id as u32, bytes);
+                }
+            })
+            .await
+            .map_err(|_| Ext2Error::BlockWrite)
     }
 
     pub(super) fn queue_orphan(&self, inode_num: u32, inode: DiskInode) {

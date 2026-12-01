@@ -9,7 +9,6 @@ use vespertine_abi::{
     VmoOp,
 };
 use vespertine_common::slab::PageProvider;
-
 use vsys::{
     SysError,
     sys_close,
@@ -35,7 +34,7 @@ impl PageProvider for UserPageProvider {
                     Ok(_) => {
                         let ptr = (self.arena_start.load(Ordering::SeqCst) + offset) as *mut u8;
                         return ptr;
-                    }
+                    },
                     Err(actual) => offset = actual,
                 }
             } else {
@@ -55,14 +54,14 @@ impl PageProvider for UserPageProvider {
                     let mapped_addr = sys_invoke(vmo_handle, &map_op).expect("Out of memory: Out of virtual memory");
                     let _ = sys_close(vmo_handle);
                     return mapped_addr as *mut u8;
-                }
+                },
                 Err(SysError::PoolExhausted) => {
                     let expansion = Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes: size });
                     if sys_invoke(self.mem_pool_handle, &expansion).is_ok() {
                         continue;
                     }
                     return null_mut();
-                }
+                },
                 Err(_) => return null_mut(),
             }
         }

@@ -4,7 +4,4 @@ id = "core.vespertine.table"
 
 [entrypoints.main]
 binary = "table"
-input = "typed"
-modes = ["typed", "terminal"]
-default = "typed"
 

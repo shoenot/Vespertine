@@ -55,18 +55,11 @@ pub struct TaskStateSegment {
 
 impl TaskStateSegment {
     fn new(alloc: BootAllocFn) -> Self {
-        let mut tss = TaskStateSegment { 
-            reserved_1: 0, 
-            rsp: [0; 3], 
-            reserved_2: 0, 
-            ist: [0; 7], 
-            reserved_3: 0, 
-            reserved_4: 0, 
-            iomap_base: 104 
-        };
+        let mut tss =
+            TaskStateSegment { reserved_1: 0, rsp: [0; 3], reserved_2: 0, ist: [0; 7], reserved_3: 0, reserved_4: 0, iomap_base: 104 };
         let int_stack_ptr = alloc(8192, 4096);
         let stack_top = int_stack_ptr as u64 + 8192;
-    
+
         tss.rsp[0] = stack_top;
         tss
     }
@@ -150,9 +143,7 @@ pub fn init_core_gdt(gdt_ptr: *mut CpuLocalGdt, alloc: BootAllocFn) {
             base_high: 0,
         };
 
-        (*gdt_ptr).gdt_ptr = GdtPointer {
-            limit: (size_of::<[GdtEntry; 7]>() - 1) as u16,
-            base: &mut (*gdt_ptr).gdt as *mut [GdtEntry; 7] as u64,
-        };
+        (*gdt_ptr).gdt_ptr =
+            GdtPointer { limit: (size_of::<[GdtEntry; 7]>() - 1) as u16, base: &mut (*gdt_ptr).gdt as *mut [GdtEntry; 7] as u64 };
     }
 }

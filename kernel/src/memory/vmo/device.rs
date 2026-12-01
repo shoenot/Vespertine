@@ -1,9 +1,20 @@
 use alloc::sync::Arc;
-use hal::mmu::{PageFlags, PageSize, PhysAddr, VirtAddr};
 
-use crate::memory::{PAGE_SIZE_4K, PAGER, vmo::{MappingPage, PagedBackingStore}};
+use hal::mmu::{
+    PageFlags,
+    PageSize,
+    PhysAddr,
+    VirtAddr,
+};
 
-
+use crate::memory::vmo::{
+    MappingPage,
+    PagedBackingStore,
+};
+use crate::memory::{
+    PAGE_SIZE_4K,
+    PAGER,
+};
 
 #[derive(Debug)]
 pub struct DeviceVmo {
@@ -15,11 +26,7 @@ pub struct DeviceVmo {
 
 fn cache_for_4k(size: PageSize, flags: PageFlags) -> PageFlags {
     let mut cache = flags & (PageFlags::WRITE_THROUGH | PageFlags::NO_CACHE);
-    let pat = if size == PageSize::Size4K {
-        PageFlags::PAT_4K
-    } else {
-        PageFlags::PAT_LARGE
-    };
+    let pat = if size == PageSize::Size4K { PageFlags::PAT_4K } else { PageFlags::PAT_LARGE };
 
     if flags.contains(pat) {
         cache = cache | PageFlags::PAT_4K;
@@ -30,7 +37,9 @@ fn cache_for_4k(size: PageSize, flags: PageFlags) -> PageFlags {
 
 impl DeviceVmo {
     pub fn from_kernel_mapping(virt: usize, len: usize) -> Option<Arc<Self>> {
-        if virt % PAGE_SIZE_4K != 0 || len == 0 { return None };
+        if virt % PAGE_SIZE_4K != 0 || len == 0 {
+            return None;
+        };
 
         let mapped_len = len.div_ceil(PAGE_SIZE_4K).checked_mul(PAGE_SIZE_4K)?;
         let pager = PAGER.lock();
@@ -53,16 +62,18 @@ impl DeviceVmo {
 
 impl PagedBackingStore for DeviceVmo {
     fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        if offset >= self.len { return Err(()) };
+        if offset >= self.len {
+            return Err(());
+        };
         Ok(self.base.0 + (offset - offset % PAGE_SIZE_4K))
     }
 
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
-        if offset % PAGE_SIZE_4K != 0 || offset >= self.mapped_len { return Err(()) };
+        if offset % PAGE_SIZE_4K != 0 || offset >= self.mapped_len {
+            return Err(());
+        };
         Ok(MappingPage::Device { phys: PhysAddr(self.base.0 + offset), cache: self.cache })
     }
 
-    fn device_mapping_len(&self) -> Option<usize> {
-        Some(self.mapped_len)
-    }
+    fn device_mapping_len(&self) -> Option<usize> { Some(self.mapped_len) }
 }

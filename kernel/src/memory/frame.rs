@@ -1,8 +1,9 @@
-use hal::mmu::{DIRECT_MAP_OFFSET, PageSize};
+use hal::mmu::{
+    DIRECT_MAP_OFFSET,
+    PageSize,
+};
 
 use crate::memory::GLOBAL_PMM;
-
-
 
 #[derive(Debug)]
 pub struct Frame4K {
@@ -24,17 +25,11 @@ impl Frame4K {
         Some(frame)
     }
 
-    pub fn phys(&self) -> usize {
-        self.phys
-    }
+    pub fn phys(&self) -> usize { self.phys }
 
-    pub fn virt(&self) -> usize {
-        self.phys + *DIRECT_MAP_OFFSET
-    }
+    pub fn virt(&self) -> usize { self.phys + *DIRECT_MAP_OFFSET }
 }
 
 impl Drop for Frame4K {
-    fn drop(&mut self) {
-        GLOBAL_PMM.lock().free(self.phys, PageSize::Size4K);
-    }
+    fn drop(&mut self) { GLOBAL_PMM.lock().free(self.phys, PageSize::Size4K); }
 }

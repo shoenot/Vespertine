@@ -7,8 +7,8 @@ use vespertine_common::slab::{
 
 use crate::memory::{
     ALLOCATOR,
-    PageSize,
     DIRECT_MAP_OFFSET,
+    PageSize,
 };
 
 pub struct KernelPageProvider;

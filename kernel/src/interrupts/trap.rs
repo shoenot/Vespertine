@@ -1,10 +1,6 @@
 use alloc::vec::Vec;
-use hal::usercopy::fixup_nofault_user_access;
 use core::sync::atomic::Ordering;
 
-use hal::io;
-use crate::memory::shootdown::service_pending_shootdown;
-use crate::interrupts::extable::fixup_exception;
 use hal::cpu::halt_loop;
 use hal::interrupts::{
     TrapFrame,
@@ -12,6 +8,8 @@ use hal::interrupts::{
     enable_interrupts,
     page_fault_address,
 };
+use hal::io;
+use hal::usercopy::fixup_nofault_user_access;
 use vespertine_abi::{
     PROC_FAULT_GENERAL_PROTECTION,
     PROC_FAULT_INVALID_OPCODE,
@@ -19,15 +17,22 @@ use vespertine_abi::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::process::ProcTermination;
-use crate::sync::IrqTicketLock;
-use crate::sched::dispatch::{run_user_kernel_entry, wake_thread};
-use crate::process::current_process;
-use crate::sched::scheduler::ScheduleReason;
-use crate::time::get_time;
 use crate::drivers::keyboard;
+use crate::interrupts::extable::fixup_exception;
 use crate::klogln;
 use crate::memory::handle_page_fault;
+use crate::memory::shootdown::service_pending_shootdown;
+use crate::process::{
+    ProcTermination,
+    current_process,
+};
+use crate::sched::dispatch::{
+    run_user_kernel_entry,
+    wake_thread,
+};
+use crate::sched::scheduler::ScheduleReason;
+use crate::sync::IrqTicketLock;
+use crate::time::get_time;
 
 pub static IRQ_HANDLERS: IrqTicketLock<Vec<Option<(extern "C" fn(arg: usize), usize)>>> = IrqTicketLock::new(Vec::new());
 
@@ -95,7 +100,9 @@ pub fn page_fault_handler(frame: &mut TrapFrame) {
 
 fn resolve_page_fault(frame: &mut TrapFrame) {
     let cr2 = page_fault_address();
-    if fixup_nofault_user_access(frame) { return };
+    if fixup_nofault_user_access(frame) {
+        return;
+    };
 
     let int_state = (frame.cpu_flags & (1 << 9)) != 0;
     if int_state {
@@ -107,7 +114,7 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
             if int_state {
                 disable_interrupts();
             }
-        }
+        },
         Err(e) => {
             if fixup_exception(frame) {
                 if int_state {
@@ -127,7 +134,10 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
                 );
                 klogln!(
                     "user fault registers: rbx={:#018X} rsp={:#018X} rbp={:#018X} rax={:#018X}",
-                    frame.rbx, frame.stack_pointer, frame.rbp, frame.rax
+                    frame.rbx,
+                    frame.stack_pointer,
+                    frame.rbp,
+                    frame.rax
                 );
                 terminate_user_fault(frame, PROC_FAULT_PAGE, cr2 as usize);
             }
@@ -150,7 +160,7 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
             klogln!("!--------------------------------------------------!");
 
             panic!("Fatal unhandled page fault: {:?}", e);
-        }
+        },
     }
 }
 

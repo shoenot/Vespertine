@@ -4,6 +4,7 @@ use core::ptr::{
 };
 
 use common::lock::TicketLock;
+
 use crate::x86_64::apic::lapic::hardware_id_for_core;
 use crate::x86_64::platform;
 

@@ -135,7 +135,7 @@ impl ProcInfo {
                 } else {
                     "exited"
                 }
-            }
+            },
             ProcTermReason::Terminated => "terminated",
             ProcTermReason::Faulted => "faulted",
             ProcTermReason::TerminatedBySignal => "terminated by signal",
@@ -147,7 +147,7 @@ impl ProcInfo {
 #[derive(Debug)]
 pub enum ProcSignal {
     Kill = 1,
-    Interrupt = 2, 
+    Interrupt = 2,
 }
 
 impl ProcSignal {

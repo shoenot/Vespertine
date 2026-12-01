@@ -1,16 +1,33 @@
 #![allow(dead_code)]
 
-use core::hint::spin_loop;
 use alloc::boxed::Box;
+use core::hint::spin_loop;
 
 use async_trait::async_trait;
 use hal::io::{
     inb,
     outb,
 };
-use vespertine_abi::{AccessRights, BrokerOp, Invocation, SYSTEM_USER, tag::CAP_SERIAL_WRITE};
+use vespertine_abi::tag::CAP_SERIAL_WRITE;
+use vespertine_abi::{
+    AccessRights,
+    BrokerOp,
+    Invocation,
+    SYSTEM_USER,
+};
 
-use crate::{executor::{Executor, async_sleep::sleep_async}, object::{help::RightsWrapper, invoke::{InvocationError, InvokeContext}, ipc::socket::SocketEndpoint, obj::KernelObject}, process::current_process, security::permissions::FilePermissions, sync::IrqTicketLock};
+use crate::executor::Executor;
+use crate::executor::async_sleep::sleep_async;
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::ipc::socket::SocketEndpoint;
+use crate::object::obj::KernelObject;
+use crate::process::current_process;
+use crate::security::permissions::FilePermissions;
+use crate::sync::IrqTicketLock;
 
 //////////////
 /// DRIVER ///
@@ -104,17 +121,15 @@ pub struct SerialDevice;
 
 #[async_trait]
 impl KernelObject for SerialDevice {
-    fn type_name(&self) ->  &'static str { "Serial" }
+    fn type_name(&self) -> &'static str { "Serial" }
 
     fn permissions(&self) -> Option<FilePermissions> {
-        Some(FilePermissions { 
-            owner: SYSTEM_USER, 
-            owner_rights: AccessRights::READ, 
-            other_rights: AccessRights::READ, 
-        })
+        Some(FilePermissions { owner: SYSTEM_USER, owner_rights: AccessRights::READ, other_rights: AccessRights::READ })
     }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Broker(BrokerOp::Request { capability, requested_rights }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;

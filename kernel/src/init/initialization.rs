@@ -1,7 +1,9 @@
 use alloc::sync::Arc;
+
 use vespertine_abi::op::ProcManOp;
 use vespertine_abi::tag::{
-    CAP_PROCMAN, CAP_SERIAL_WRITE,
+    CAP_PROCMAN,
+    CAP_SERIAL_WRITE,
 };
 use vespertine_abi::{
     AccessRights,
@@ -13,13 +15,19 @@ use vespertine_abi::{
     SpawnCredentials,
 };
 
-use crate::object::invoke::InvokeContext;
 use crate::cpu::current_core_mut;
+use crate::drivers::keyboard::kbd_processor_thread;
+use crate::drivers::logger::ScreenWriter;
 use crate::drivers::serial::SerialDevice;
 use crate::executor::{
     Executor,
     executor_thread,
 };
+use crate::init::vfs_init::{
+    init_device,
+    init_vfs,
+};
+use crate::object::invoke::InvokeContext;
 use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::vfs::{
     kernel_close,
@@ -30,9 +38,6 @@ use crate::object::vfs::{
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::reap::reaper_daemon;
-use crate::drivers::keyboard::kbd_processor_thread;
-use crate::drivers::logger::ScreenWriter;
-use crate::init::vfs_init::{init_device, init_vfs};
 #[cfg(feature = "diagnostics")]
 use crate::tests;
 use crate::{
@@ -63,11 +68,9 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
     executor.spawn(async move {
         init_vfs().await;
 
-        let serial_opener = init_device(
-            Arc::new(SerialDevice), 
-            "Serial", 
-            AccessRights::READ | AccessRights::CREATE
-        ).await.expect("Failed to publish /Devices/Serial");
+        let serial_opener = init_device(Arc::new(SerialDevice), "Serial", AccessRights::READ | AccessRights::CREATE)
+            .await
+            .expect("Failed to publish /Devices/Serial");
 
         #[cfg(feature = "diagnostics")]
         tests::run_post_vfs_tests().await;
@@ -99,17 +102,17 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let screen_handle = kernel_register_obj(screen_writer, AccessRights::WRITE);
 
         // init package
-        let exec_handle = kernel_walk("/System/Core/hesper", HandleID(0), AccessRights::READ | AccessRights::EXECUTE, InvokeContext::kernel())
-            .await
-            .expect("[FATAL] No program found");
+        let exec_handle =
+            kernel_walk("/System/Core/hesper", HandleID(0), AccessRights::READ | AccessRights::EXECUTE, InvokeContext::kernel())
+                .await
+                .expect("[FATAL] No program found");
         let root_handle = HandleID(0);
         let root_rights = AccessRights::all();
         let source = kbd_source_handle;
         let sink = screen_handle;
 
-        let capabilities = [
-            CapabilityGrant { id: serial_opener, rights: AccessRights::READ | AccessRights::CREATE, capability: CAP_SERIAL_WRITE},
-        ];
+        let capabilities =
+            [CapabilityGrant { id: serial_opener, rights: AccessRights::READ | AccessRights::CREATE, capability: CAP_SERIAL_WRITE }];
 
         let name = "Hesper";
 

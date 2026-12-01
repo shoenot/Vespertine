@@ -8,7 +8,6 @@ use crate::{
     KERNEL_PROCESS,
 };
 
-
 fn idle_loop() -> ! {
     loop {
         hal::cpu::idle();

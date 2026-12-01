@@ -1,23 +1,47 @@
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::{
+    Arc,
+    Weak,
+};
 use core::any::Any;
 use core::mem::size_of;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, Invocation, IoCompletion, IoQueueOp, Signal, WaitOp,
+    AccessRights,
+    Invocation,
+    IoCompletion,
+    IoQueueOp,
+    Signal,
+    WaitOp,
 };
 
 use crate::executor::async_mutex::AsyncMutex;
-use crate::executor::waiter::{AsyncWaiter, WaiterList, wake_all};
-use crate::memory::pool::{PoolReservation, PoolState};
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::memory::pool::{
+    PoolReservation,
+    PoolState,
+};
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::invoke::output::encode_io_completion;
-use crate::object::obj::{KernelObject, ObjectWaitFuture};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
 use crate::sync::IrqTicketLock;
 
 const MAX_QUEUE_ENTRIES: usize = 64;
@@ -32,9 +56,7 @@ struct QueueBudget {
 }
 
 impl Drop for QueueBudget {
-    fn drop(&mut self) {
-        RESERVED_ENTRIES.fetch_sub(self.entries, Ordering::AcqRel);
-    }
+    fn drop(&mut self) { RESERVED_ENTRIES.fetch_sub(self.entries, Ordering::AcqRel); }
 }
 
 #[derive(Debug)]
@@ -63,27 +85,27 @@ pub(crate) struct CompletionSlot {
 
 impl IoQueue {
     pub fn new(entries: usize, pool: &Arc<PoolState>) -> Result<Self, InvocationError> {
-        if entries == 0 || entries > MAX_QUEUE_ENTRIES { return Err(InvocationError::InvalidArgument) };
+        if entries == 0 || entries > MAX_QUEUE_ENTRIES {
+            return Err(InvocationError::InvalidArgument);
+        };
 
         let memory = pool.reserve(size_of::<QueueInner>() + entries * size_of::<IoCompletion>())?;
 
         let mut completed = VecDeque::new();
         completed.try_reserve_exact(entries).map_err(|_| InvocationError::OutOfMemory)?;
 
-        RESERVED_ENTRIES.fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-            let total = used + entries;
-            (total <= MAX_TOTAL_ENTRIES).then_some(total)
-        }).map_err(|_| InvocationError::PoolExhausted)?;
+        RESERVED_ENTRIES
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                let total = used + entries;
+                (total <= MAX_TOTAL_ENTRIES).then_some(total)
+            })
+            .map_err(|_| InvocationError::PoolExhausted)?;
 
         let budget = Arc::new(QueueBudget { entries, _memory: memory });
         Ok(Self {
             inner: Arc::new(QueueInner {
                 budget,
-                state: IrqTicketLock::new(QueueState {
-                    pending: 0,
-                    completed,
-                    waiters: WaiterList::new(),
-                }),
+                state: IrqTicketLock::new(QueueState { pending: 0, completed, waiters: WaiterList::new() }),
                 consumer: AsyncMutex::new(()),
             }),
         })
@@ -96,10 +118,7 @@ impl IoQueue {
         }
 
         state.pending += 1;
-        Ok(CompletionSlot {
-            queue: Some(Arc::downgrade(&self.inner)),
-            _budget: Arc::clone(&self.inner.budget),
-        })
+        Ok(CompletionSlot { queue: Some(Arc::downgrade(&self.inner)), _budget: Arc::clone(&self.inner.budget) })
     }
 
     async fn pop(&self, ptr: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
@@ -107,8 +126,7 @@ impl IoQueue {
 
         // serialize consumers across the copy, producers can still append
         let _consumer = self.inner.consumer.lock().await;
-        let completion = self.inner.state.lock().completed.front().copied()
-            .ok_or(InvocationError::WouldBlock)?;
+        let completion = self.inner.state.lock().completed.front().copied().ok_or(InvocationError::WouldBlock)?;
 
         unsafe { ctx.write_buffer(ptr, &encode_io_completion(&completion))? };
 
@@ -149,16 +167,12 @@ impl KernelObject for IoQueue {
 
     fn as_any(&self) -> &dyn Any { self }
 
-    fn current_signals(&self) -> Signal {
-        if self.inner.state.lock().completed.is_empty() {
-            Signal(0)
-        } else {
-            Signal::READABLE
-        }
-    }
+    fn current_signals(&self) -> Signal { if self.inner.state.lock().completed.is_empty() { Signal(0) } else { Signal::READABLE } }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> Result<(), InvocationError> {
-        if requested != Signal::READABLE { return Err(InvocationError::UnsupportedOperation) };
+        if requested != Signal::READABLE {
+            return Err(InvocationError::UnsupportedOperation);
+        };
 
         self.inner.state.lock().waiters.register(waiter, waker);
         Ok(())
@@ -168,12 +182,8 @@ impl KernelObject for IoQueue {
         rights.err_if_no(AccessRights::READ)?;
 
         match invocation {
-            Invocation::IoQueue(IoQueueOp::Pop { completion_ptr }) => {
-                self.pop(completion_ptr, ctx).await
-            }
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            }
+            Invocation::IoQueue(IoQueueOp::Pop { completion_ptr }) => self.pop(completion_ptr, ctx).await,
+            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

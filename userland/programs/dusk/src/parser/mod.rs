@@ -34,7 +34,7 @@ impl Parser {
                         return Err(ShellError::InvalidToken);
                     };
                     CommandNode::Run { exec, args: self.collect_args()? }
-                }
+                },
                 "cd" => match self.advance() {
                     None => CommandNode::ChangeDir { path: PathBuf::root() },
                     Some(Token::Word(path)) => {
@@ -42,20 +42,20 @@ impl Parser {
                             return Err(ShellError::InvalidToken);
                         }
                         CommandNode::ChangeDir { path: PathBuf::from(path) }
-                    }
+                    },
                     _ => return Err(ShellError::InvalidToken),
                 },
                 "clear" => CommandNode::ClearScreen,
                 "md" => match self.advance() {
                     None => {
                         return Err(ShellError::ExpectedToken);
-                    }
+                    },
                     Some(Token::Word(app)) => {
                         if self.peek().is_some() {
                             return Err(ShellError::InvalidToken);
                         }
                         CommandNode::GetMetadata { app }
-                    }
+                    },
                     _ => return Err(ShellError::InvalidToken),
                 },
                 "autopsy" => CommandNode::Autopsy,
@@ -78,7 +78,7 @@ impl Parser {
                         return Err(ShellError::InvalidToken);
                     };
                     args.push(word);
-                }
+                },
                 _ => return Err(ShellError::InvalidToken),
             }
         }

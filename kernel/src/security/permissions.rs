@@ -17,12 +17,8 @@ pub struct FilePermissions {
 }
 
 impl FilePermissions {
-    pub fn permitted_handle_rights_for(self, user: UserID) -> AccessRights { 
-        if user == self.owner { 
-            self.owner_rights 
-        } else { 
-            self.other_rights 
-        }
+    pub fn permitted_handle_rights_for(self, user: UserID) -> AccessRights {
+        if user == self.owner { self.owner_rights } else { self.other_rights }
     }
 }
 

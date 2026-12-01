@@ -11,11 +11,17 @@ use hal::interrupts::{
 };
 
 use crate::KERNEL_PROCESS;
-use crate::cpu::{KernelCoreData, current_core_id, current_core_mut};
-use crate::sync::IrqTicketLock;
+use crate::cpu::{
+    KernelCoreData,
+    current_core_mut,
+};
 use crate::sched::ThreadState;
-use crate::sched::dispatch::{cancel_block_if_awoken, create_tcb};
+use crate::sched::dispatch::{
+    cancel_block_if_awoken,
+    create_tcb,
+};
 use crate::sched::priority::ThreadPriority;
+use crate::sync::IrqTicketLock;
 use crate::time::get_time;
 
 pub struct TimerRegistration {
@@ -81,7 +87,9 @@ impl PartialOrd for Callout {
 }
 
 pub fn dispatch_timer(reg: Arc<TimerRegistration>) {
-    if let Some(waker) = reg.fire() { waker.wake() };
+    if let Some(waker) = reg.fire() {
+        waker.wake()
+    };
 }
 
 pub extern "C" fn timer_daemon(_arg: usize) -> ! {
@@ -130,4 +138,3 @@ pub fn init_timer_daemon(data_ptr: *mut KernelCoreData) {
         core_data.scheduler.push(timer_daemon_tcb);
     }
 }
-

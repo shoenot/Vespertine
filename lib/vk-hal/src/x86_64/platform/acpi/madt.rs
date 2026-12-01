@@ -111,11 +111,11 @@ pub fn parse_madt(sdt_array: &SDTArray) -> MadtInfo {
                 let entry = unsafe { read_unaligned(current_addr as *const ProcLocalApicEntry) };
                 let is_enabled = (entry.flags & 1) != 0;
                 info.local_apics.push(LocalApic { proc_id: entry.acpi_proc_id, apic_id: entry.apic_id, is_enabled });
-            }
+            },
             1 => {
                 let entry = unsafe { read_unaligned(current_addr as *const IoApicEntry) };
                 info.io_apics.push(IoApic { id: entry.io_apic_id, addr: entry.io_apic_addr, gsi_base: entry.global_system_interrupt_base });
-            }
+            },
             2 => {
                 let entry = unsafe { read_unaligned(current_addr as *const InterruptSourceOverrrideEntry) };
                 info.overrides.push(InterruptOverride {
@@ -124,8 +124,8 @@ pub fn parse_madt(sdt_array: &SDTArray) -> MadtInfo {
                     gsi: entry.global_system_interrupt,
                     flags: entry.flags,
                 })
-            }
-            _ => {}
+            },
+            _ => {},
         }
 
         current_addr += entry_length;

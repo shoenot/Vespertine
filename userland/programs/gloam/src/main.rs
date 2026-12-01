@@ -2,28 +2,29 @@
 #![no_main]
 
 pub mod font;
-mod term;
 mod input;
+mod term;
+use input::translate_key_event;
 use vespertine_abi::CapabilityGrant;
-use vespertine_abi::app::hesper::AppIoMode;
 use vespertine_abi::app::termios::*;
 use vespertine_abi::key::KeyEvent;
 use vespertine_abi::protocol::PacketType;
-use vespertine_abi::tag::{CAP_APP_TERMCTRL, CAP_FRAMEBUFFER};
-use vsys::{
-    sys_read,
-    sys_set_read_policy,
-    sys_write_bytes,
+use vespertine_abi::tag::{
+    CAP_APP_TERMCTRL,
+    CAP_FRAMEBUFFER,
 };
 use vrt::thread as rt_thread;
-use vstd::Exec;
 use vstd::clock::Time;
 use vstd::fb::Framebuffer;
 use vstd::hesper::Launcher;
 use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
-use input::translate_key_event;
+use vsys::{
+    sys_read,
+    sys_set_read_policy,
+    sys_write_bytes,
+};
 
 use crate::term::{
     Cell,
@@ -40,8 +41,7 @@ pub const BG_COLOR: u32 = 0x11080d;
 #[vapp::main]
 fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let log = SystemLog::connect();
-    let fb_grant = env::capability(CAP_FRAMEBUFFER)
-        .ok_or_else(|| Error::access_denied("Gloam requires a framebuffer grant".into()))?;
+    let fb_grant = env::capability(CAP_FRAMEBUFFER).ok_or_else(|| Error::access_denied("Gloam requires a framebuffer grant".into()))?;
     let fb = Framebuffer::from_handle(fb_grant.id)?;
     let info = fb.info();
 
@@ -81,21 +81,11 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     log.write_string("Launching dusk".into())?;
 
-    let term_control = CapabilityGrant {
-        id: app_ctrl.handle(),
-        rights: AccessRights::READ | AccessRights::WRITE,
-        capability: CAP_APP_TERMCTRL,
-    };
+    let term_control =
+        CapabilityGrant { id: app_ctrl.handle(), rights: AccessRights::READ | AccessRights::WRITE, capability: CAP_APP_TERMCTRL };
 
-    let shell = Launcher::connect()?.launch_with_capabilities(
-        "dusk", 
-        &[], 
-        AppIoMode::Terminal, 
-        app_stdin.handle(), 
-        app_stdout.handle(), 
-        env::cwd(), 
-        &[term_control],
-    )?;
+    let shell =
+        Launcher::connect()?.launch_with_capabilities("dusk", &[], app_stdin.handle(), app_stdout.handle(), env::cwd(), &[term_control])?;
 
     if let Err(e) = shell.resume() {
         let _ = shell.send_kill();
@@ -124,7 +114,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         Waiter::new().readable(kbd_handle).readable(term_stdout.handle()).readable(blink_read.handle()).readable(ctrl_term.handle());
 
     let mut vte_parser = vte::Parser::new();
-    let mut buf = [0u8; 256];
+    let _buf = [0u8; 256];
     let mut app_buf = [0u8; 4096];
 
     loop {
@@ -162,13 +152,17 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
                     let iflag = grid.termios.c_iflag;
                     translated.retain_mut(|byte| {
-                        if check_flag(iflag, ISTRIP) { *byte &= 0x7f };
-                        if check_flag(iflag, IUCLC) { *byte = byte.to_ascii_lowercase() };
+                        if check_flag(iflag, ISTRIP) {
+                            *byte &= 0x7f
+                        };
+                        if check_flag(iflag, IUCLC) {
+                            *byte = byte.to_ascii_lowercase()
+                        };
                         match *byte {
                             b'\r' if check_flag(iflag, IGNCR) => return false,
                             b'\r' if check_flag(iflag, ICRNL) => *byte = b'\n',
                             b'\n' if check_flag(iflag, INLCR) => *byte = b'\r',
-                            _ => {}
+                            _ => {},
                         }
                         true
                     });
@@ -181,7 +175,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                         // ISIG handling
                         //  TODO:
                     } else {
-                        // canonical mode: ignore multi-byte escape sequences 
+                        // canonical mode: ignore multi-byte escape sequences
                         if translated.starts_with(b"\x1b") && translated.len() > 1 {
                             // DON'T INJECT ESCAPE SEQUENCES INTO THE COOKED BUFFER
                         } else {
@@ -216,8 +210,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                                 }
 
                                 // ISIG handling
-                                if check_flag(lflag, ISIG) && processed_byte == grid.termios.c_cc[VINTR]
-                                {
+                                if check_flag(lflag, ISIG) && processed_byte == grid.termios.c_cc[VINTR] {
                                     grid.can_buffer.clear();
                                     if let Err(e) = shell.send_interrupt() {
                                         log.write_string(format!("Could not sent interrupt: {e}"))?;
@@ -248,21 +241,21 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                                                 vte_parser.advance(&mut grid, &[b'\x08', b' ', b'\x08']);
                                             }
                                         }
-                                    }
+                                    },
                                     b'\n' => {
                                         grid.can_buffer.push(b'\n');
                                         let _ = sys_write_bytes(term_stdin.handle(), &grid.can_buffer);
                                         grid.can_buffer.clear();
-                                    }
+                                    },
                                     other => {
                                         grid.can_buffer.push(other);
-                                    }
+                                    },
                                 }
                             }
                         }
                     }
-    			}
-                _ => {}
+                },
+                _ => {},
             }
         }
 
@@ -301,11 +294,11 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                         // raw mode
                         vte_parser.advance(&mut grid, &app_buf[..n]);
                     }
-                }
+                },
                 Ok(0) => {
                     break;
-                }
-                _ => {}
+                },
+                _ => {},
             }
         }
 
@@ -319,15 +312,15 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
                         let timeout_ds = if canonical { 0 } else { t.c_cc[VTIME] as usize };
 
-                        let current_is_raw = grid.termios != Termios::default();
-                        let new_is_default = t == Termios::default();
+                        let _current_is_raw = grid.termios != Termios::default();
+                        let _new_is_default = t == Termios::default();
 
                         grid.apply_termios(t);
                         let _ = sys_set_read_policy(term_stdin.handle(), min, timeout_ds);
-                    }
+                    },
                     TermCommand::GetTermios => {
                         let _ = ctrl_term.send_packet(PacketType::Termios as u32, &grid.termios);
-                    }
+                    },
                     TermCommand::GetWindowSize => {
                         let wsize = WinSize {
                             ws_row: height_chars as u16,
@@ -336,16 +329,16 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                             ws_ypixel: height_rows as u16,
                         };
                         let _ = ctrl_term.send_packet::<WinSize>(PacketType::TermSize as u32, &wsize);
-                    }
+                    },
                     TermCommand::GetCursorPosition => {
                         let cursor = (grid.cursor_y, grid.cursor_x);
                         let _ = ctrl_term.send_packet::<(usize, usize)>(PacketType::TermCursorPos as u32, &cursor);
-                    }
+                    },
                     TermCommand::Clear => {
                         grid.clear_screen();
-                    }
+                    },
                 },
-                Err(_) => {}
+                Err(_) => {},
             }
         }
 

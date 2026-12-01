@@ -7,6 +7,8 @@ pub use timed_wait::*;
 mod threads;
 pub use threads::*;
 
+mod packet;
+pub use packet::*;
 use vstd::Error;
 
 pub fn run_all() -> Result<(), Error> {
@@ -16,9 +18,13 @@ pub fn run_all() -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(feature = "host-diagnostics")]
 pub fn interrupt_probe() -> Result<(), Error> {
-    use vstd::{Read, Write, env, socket::Socket};
+    use vstd::socket::Socket;
+    use vstd::{
+        Read,
+        Write,
+        env,
+    };
 
     Socket::borrow_handle(env::sink()).write_all(b"R")?;
     let mut byte = [0];
@@ -26,11 +32,18 @@ pub fn interrupt_probe() -> Result<(), Error> {
     Err(Error::unknown("interrupt probe received unexpected input".into()))
 }
 
-
-#[cfg(feature = "host-diagnostics")]
 pub fn keyboard_probe() -> Result<(), Error> {
-    use vespertine_abi::key::{KeyCode, KeyEvent, KeyState};
-    use vstd::{Read, Write, env, socket::Socket};
+    use vespertine_abi::key::{
+        KeyCode,
+        KeyEvent,
+        KeyState,
+    };
+    use vstd::socket::Socket;
+    use vstd::{
+        Read,
+        Write,
+        env,
+    };
 
     let keyboard = Socket::borrow_handle(env::source());
     Socket::borrow_handle(env::sink()).write_all(b"R")?;

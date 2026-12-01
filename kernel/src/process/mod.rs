@@ -1,26 +1,30 @@
 mod process;
 use alloc::sync::Arc;
+
 use hal::mmu::get_cr3;
 pub use process::*;
-use vespertine_abi::{AccessRights, HandleID};
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+};
 use vespertine_common::once::KernelOnceCell;
 
-use crate::{object::{fs::directory::Directory, handle::HandleTable, namespace::DirLocation, vfs::ROOT_DIRECTORY}, security::credentials::Credentials};
+use crate::object::fs::directory::Directory;
+use crate::object::handle::HandleTable;
+use crate::object::namespace::DirLocation;
+use crate::object::vfs::ROOT_DIRECTORY;
+use crate::security::credentials::Credentials;
 
+pub mod notifications;
 pub mod procman;
 pub mod thread_object;
-pub mod notifications;
 
 pub static KERNEL_PROCESS: KernelOnceCell<Process> = KernelOnceCell::new();
 
 pub fn current_process<'a>() -> Option<&'a Process> {
     let thread = crate::cpu::current_core_mut().scheduler.get_current_thread();
 
-    if thread.is_null() {
-        KERNEL_PROCESS.get()
-    } else {
-        unsafe { Some(&(*thread).process) }
-    }
+    if thread.is_null() { KERNEL_PROCESS.get() } else { unsafe { Some(&(*thread).process) } }
 }
 
 pub fn init_kernel_process() {
@@ -40,4 +44,3 @@ pub fn init_kernel_process() {
         proc
     });
 }
-

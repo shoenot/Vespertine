@@ -1,16 +1,14 @@
 mod bootalloc;
+pub mod frame;
 pub mod heap;
 mod init_pmm;
 pub mod magazine;
 mod pmm;
+pub mod pool;
 pub mod range_tree;
+pub mod shootdown;
 pub mod vmm;
 pub mod vmo;
-pub mod shootdown;
-pub mod frame;
-pub mod pool;
-
-pub use frame::Frame4K;
 
 use core::alloc::GlobalAlloc;
 use core::sync::atomic::{
@@ -19,25 +17,38 @@ use core::sync::atomic::{
 };
 
 pub use bootalloc::*;
+pub use frame::Frame4K;
 use hal::boot::direct_map_offset;
 use hal::interrupts::{
     disable_interrupts,
     enable_interrupts,
     interrupts_enabled,
 };
-use hal::mmu::{FrameAllocator, get_cr3, load_cr3};
-use hal::mmu::pager::{PageTable, Pager};
+use hal::mmu::pager::{
+    PageTable,
+    Pager,
+};
+pub use hal::mmu::{
+    DIRECT_MAP_OFFSET,
+    PageSize,
+    PhysAddr,
+};
+use hal::mmu::{
+    FrameAllocator,
+    get_cr3,
+    load_cr3,
+};
 use heap::*;
 use pmm::*;
 use vespertine_common::slab::SlabAllocator;
 
-use crate::cpu::current_core_mut;
-use crate::sync::IrqTicketLock;
-use crate::process::current_process;
-use crate::{
-    klogln,
+use crate::cpu::{
+    MAX_CORES,
+    current_core_mut,
 };
-pub use hal::mmu::{PhysAddr, PageSize, DIRECT_MAP_OFFSET};
+use crate::klogln;
+use crate::process::current_process;
+use crate::sync::IrqTicketLock;
 
 pub static PAGE_SIZE_4K: usize = PageSize::Size4K.bytes();
 pub static PAGE_SIZE_2M: usize = PageSize::Size2M.bytes();
@@ -106,6 +117,12 @@ pub enum FaultError {
 #[derive(Debug)]
 pub struct PCAllocator {}
 
+#[repr(align(64))]
+struct CachePadded(AtomicUsize);
+
+const Z: CachePadded = CachePadded(AtomicUsize::new(0));
+static MAGAZINE_CACHED: [CachePadded; MAX_CORES] = [Z; MAX_CORES];
+
 impl PCAllocator {
     pub fn alloc(&self, size: PageSize) -> Option<usize> {
         match size {
@@ -113,10 +130,12 @@ impl PCAllocator {
             PageSize::Size4K => {
                 let int_state = interrupts_enabled();
                 disable_interrupts();
-                let ret = current_core_mut().magazine.alloc();
+                let core = current_core_mut();
+                let ret = core.magazine.alloc();
+                MAGAZINE_CACHED[core.logical_id].0.store(core.magazine.len(), Ordering::Relaxed);
                 if int_state {
-                    enable_interrupts();
-                }
+                    enable_interrupts()
+                };
                 ret
             },
             PageSize::Size1G => None,
@@ -146,13 +165,9 @@ impl PCAllocator {
 }
 
 impl FrameAllocator for PCAllocator {
-    fn allocate_frame(&mut self) -> Option<usize> {
-        self.alloc(PageSize::Size4K)
-    }
+    fn allocate_frame(&mut self) -> Option<usize> { self.alloc(PageSize::Size4K) }
 
-    fn deallocate_frame(&mut self, phys_addr: usize) {
-        self.free(phys_addr, PageSize::Size4K)
-    }
+    fn deallocate_frame(&mut self, phys_addr: usize) { self.free(phys_addr, PageSize::Size4K) }
 }
 
 pub fn init() {
@@ -168,7 +183,9 @@ pub fn init() {
 
         let new_root = GLOBAL_PMM.lock().alloc(PageSize::Size4K).expect("Failed to allocate kernel root page table");
 
-        unsafe { PageTable::from_phys(PhysAddr(new_root)).zero(); }
+        unsafe {
+            PageTable::from_phys(PhysAddr(new_root)).zero();
+        }
         let mut kernel_pager = Pager::new(PhysAddr(new_root));
 
         kernel_pager.sync_kernel_mappings(PhysAddr(boot_cr3 as usize));
@@ -190,7 +207,11 @@ pub fn calculate_order(bytes: usize) -> usize {
 
 pub fn hal_map_mmio(phys: u64, _size: usize) -> Option<usize> {
     let page = phys & !0xFFF;
-    let flags = hal::mmu::PageFlags::PRESENT | hal::mmu::PageFlags::WRITABLE | hal::mmu::PageFlags::NO_EXECUTE | hal::mmu::PageFlags::NO_CACHE | hal::mmu::PageFlags::WRITE_THROUGH;
+    let flags = hal::mmu::PageFlags::PRESENT |
+        hal::mmu::PageFlags::WRITABLE |
+        hal::mmu::PageFlags::NO_EXECUTE |
+        hal::mmu::PageFlags::NO_CACHE |
+        hal::mmu::PageFlags::WRITE_THROUGH;
     let mut alloc_wrapper = PCAllocator {};
 
     let result = PAGER.lock().map_page(
@@ -198,7 +219,7 @@ pub fn hal_map_mmio(phys: u64, _size: usize) -> Option<usize> {
         hal::mmu::PhysAddr(page as usize),
         flags,
         hal::mmu::PageSize::Size4K,
-        &mut alloc_wrapper
+        &mut alloc_wrapper,
     );
 
     if let Err(e) = result {
@@ -217,17 +238,24 @@ pub struct PhysBuffer {
 }
 
 impl PhysBuffer {
-    pub fn new() -> Option<Self> {
-        Some(Self {
-            frame: Frame4K::allocate()?,
-        })
-    }
+    pub fn new() -> Option<Self> { Some(Self { frame: Frame4K::allocate()? }) }
 
-    pub fn phys(&self) -> usize {
-        self.frame.phys()
-    }
+    pub fn phys(&self) -> usize { self.frame.phys() }
 
-    pub fn virt(&self) -> usize {
-        self.frame.virt()
-    }
+    pub fn virt(&self) -> usize { self.frame.virt() }
+}
+
+pub struct MemStats {
+    pub total_frames: usize,
+    pub free_frames: usize,   // buddy + magazines
+    pub cached_frames: usize, // magazines only
+}
+
+pub fn mem_stats() -> MemStats {
+    let (total_frames, buddy_free) = {
+        let pmm = GLOBAL_PMM.lock();
+        (pmm.managed_frames, pmm.buddy_free_frames)
+    };
+    let cached_frames: usize = MAGAZINE_CACHED.iter().map(|c| c.0.load(Ordering::Relaxed)).sum();
+    MemStats { total_frames, free_frames: buddy_free + cached_frames, cached_frames }
 }

@@ -38,25 +38,15 @@ pub struct TrapFrame {
 }
 
 impl TrapFrame {
-    pub fn vector(&self) -> u8 {
-        self.interrupt_number as u8
-    }
+    pub fn vector(&self) -> u8 { self.interrupt_number as u8 }
 
-    pub fn error_code(&self) -> usize {
-        self.error_code as usize
-    }
+    pub fn error_code(&self) -> usize { self.error_code as usize }
 
-    pub fn user_mode(&self) -> bool {
-        self.code_segment & 0x3 == 0x3
-    }
+    pub fn user_mode(&self) -> bool { self.code_segment & 0x3 == 0x3 }
 
-    pub fn interrupts_enabled(&self) -> bool {
-        self.cpu_flags & (1 << 9) != 0
-    }
+    pub fn interrupts_enabled(&self) -> bool { self.cpu_flags & (1 << 9) != 0 }
 
-    pub fn is_irq(&self) -> bool {
-        self.interrupt_number >= 32
-    }
+    pub fn is_irq(&self) -> bool { self.interrupt_number >= 32 }
 }
 
 pub type TrapHandler = extern "C" fn(&mut TrapFrame);

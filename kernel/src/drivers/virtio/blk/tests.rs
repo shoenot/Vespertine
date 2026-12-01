@@ -11,8 +11,6 @@ use core::task::{
     Poll,
 };
 
-use crate::tests::support::counting_waker;
-
 use super::{
     BlockCompletion,
     BlockRequest,
@@ -31,9 +29,12 @@ use super::{
     take_request,
 };
 use crate::memory::{
-    ALLOCATOR, DIRECT_MAP_OFFSET, PhysBuffer,
+    ALLOCATOR,
+    DIRECT_MAP_OFFSET,
+    PhysBuffer,
 };
 use crate::storage::blockdev::DmaBuffer;
+use crate::tests::support::counting_waker;
 
 struct ResultObserver {
     request: Arc<BlockRequest>,
@@ -235,15 +236,10 @@ fn test_read_completion_copies_dma_back_to_destination() {
     mark_request_complete(&request, true);
 
     let (_, waker) = counting_waker();
-    let mut future = BlockTransferFuture {
-        request: request.clone(),
-        completion: Some(BlockCompletion::CopyToPhys { dst_phys: destination.phys() }),
-    };
+    let mut future =
+        BlockTransferFuture { request: request.clone(), completion: Some(BlockCompletion::CopyToPhys { dst_phys: destination.phys() }) };
 
-    assert_eq!(
-        poll_future(&mut future, &mut Context::from_waker(&waker)),
-        Poll::Ready(Ok(())),
-    );
+    assert_eq!(poll_future(&mut future, &mut Context::from_waker(&waker)), Poll::Ready(Ok(())),);
 
     unsafe {
         let dst = core::slice::from_raw_parts(destination.virt() as *const u8, src.len());

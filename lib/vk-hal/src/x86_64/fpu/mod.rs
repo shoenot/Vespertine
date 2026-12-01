@@ -22,19 +22,16 @@ use crate::x86_64::cpu::cpuid::{
     check_xsave_support,
     get_xsave_details,
 };
-
 use crate::x86_64::lock::TicketLock;
 
 #[derive(Debug)]
 pub enum FpuError {
     Layout(LayoutError),
-    AllocationFailed
+    AllocationFailed,
 }
 
 impl From<LayoutError> for FpuError {
-    fn from(value: LayoutError) -> Self {
-        Self::Layout(value)
-    }
+    fn from(value: LayoutError) -> Self { Self::Layout(value) }
 }
 
 pub(crate) static CLEAN_FPU_CXT: AtomicPtr<u8> = AtomicPtr::new(null_mut() as *mut u8);
@@ -141,16 +138,16 @@ pub(crate) fn gen_avx_dummy_fpu() -> Result<*mut u8, FpuError> {
         let size = FPU_CXT_SIZE.load(Ordering::Relaxed);
         let fpu_layout = Layout::from_size_align(size, 64)?;
         let fpu_ptr = alloc(fpu_layout) as *mut u8;
-        if fpu_ptr.is_null() { return Err(FpuError::AllocationFailed); }
+        if fpu_ptr.is_null() {
+            return Err(FpuError::AllocationFailed);
+        }
         let def = CLEAN_FPU_CXT.load(Ordering::Relaxed);
         copy_nonoverlapping(def, fpu_ptr, size);
         Ok(fpu_ptr)
     }
 }
 
-pub(crate) fn use_xsave() -> bool {
-    USE_XSAVE.load(Ordering::Relaxed)
-}
+pub(crate) fn use_xsave() -> bool { USE_XSAVE.load(Ordering::Relaxed) }
 
 pub fn init_fpu(bsp: bool, alloc: BootAllocFn) {
     unsafe {
@@ -164,4 +161,3 @@ pub fn init_fpu(bsp: bool, alloc: BootAllocFn) {
         }
     }
 }
-

@@ -1,7 +1,6 @@
 mod dir;
 mod file;
 
-use super::prelude::alloc::format;
 pub use dir::*;
 pub use file::*;
 use vespertine_abi::{
@@ -13,8 +12,11 @@ use vespertine_abi::{
 };
 use vsys::sys_invoke;
 
+use super::prelude::alloc::format;
 use crate::{
-    Error, ErrorKind, env,
+    Error,
+    ErrorKind,
+    env,
 };
 
 pub fn resolve(path: &Path<'_>, rights: AccessRights) -> Result<HandleID, Error> {

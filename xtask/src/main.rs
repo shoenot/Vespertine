@@ -150,7 +150,7 @@ fn run() -> Result<(), String> {
                 build_userland(&root, Some(&pkg), None, &assets_disk)?;
             }
             Ok(())
-        }
+        },
         Commands::Headers => build_headers(&root),
         Commands::Ports => ports::build_ports(&root, &assets_disk),
         Commands::Libvespertine => ports::build_libvespertine(&root, &assets_disk),
@@ -159,12 +159,12 @@ fn run() -> Result<(), String> {
             build_userland(&root, None, None, &assets_disk)?;
             stage_disk(&root, &stage)?;
             update_disk_image(&stage, &disk)
-        }
+        },
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
             build_iso(&root, &iso)
-        }
+        },
         Commands::Prep => {
             build_kernel_asm(&root)?;
             build_kernel(&root, None)?;
@@ -173,10 +173,10 @@ fn run() -> Result<(), String> {
             update_disk_image(&stage, &disk)?;
             build_iso(&root, &iso)?;
             Ok(())
-        }
+        },
         Commands::Run { debug, smp, mem, no_kvm } => {
             run_qemu(&root, debug, smp, &mem, no_kvm)
-        }
+        },
         Commands::Diagnostics => diagnostics::run(&root),
         Commands::Clean => clean(&root),
     }

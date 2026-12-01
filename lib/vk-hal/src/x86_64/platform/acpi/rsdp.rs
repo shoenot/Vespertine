@@ -56,7 +56,7 @@ impl Rsdp {
                 } else {
                     None
                 }
-            }
+            },
             Rsdp::V2(desc) => {
                 let ptr = &desc as *const _ as *const u8;
 
@@ -64,7 +64,7 @@ impl Rsdp {
                 let v2_sum = checksum(ptr, 36);
 
                 if v1_sum == 0 && v2_sum == 0 { Some(()) } else { None }
-            }
+            },
         }
     }
 
@@ -80,7 +80,7 @@ impl Rsdp {
                 } else {
                     AcpiRoot::XSDT(desc.xsdt_address as usize + direct_map_offset)
                 }
-            }
+            },
         }
     }
 }

@@ -4,8 +4,8 @@ use core::sync::atomic::{
     Ordering,
 };
 
-use crate::sched::Thread;
 use crate::impl_queue_methods;
+use crate::sched::Thread;
 
 #[derive(Debug)]
 pub struct WaitQueue {

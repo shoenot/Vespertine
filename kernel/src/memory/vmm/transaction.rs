@@ -1,6 +1,15 @@
 use alloc::vec::Vec;
-use super::{Vma, VmError, super::PageSize};
-use crate::memory::{range_tree::RangeMap, vmm::{VmPermissions, VmaChargeKind}};
+
+use super::super::PageSize;
+use super::{
+    VmError,
+    Vma,
+};
+use crate::memory::range_tree::RangeMap;
+use crate::memory::vmm::{
+    VmPermissions,
+    VmaChargeKind,
+};
 
 #[derive(Debug, Clone)]
 pub struct VmaInsert {
@@ -53,13 +62,9 @@ pub struct VmaTransaction {
 }
 
 impl VmaTransaction {
-    pub fn new() -> Self {
-        Self::default()
-    }
+    pub fn new() -> Self { Self::default() }
 
-    pub fn remove(&mut self, start: usize, end: usize) {
-        self.removes.push(VmaRemove { start, end });
-    }
+    pub fn remove(&mut self, start: usize, end: usize) { self.removes.push(VmaRemove { start, end }); }
 
     pub fn insert(&mut self, start: usize, end: usize, vma: Vma) {
         if start < end {
@@ -68,11 +73,15 @@ impl VmaTransaction {
     }
 
     pub fn push_pager_unmap(&mut self, start: usize, end: usize, page_size: PageSize, charge: VmaChargeKind) {
-        if start < end { self.pager_ops.push(PagerOp::Unmap { start, end, page_size, charge }); }
+        if start < end {
+            self.pager_ops.push(PagerOp::Unmap { start, end, page_size, charge });
+        }
     }
 
     pub fn push_pager_protect(&mut self, start: usize, end: usize, page_size: PageSize, permissions: VmPermissions) {
-        if start < end { self.pager_ops.push(PagerOp::Protect { start, end, page_size, permissions }); }
+        if start < end {
+            self.pager_ops.push(PagerOp::Protect { start, end, page_size, permissions });
+        }
     }
 
     pub fn push_pager_map(&mut self, start: usize, end: usize, phys: usize, page_size: PageSize, permissions: VmPermissions) {
@@ -82,24 +91,26 @@ impl VmaTransaction {
     }
 
     pub fn push_pager_demote(&mut self, start: usize, end: usize, from: PageSize) {
-        if start < end { self.pager_ops.push(PagerOp::Demote { start, end, from }); }
+        if start < end {
+            self.pager_ops.push(PagerOp::Demote { start, end, from });
+        }
     }
 
     pub fn add_reserved(&mut self, bytes: usize) -> Result<(), VmError> {
         self.accounting.reserved_add = self.accounting.reserved_add.checked_add(bytes).ok_or(VmError::Overflow)?;
         Ok(())
     }
-    
+
     pub fn sub_reserved(&mut self, bytes: usize) -> Result<(), VmError> {
         self.accounting.reserved_sub = self.accounting.reserved_sub.checked_add(bytes).ok_or(VmError::Overflow)?;
         Ok(())
     }
-    
+
     pub fn add_committed(&mut self, bytes: usize) -> Result<(), VmError> {
         self.accounting.committed_add = self.accounting.committed_add.checked_add(bytes).ok_or(VmError::Overflow)?;
         Ok(())
     }
-    
+
     pub fn sub_committed(&mut self, bytes: usize) -> Result<(), VmError> {
         self.accounting.committed_sub = self.accounting.committed_sub.checked_add(bytes).ok_or(VmError::Overflow)?;
         Ok(())

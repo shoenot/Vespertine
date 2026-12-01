@@ -6,14 +6,13 @@ mod launcher;
 mod meta;
 mod policy;
 
-use vespertine_abi::app::hesper::AppIoMode;
-use vespertine_abi::{ProcState, UserID};
 use vespertine_abi::tag::{
-    CAP_LAUNCHER_CONNECT, CAP_LOG_READER, CAP_SERIAL_WRITE,
+    CAP_LAUNCHER_CONNECT,
+    CAP_SERIAL_WRITE,
 };
-use vsys::{
-    sys_close,
-    sys_yield,
+use vespertine_abi::{
+    ProcState,
+    UserID,
 };
 use vrt::thread as rt_thread;
 use vstd::auth::AuthClient;
@@ -21,14 +20,23 @@ use vstd::fs::{
     link_object,
     resolve,
 };
-use vstd::hesper::recv_hesper_request;
 use vstd::log::SystemLog;
+use vstd::packet::{
+    ReplyWriter,
+    ServicePacketReader,
+    decode_request,
+};
 use vstd::portal::PortalFactory;
-use vstd::{NamespaceRights, prelude::*};
+use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::{
     Exec,
+    NamespaceRights,
     Process,
+};
+use vsys::{
+    sys_close,
+    sys_yield,
 };
 
 use crate::launcher::handle_request;
@@ -58,24 +66,19 @@ fn spawn_launcher_session(handle: HandleID, caller_process: HandleID, policy: Ar
             Err(e) => {
                 let _ = log.write_string(format!("failed to inspect launcher caller: {:?}", e));
                 return;
-            }
+            },
         };
 
-        loop {
-            let request = match recv_hesper_request(&socket) {
-                Ok(request) => request,
-                Err(error) if error.kind == ErrorKind::EndOfStream => {
-                    break;
-                }
-                Err(error) => {
-                    let _ = log.write_string(format!("launcher session failed: {:?}", error,));
-                    break;
-                }
-            };
-
-            if let Err(error) = handle_request(&socket, request, &log, &policy, caller_info.user) {
-                let _ = log.write_string(format!("Hesper request failed: {:?}", error,));
+        let serve = || -> Result<(), Error> {
+            let mut replies = ReplyWriter::new(&socket);
+            let mut packets = ServicePacketReader::service();
+            while let Some(frame) = packets.read_packet(&socket)? {
+                handle_request(&socket, &mut replies, decode_request(frame.as_ref())?, &log, &policy, caller_info.user)?;
             }
+            Ok(())
+        };
+        if let Err(error) = serve() {
+            let _ = log.write_string(format!("launcher session failed: {error:?}"));
         }
     })
     .map(|_| ())
@@ -130,18 +133,19 @@ fn wait_for_service(name: &str, path: &Path<'_>, process: &Process, log: Option<
                     sl.write_string(format!("{name} service online"))?;
                 }
                 return Ok(());
-            }
+            },
             Err(error) if error.kind == ErrorKind::NotFound => {
-                let info = process.info()
-                    .map_err(|error| error.context(format_args!("cannot check {name} service status")))?;
+                let info = process.info().map_err(|error| error.context(format_args!("cannot check {name} service status")))?;
                 if info.state == ProcState::Terminated {
                     return Err(Error::unknown(format!(
                         "{name} service {} with status {} before publishing '{}'",
-                        info.short_status(), info.status_code(), path.as_str()
+                        info.short_status(),
+                        info.status_code(),
+                        path.as_str()
                     )));
                 }
                 sys_yield();
-            }
+            },
             Err(error) => return Err(error.context(format_args!("waiting for {name} service"))),
         }
     }
@@ -195,15 +199,10 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     log.write_string("Launching gloam".into())?;
 
     let terminal = launcher::spawn_local(
-        "gloam", 
-        AppIoMode::Terminal, 
-        &launcher_policy, 
-        UserID(default_user.user.id), 
-        launcher::LaunchHandles {
-            source: env::source(),
-            sink: env::sink(),
-            cwd: env::cwd(),
-        }
+        "gloam",
+        &launcher_policy,
+        UserID(default_user.user.id),
+        launcher::LaunchHandles { source: env::source(), sink: env::sink(), cwd: env::cwd() },
     )?;
     terminal.resume()?;
 
@@ -221,10 +220,10 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                     if let Err(e) = spawn_launcher_session(accept.session, accept.caller_process, launcher_policy.clone()) {
                         let _ = log.write_string(format!("failed to spawn launcher. session: {:?}", e));
                     }
-                }
+                },
                 Err(e) => {
                     let _ = log.write_string(format!("invalid launcher accept. message: {:?}", e));
-                }
+                },
             }
         }
 

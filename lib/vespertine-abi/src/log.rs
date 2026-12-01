@@ -1,3 +1,7 @@
+pub const MAX_LOG_MESSAGE_BYTES: usize = 2048;
+pub const MIN_LOG_PAYLOAD_BYTES: usize = 2;
+pub const MAX_LOG_PAYLOAD_BYTES: usize = 1 + MAX_LOG_MESSAGE_BYTES;
+
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogLevel {

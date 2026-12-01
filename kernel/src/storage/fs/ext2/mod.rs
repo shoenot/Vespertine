@@ -1,4 +1,7 @@
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{
+    BTreeMap,
+    VecDeque,
+};
 use alloc::slice;
 use alloc::sync::{
     Arc,
@@ -8,12 +11,8 @@ use alloc::vec::Vec;
 use core::ptr;
 
 use crate::executor::async_mutex::AsyncMutex;
-use crate::object::invoke::InvocationError;
-use crate::sync::{
-    Mutex,
-    IrqTicketLock,
-};
 use crate::memory::PhysBuffer;
+use crate::object::invoke::InvocationError;
 use crate::storage::blockdev::{
     AsyncBlockDevice,
     BlockCache,
@@ -26,6 +25,14 @@ use crate::storage::fs::ext2::structs::{
     DiskGroupDesc,
     DiskInode,
     DiskSuperblock,
+};
+use crate::storage::fs::{
+    DiskUsage,
+    FilesystemStats,
+};
+use crate::sync::{
+    IrqTicketLock,
+    Mutex,
 };
 
 mod directory;
@@ -129,12 +136,8 @@ impl Ext2FileSystem {
             return Err(Ext2Error::InvalidMetadata);
         }
 
-        let byte_offset = local_idx
-            .checked_mul(self.inode_size)
-            .ok_or(Ext2Error::InvalidMetadata)?;
-        let block = inode_table
-            .checked_add(byte_offset / block_size)
-            .ok_or(Ext2Error::InvalidMetadata)?;
+        let byte_offset = local_idx.checked_mul(self.inode_size).ok_or(Ext2Error::InvalidMetadata)?;
+        let block = inode_table.checked_add(byte_offset / block_size).ok_or(Ext2Error::InvalidMetadata)?;
         let offset = (byte_offset % block_size) as usize;
 
         if offset + size_of::<DiskInode>() > block_size as usize {
@@ -226,8 +229,7 @@ impl Ext2FileSystem {
         }
 
         let edit = PointerEdit::Set { block, index, value };
-        self.cache.update_blocks(&[block as usize], |_, bytes| edit.apply(bytes))
-            .await.map_err(|_| Ext2Error::BlockWrite)
+        self.cache.update_blocks(&[block as usize], |_, bytes| edit.apply(bytes)).await.map_err(|_| Ext2Error::BlockWrite)
     }
 
     fn indirect_path(&self, file_block_idx: usize) -> Result<(usize, [usize; 3]), Ext2Error> {
@@ -268,7 +270,7 @@ impl Ext2FileSystem {
             1 => inode.data.blocks.single_indirect = value,
             2 => inode.data.blocks.double_indirect = value,
             3 => inode.data.blocks.triple_indirect = value,
-            _ => {}
+            _ => {},
         }
     }
 
@@ -285,12 +287,7 @@ impl Ext2FileSystem {
         Ok(staged.data)
     }
 
-    async fn append_directory_block(
-        &self,
-        inode_num: u32,
-        inode: &DiskInode,
-        contents: &PhysBuffer,
-    ) -> Result<DiskInode, Ext2Error> {
+    async fn append_directory_block(&self, inode_num: u32, inode: &DiskInode, contents: &PhysBuffer) -> Result<DiskInode, Ext2Error> {
         let index = self.directory_block_count(inode)?;
         let size = inode.size.checked_add(self.block_size).ok_or(Ext2Error::NoSpace)?;
         let mut next = *inode;
@@ -310,10 +307,7 @@ impl Ext2FileSystem {
 
     /// Build the new branch without changing an existing inode or indirect table.
     async fn stage_file_block(
-        &self,
-        inode: &mut DiskInode,
-        file_block_idx: usize,
-        contents: Option<&PhysBuffer>,
+        &self, inode: &mut DiskInode, file_block_idx: usize, contents: Option<&PhysBuffer>,
     ) -> Result<StagedFileBlock, Ext2Error> {
         let (depth, indices) = self.indirect_path(file_block_idx)?;
         let mut staged = StagedFileBlock::default();
@@ -374,7 +368,8 @@ impl Ext2FileSystem {
                 self.add_inode_block(inode);
             }
             Ok(())
-        }.await;
+        }
+        .await;
 
         if let Err(error) = result {
             self.release_staged_blocks(&staged).await;
@@ -397,16 +392,14 @@ impl Ext2FileSystem {
         if block >= self.blocks_count {
             return Err(Ext2Error::InvalidMetadata);
         }
-        self.cache.read_block(block as usize, buffer.phys() as u64).await
-            .map_err(|_| Ext2Error::BlockRead)
+        self.cache.read_block(block as usize, buffer.phys() as u64).await.map_err(|_| Ext2Error::BlockRead)
     }
 
     async fn write_metadata_block(&self, block: u32, buffer: &PhysBuffer) -> Result<(), Ext2Error> {
         if block >= self.blocks_count {
             return Err(Ext2Error::InvalidMetadata);
         }
-        self.cache.write_block(block as usize, buffer.phys() as u64).await
-            .map_err(|_| Ext2Error::BlockWrite)
+        self.cache.write_block(block as usize, buffer.phys() as u64).await.map_err(|_| Ext2Error::BlockWrite)
     }
 
     async fn claim_group_bit(&self, bitmap_block: u32, entries_per_group: u32, buffer: &PhysBuffer) -> Result<u32, Ext2Error> {
@@ -417,16 +410,18 @@ impl Ext2FileSystem {
 
         self.read_metadata_block(bitmap_block, buffer).await?;
 
-        let bitmap = unsafe {
-            slice::from_raw_parts_mut(buffer.virt() as *mut u8, block_size as usize)
-        };
+        let bitmap = unsafe { slice::from_raw_parts_mut(buffer.virt() as *mut u8, block_size as usize) };
 
         for (byte_index, byte) in bitmap.iter_mut().enumerate() {
-            if *byte == u8::MAX { continue };
+            if *byte == u8::MAX {
+                continue;
+            };
 
             let bit = byte.trailing_ones();
             let index = byte_index as u32 * 8 + bit;
-            if index >= entries_per_group { break };
+            if index >= entries_per_group {
+                break;
+            };
 
             *byte |= 1u8 << bit;
             return Ok(index);
@@ -439,11 +434,7 @@ impl Ext2FileSystem {
     // The allocation lock covers the staged bitmap and descriptor. Publish the
     // bitmap and both on-disk counters together so an error can be retried.
     async fn commit_allocation(
-        &self,
-        group: usize,
-        descriptor: DiskGroupDesc,
-        bitmap: u32,
-        buffer: &PhysBuffer,
+        &self, group: usize, descriptor: DiskGroupDesc, bitmap: u32, buffer: &PhysBuffer,
         update_superblock: impl Fn(&mut DiskSuperblock) + Send,
     ) -> Result<(), Ext2Error> {
         let block_size = self.metadata_block_size()? as usize;
@@ -456,21 +447,24 @@ impl Ext2FileSystem {
         let superblock_offset = 1024 % block_size;
         let bitmap = bitmap as usize;
         let bitmap_bytes = unsafe { slice::from_raw_parts(buffer.virt() as *const u8, block_size) };
-        self.cache.update_blocks(&[bitmap, descriptor_block, superblock], move |block, bytes| {
-            if block == bitmap {
-                bytes.copy_from_slice(bitmap_bytes);
-            } else if block == descriptor_block {
-                unsafe {
-                    let dest = bytes.as_mut_ptr().add(descriptor_offset).cast::<DiskGroupDesc>();
-                    ptr::write(dest, descriptor);
+        self.cache
+            .update_blocks(&[bitmap, descriptor_block, superblock], move |block, bytes| {
+                if block == bitmap {
+                    bytes.copy_from_slice(bitmap_bytes);
+                } else if block == descriptor_block {
+                    unsafe {
+                        let dest = bytes.as_mut_ptr().add(descriptor_offset).cast::<DiskGroupDesc>();
+                        ptr::write(dest, descriptor);
+                    }
+                } else {
+                    unsafe {
+                        let dest = bytes.as_mut_ptr().add(superblock_offset).cast::<DiskSuperblock>();
+                        update_superblock(&mut *dest);
+                    }
                 }
-            } else {
-                unsafe {
-                    let dest = bytes.as_mut_ptr().add(superblock_offset).cast::<DiskSuperblock>();
-                    update_superblock(&mut *dest);
-                }
-            }
-        }).await.map_err(|_| Ext2Error::BlockWrite)?;
+            })
+            .await
+            .map_err(|_| Ext2Error::BlockWrite)?;
 
         self.bgdt.lock()[group] = descriptor;
         Ok(())
@@ -498,7 +492,8 @@ impl Ext2FileSystem {
             descriptor.free_blocks_count -= 1;
             self.commit_allocation(group, descriptor, bitmap, &buffer, |sb| {
                 sb.free_blocks_count = sb.free_blocks_count.saturating_sub(1);
-            }).await?;
+            })
+            .await?;
 
             return Ok(block);
         }
@@ -530,15 +525,14 @@ impl Ext2FileSystem {
             }
 
             if is_dir {
-                descriptor.used_dirs_count = descriptor.used_dirs_count
-                    .checked_add(1)
-                    .ok_or(Ext2Error::InvalidMetadata)?;
+                descriptor.used_dirs_count = descriptor.used_dirs_count.checked_add(1).ok_or(Ext2Error::InvalidMetadata)?;
             }
 
             descriptor.free_inodes_count -= 1;
             self.commit_allocation(group, descriptor, bitmap, &buffer, |sb| {
                 sb.free_inodes_count = sb.free_inodes_count.saturating_sub(1);
-            }).await?;
+            })
+            .await?;
 
             return Ok(inode);
         }
@@ -546,12 +540,7 @@ impl Ext2FileSystem {
         Err(Ext2Error::NoSpace)
     }
 
-    async fn stage_released_bit(
-        &self,
-        bitmap_block: u32,
-        index: u32,
-        buffer: &PhysBuffer,
-    ) -> Result<(), Ext2Error> {
+    async fn stage_released_bit(&self, bitmap_block: u32, index: u32, buffer: &PhysBuffer) -> Result<(), Ext2Error> {
         if bitmap_block == 0 || index >= self.metadata_block_size()? * 8 {
             return Err(Ext2Error::InvalidMetadata);
         }
@@ -578,9 +567,7 @@ impl Ext2FileSystem {
         let index = (inode_num - 1) % self.inodes_per_group;
 
         let mut descriptor = *self.bgdt.lock().get(group).ok_or(Ext2Error::InvalidMetadata)?;
-        descriptor.free_inodes_count = descriptor.free_inodes_count
-            .checked_add(1)
-            .ok_or(Ext2Error::InvalidMetadata)?;
+        descriptor.free_inodes_count = descriptor.free_inodes_count.checked_add(1).ok_or(Ext2Error::InvalidMetadata)?;
         if is_dir {
             descriptor.used_dirs_count = descriptor.used_dirs_count.saturating_sub(1);
         }
@@ -588,7 +575,8 @@ impl Ext2FileSystem {
         self.stage_released_bit(bitmap, index, &buffer).await?;
         self.commit_allocation(group, descriptor, bitmap, &buffer, |sb| {
             sb.free_inodes_count = sb.free_inodes_count.saturating_add(1);
-        }).await
+        })
+        .await
     }
 
     pub async fn free_block(&self, block_id: u32) -> Result<(), Ext2Error> {
@@ -606,14 +594,36 @@ impl Ext2FileSystem {
         let index = relative_block % self.blocks_per_group;
 
         let mut descriptor = *self.bgdt.lock().get(group).ok_or(Ext2Error::InvalidMetadata)?;
-        descriptor.free_blocks_count = descriptor.free_blocks_count
-            .checked_add(1)
-            .ok_or(Ext2Error::InvalidMetadata)?;
+        descriptor.free_blocks_count = descriptor.free_blocks_count.checked_add(1).ok_or(Ext2Error::InvalidMetadata)?;
         let bitmap = descriptor.block_bitmap;
         self.stage_released_bit(bitmap, index, &buffer).await?;
         self.cache.invalidate(block_id as usize).await;
         self.commit_allocation(group, descriptor, bitmap, &buffer, |sb| {
             sb.free_blocks_count = sb.free_blocks_count.saturating_add(1);
-        }).await
+        })
+        .await
+    }
+
+    /// (total_bytes, used_bytes)
+    pub fn disk_usage(&self) -> (u64, u64) {
+        let block_size = self.block_size as u64;
+        let total_blocks = self.blocks_count.saturating_sub(self.first_data_block) as u64;
+
+        let free_blocks: u64 = {
+            let bgdt = self.bgdt.lock();
+            bgdt.iter().map(|desc| desc.free_blocks_count as u64).sum()
+        };
+
+        let total_bytes = total_blocks * block_size;
+        let used_bytes = total_blocks.saturating_sub(free_blocks) * block_size;
+
+        (total_bytes, used_bytes)
+    }
+}
+
+impl FilesystemStats for Ext2FileSystem {
+    fn disk_usage(&self) -> DiskUsage {
+        let (total_bytes, used_bytes) = self.disk_usage();
+        DiskUsage { total_bytes, used_bytes }
     }
 }

@@ -21,12 +21,18 @@ use vespertine_abi::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::vfs::kernel_invoke;
-use crate::sync::IrqTicketLock;
-use crate::sched::block::{ThreadWakeRegistration, WakeTarget};
+use crate::sched::block::{
+    ThreadWakeRegistration,
+    WakeTarget,
+};
 use crate::sched::dispatch::resume_registered_if_awoken;
 use crate::sched::scheduler::ScheduleReason;
+use crate::sync::IrqTicketLock;
 
 struct ThreadWaker {
     target: Arc<WakeTarget>,
@@ -79,7 +85,7 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
             Poll::Ready(result) => {
                 registration.cancel();
                 return result;
-            }
+            },
             Poll::Pending => {
                 let int_state = interrupts_enabled();
                 disable_interrupts();
@@ -92,8 +98,10 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
                 }
 
                 registration.cancel();
-                if int_state { enable_interrupts() };
-            }
+                if int_state {
+                    enable_interrupts()
+                };
+            },
         }
     }
 }

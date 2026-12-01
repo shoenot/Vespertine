@@ -1,9 +1,12 @@
 use alloc::collections::btree_map::BTreeMap;
 
-use vespertine_abi::{ProcSignal, ProcTermReason};
-use vsys::sys_close;
+use vespertine_abi::{
+    ProcSignal,
+    ProcTermReason,
+};
 use vstd::fs::resolve_from;
 use vstd::prelude::*;
+use vsys::sys_close;
 
 use crate::sys::ShellResult;
 use crate::sys::foreground::Foreground;
@@ -18,13 +21,7 @@ pub struct ShellContext {
 
 impl ShellContext {
     pub fn new(foreground: Foreground) -> Self {
-        Self { 
-            cwd: PathBuf::root(), 
-            cwd_handle: env::cwd(), 
-            environment: BTreeMap::new(), 
-            foreground,
-            last_result: ShellResult::None 
-        }
+        Self { cwd: PathBuf::root(), cwd_handle: env::cwd(), environment: BTreeMap::new(), foreground, last_result: ShellResult::None }
     }
 
     pub fn cwd(&self) -> &PathBuf { &self.cwd }
@@ -52,7 +49,7 @@ impl ShellContext {
                 } else {
                     format!("({}: {})", info.status_code(), info.short_status())
                 }
-            }
+            },
             ShellResult::None => format!(""),
             _ => format!("(err)"),
         }
@@ -69,11 +66,9 @@ impl ShellContext {
                 ProcTermReason::Terminated => format!("pid: {}, terminated with reason {}", info.pid, info.term_code),
                 ProcTermReason::Faulted => format!("pid: {}, faulted: {}, detail: {:#x}", info.pid, info.fault_name(), info.term_detail),
                 ProcTermReason::TerminatedBySignal => {
-                    let signal = ProcSignal::from_raw(info.term_code)
-                        .map(|signal| signal.name())
-                        .unwrap_or("unknown signal");
+                    let signal = ProcSignal::from_raw(info.term_code).map(|signal| signal.name()).unwrap_or("unknown signal");
                     format!("pid: {} terminated by {} ({}) from pid {}", info.pid, signal, info.term_code, info.term_detail)
-                }
+                },
             },
             _ => format!(""),
         }

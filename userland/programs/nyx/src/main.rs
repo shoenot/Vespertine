@@ -4,26 +4,40 @@
 mod command;
 
 extern crate alloc;
+use vespertine_abi::packet::KIND_ERROR;
+use vstd::packet::{
+    PacketOutput,
+    PacketRef,
+    Presentation,
+};
 use vstd::prelude::*;
 
-pub static HELP_TEXT: &'static str = "usage: nyx [flags] [command]";
+const HELP: &str = "usage: nyx installed | info <app> | count";
 
 #[vapp::main]
-fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
-    let args = env::args();
+fn main() {
+    let sink = Socket::borrow_handle(env::sink());
+    let mut out = PacketOutput::new(sink, Presentation::Preserve);
 
-    let Some(command) = args.get(1) else {
-        return Err(Error::invalid_argument(HELP_TEXT.into()));
+    if let Err(error) = run(&mut out) {
+        let message = error.to_string();
+        let _ = out.send(PacketRef::new(KIND_ERROR, message.as_bytes()));
+        let _ = vsys::sys_close(env::sink());
+        vsys::sys_terminate(1);
+    }
+}
+
+fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+    let argv = env::args();
+    let Some((command, args)) = argv.get(1..).and_then(|args| args.split_first()) else {
+        return Err(Error::invalid_argument(HELP.into()));
     };
 
-    let command_args = &args[2..];
-
     match command.as_str() {
-        "i" | "installed" => command::installed(command_args)?,
-        "I" | "info" => command::info(command_args)?,
-        "c" | "count" => command::count(command_args)?,
-        _ => return Err(Error::invalid_argument(HELP_TEXT.into())),
+        "i" | "installed" => command::installed(out, args),
+        "I" | "info" => command::info(out, args),
+        "c" | "count" => command::count(out, args),
+        "help" | "--help" | "-h" => out.emit_text(HELP),
+        _ => Err(Error::invalid_argument(HELP.into())),
     }
-
-    Ok(())
 }

@@ -32,13 +32,20 @@ pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(),
     run_cmd(cargo, "building libvespertine")?;
 
     let archive = target_dir.join(TARGET_NAME).join("release/libvespertine.a");
-    let header = root.join("lib/libvespertine/include/vespertine/system.h");
+
+    let include = root.join("lib/libvespertine/include/vespertine");
     let libraries = assets_disk.join("System/Libraries");
     let headers = assets_disk.join("System/Headers/vespertine");
+
     create_dir(&libraries)?;
     create_dir(&headers)?;
     copy_file(&archive, &libraries.join("libvespertine.a"))?;
-    copy_file(&header, &headers.join("system.h"))
+
+    for name in ["system.h", "service.h"] {
+        copy_file(&include.join(name), &headers.join(name))?;
+    }
+
+    Ok(())
 }
 
 pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String> {

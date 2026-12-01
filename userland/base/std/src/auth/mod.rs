@@ -1,41 +1,71 @@
 extern crate alloc;
 
-use alloc::string::String;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
-use core::ptr::read_unaligned;
-use core::slice;
 
 use vespertine_abi::app::auth::*;
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;
-use vespertine_abi::typed::UserValue;
+use vespertine_abi::typed::{
+    USER_NAME_MAX,
+    UserValue,
+};
 use vespertine_abi::{
     AccessRights,
     UserID,
 };
-
-use crate::broker::Broker;
-use crate::fs::{
-    Path,
-    resolve,
+use vpacket::packet::record::{
+    FieldType,
+    NUMBER,
+    TEXT,
 };
-use crate::payload::{
-    PayloadReader,
-    write_string,
-    write_u16,
-    write_u32,
+
+use crate::packet::record::{
+    Field,
+    encode_record,
+    encode_text,
+};
+use crate::packet::{
+    CallError,
+    CallResult,
+    RecordDescriptor,
+    ServiceClient,
+    ServiceDescriptor,
+    encode_u64_value,
 };
 use crate::socket::Socket;
+use crate::typed::named_user_value;
 use crate::{
     Error,
     ErrorKind,
 };
 
-const MAX_USER_NAME: usize = 64;
-const MAX_USER_DISPLAY_NAME: usize = 255;
+pub const MAX_USER_NAME: usize = USER_NAME_MAX;
 const MAX_USER_ROOT_PATH: usize = 4096;
 const MAX_ROLE: usize = 64;
 const MAX_ROLES: usize = 32;
+
+pub const ACCOUNT_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.auth.AccountInfo",
+    version: 1,
+    fields: &[
+        ("id", NUMBER),
+        ("name", TEXT),
+        ("display_name", TEXT),
+        ("first_name", TEXT),
+        ("last_name", TEXT),
+        ("user_root", TEXT),
+        ("roles", FieldType::list(TEXT)),
+    ],
+};
+
+pub const AUTH_SERVICE: ServiceDescriptor = ServiceDescriptor {
+    path: "/System/Services/Auth",
+    capability: CAP_AUTH_CONNECT,
+    rights: AccessRights::READ.union(AccessRights::WRITE),
+};
 
 #[derive(Debug, Clone)]
 pub struct AccountInfo {
@@ -48,209 +78,118 @@ impl AccountInfo {
     pub fn home(&self) -> String {
         if self.user_root == "/System" {
             return self.user_root.clone();
-        }
+        };
         format!("{}/Home", self.user_root)
     }
-}
 
-#[derive(Debug)]
-pub enum AuthRequest {
-    DefaultUser { request_id: u32 },
-    LookupId { request_id: u32, user: UserID },
-    LookupName { request_id: u32, name: String },
-}
-
-#[derive(Debug)]
-pub enum AuthResponse {
-    Account { request_id: u32, status: u32, account: Option<AccountInfo> },
-}
-
-fn read_auth_header(reader: &mut PayloadReader<'_>) -> Result<u32, Error> {
-    let _flags = reader.read_u16()?;
-    let request_id = reader.read_u32()?;
-    Ok(request_id)
-}
-
-fn write_auth_header(output: &mut Vec<u8>, request_id: u32) {
-    write_u16(output, 0);
-    write_u32(output, request_id);
-}
-
-fn write_user_value(output: &mut Vec<u8>, user: &UserValue) {
-    let bytes = unsafe { slice::from_raw_parts(user as *const _ as *const u8, size_of::<UserValue>()) };
-    output.extend_from_slice(bytes);
-}
-
-fn read_user_value(reader: &mut PayloadReader<'_>) -> Result<UserValue, Error> {
-    let bytes = reader.take(size_of::<UserValue>())?;
-    Ok(unsafe { read_unaligned(bytes.as_ptr() as *const UserValue) })
-}
-
-fn write_account(output: &mut Vec<u8>, account: &AccountInfo) -> Result<(), Error> {
-    write_user_value(output, &account.user);
-    write_string(output, &account.user_root, MAX_USER_ROOT_PATH, "account user root")?;
-    if account.roles.len() > MAX_ROLES {
-        return Err(Error::invalid_argument("account has too many roles".into()));
-    }
-    write_u32(output, account.roles.len() as u32);
-    for role in &account.roles {
-        write_string(output, role, MAX_ROLE, "account role")?;
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let roles: Vec<&str> = self.roles.iter().map(String::as_str).collect();
+        validate_account_fields(&self.user_root, &roles)?;
+        encode_record(
+            ACCOUNT_RECORD,
+            &[
+                Field::Number(u64::from(self.user.id)),
+                Field::Text(user_text(&self.user.name, self.user.name_len)?),
+                Field::Text(user_text(&self.user.display_name, self.user.display_name_len)?),
+                Field::Text(user_text(&self.user.first_name, self.user.first_name_len)?),
+                Field::Text(user_text(&self.user.last_name, self.user.last_name_len)?),
+                Field::Text(&self.user_root),
+                Field::List(roles.into_iter().map(Field::Text).collect()),
+            ],
+        )
+        .map_err(Error::from)
     }
 
+    fn decode(value: &CallResult) -> Result<Self, Error> {
+        let fields = ACCOUNT_RECORD.decode_result(value)?;
+        let [
+            Field::Number(id),
+            Field::Text(name),
+            Field::Text(display),
+            Field::Text(first),
+            Field::Text(last),
+            Field::Text(root),
+            Field::List(items),
+        ] = fields.as_slice()
+        else {
+            return Err(Error::invalid_encoding("invalid Auth account fields".into()));
+        };
+
+        if items.len() > MAX_ROLES {
+            return Err(Error::invalid_encoding("too many Auth roles".into()));
+        }
+
+        let mut roles = Vec::with_capacity(items.len());
+        for item in items {
+            let Field::Text(role) = item else {
+                return Err(Error::invalid_encoding("invalid Auth role".into()));
+            };
+            roles.push(*role);
+        }
+
+        validate_account_fields(root, &roles)?;
+        let id = u32::try_from(*id).map_err(|_| Error::invalid_encoding("Auth account ID exceeds u32".into()))?;
+
+        Ok(Self {
+            user: named_user_value(id, name, display, first, last)?,
+            user_root: (*root).into(),
+            roles: roles.into_iter().map(String::from).collect(),
+        })
+    }
+}
+
+fn user_text(bytes: &[u8], len: u8) -> Result<&str, Error> {
+    bytes
+        .get(..usize::from(len))
+        .and_then(|bytes| core::str::from_utf8(bytes).ok())
+        .ok_or_else(|| Error::invalid_encoding("invalid account name bytes".into()))
+}
+
+fn validate_account_fields(root: &str, roles: &[&str]) -> Result<(), Error> {
+    if root.len() > MAX_USER_ROOT_PATH || roles.len() > MAX_ROLES || roles.iter().any(|role| role.len() > MAX_ROLE) {
+        return Err(Error::invalid_argument("account root or roles exceed Auth limits".into()));
+    }
     Ok(())
 }
 
-fn read_account(reader: &mut PayloadReader<'_>) -> Result<AccountInfo, Error> {
-    let user = read_user_value(reader)?;
-    let user_root = reader.read_string(MAX_USER_ROOT_PATH, "account user root")?;
-    let role_count = reader.read_u32()? as usize;
-
-    if role_count > MAX_ROLES {
-        return Err(Error::invalid_argument("account has too many roles".into()));
-    }
-
-    let mut roles = Vec::new();
-
-    for _ in 0..role_count {
-        roles.push(reader.read_string(MAX_ROLE, "account role")?);
-    }
-
-    Ok(AccountInfo { user, user_root, roles })
-}
-
-pub fn send_default_user_request(socket: &Socket, request_id: u32) -> Result<(), Error> {
-    let mut payload = Vec::new();
-    write_auth_header(&mut payload, request_id);
-    socket.send_frame(AUTH_DEFAULT_USER_REQUEST, &payload)
-}
-
-pub fn send_lookup_id_request(socket: &Socket, request_id: u32, user: UserID) -> Result<(), Error> {
-    let mut payload = Vec::new();
-    write_auth_header(&mut payload, request_id);
-    write_u32(&mut payload, user.0);
-    socket.send_frame(AUTH_LOOKUP_ID_REQUEST, &payload)
-}
-
-pub fn send_lookup_name_request(socket: &Socket, request_id: u32, name: &str) -> Result<(), Error> {
-    let mut payload = Vec::new();
-    write_auth_header(&mut payload, request_id);
-    write_string(&mut payload, name, MAX_USER_NAME, "account name")?;
-    socket.send_frame(AUTH_LOOKUP_NAME_REQUEST, &payload)
-}
-
-pub fn send_account_response(socket: &Socket, request_id: u32, status: u32, account: Option<&AccountInfo>) -> Result<(), Error> {
-    let mut payload = Vec::new();
-
-    write_auth_header(&mut payload, request_id);
-    write_u32(&mut payload, status);
-
-    if status == AUTH_STATUS_OK {
-        let account = account.ok_or_else(|| Error::invalid_argument("successful auth response omitted account".into()))?;
-        write_account(&mut payload, account)?;
-    }
-
-    socket.send_frame(AUTH_LOOKUP_RESPONSE, &payload)
-}
-
-pub fn recv_auth_request(socket: &Socket) -> Result<AuthRequest, Error> {
-    let frame = socket.recv_frame()?;
-    let mut reader = PayloadReader::new(&frame.payload);
-    let request_id = read_auth_header(&mut reader)?;
-
-    match frame.header.packet_type {
-        AUTH_DEFAULT_USER_REQUEST => {
-            reader.finish()?;
-            Ok(AuthRequest::DefaultUser { request_id })
-        }
-        AUTH_LOOKUP_ID_REQUEST => {
-            let user = UserID(reader.read_u32()?);
-            reader.finish()?;
-            Ok(AuthRequest::LookupId { request_id, user })
-        }
-        AUTH_LOOKUP_NAME_REQUEST => {
-            let name = reader.read_string(MAX_USER_NAME, "account name")?;
-            reader.finish()?;
-            Ok(AuthRequest::LookupName { request_id, name })
-        }
-        _ => Err(Error::invalid_argument("unknown auth request type".into())),
-    }
-}
-
-pub fn recv_auth_response(socket: &Socket) -> Result<AuthResponse, Error> {
-    let frame = socket.recv_frame()?;
-    let mut reader = PayloadReader::new(&frame.payload);
-    let request_id = read_auth_header(&mut reader)?;
-
-    match frame.header.packet_type {
-        AUTH_LOOKUP_RESPONSE | AUTH_DEFAULT_USER_RESPONSE => {
-            let status = reader.read_u32()?;
-            let account = if status == AUTH_STATUS_OK { Some(read_account(&mut reader)?) } else { None };
-            reader.finish()?;
-            Ok(AuthResponse::Account { request_id, status, account })
-        }
-        _ => Err(Error::invalid_argument("unknown auth response type".into())),
-    }
-}
-
 pub struct AuthClient {
-    socket: Socket,
-    next_id: u32,
+    session: ServiceClient<Socket>,
 }
 
 impl AuthClient {
-    pub fn connect() -> Result<Self, Error> {
-        let portal_handle = resolve(&Path::new("/System/Services/Auth"), AccessRights::READ)?;
-        let portal = Broker::from_handle(portal_handle);
-        let socket_handle = portal.request(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
+    pub fn connect() -> Result<Self, Error> { Ok(Self { session: ServiceClient::connect(AUTH_SERVICE)? }) }
 
-        Ok(Self { socket: Socket::from_handle(socket_handle), next_id: 1 })
-    }
-
-    fn next_id(&mut self) -> u32 {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1);
-        if self.next_id == 0 {
-            self.next_id = 1;
-        }
-        id
-    }
-
-    pub fn default_user(&mut self) -> Result<AccountInfo, Error> {
-        let request_id = self.next_id();
-        send_default_user_request(&self.socket, request_id)?;
-        self.recv_account(request_id)
-    }
+    pub fn default_user(&mut self) -> Result<AccountInfo, Error> { self.account(AUTH_DEFAULT_USER_REQUEST, None) }
 
     pub fn lookup_id(&mut self, user: UserID) -> Result<AccountInfo, Error> {
-        let request_id = self.next_id();
-        send_lookup_id_request(&self.socket, request_id, user)?;
-        self.recv_account(request_id)
+        let argument = encode_u64_value(u64::from(user.0));
+        self.account(AUTH_LOOKUP_ID_REQUEST, Some(&argument))
     }
 
     pub fn lookup_name(&mut self, name: &str) -> Result<AccountInfo, Error> {
-        let request_id = self.next_id();
-        send_lookup_name_request(&self.socket, request_id, name)?;
-        self.recv_account(request_id)
+        let argument = encode_text(name, MAX_USER_NAME)?;
+        self.account(AUTH_LOOKUP_NAME_REQUEST, Some(&argument))
     }
 
-    fn recv_account(&self, request_id: u32) -> Result<AccountInfo, Error> {
-        match recv_auth_response(&self.socket)? {
-            AuthResponse::Account { request_id: response_id, status, account } => {
-                if response_id != request_id {
-                    return Err(Error::invalid_argument("auth response ID mismatch".into()));
-                }
+    fn account(&mut self, operation: u32, argument: Option<&[u8]>) -> Result<AccountInfo, Error> {
+        let value = self.session.call(operation, argument).map_err(call_error)?;
+        AccountInfo::decode(&value)
+    }
+}
 
-                if status != AUTH_STATUS_OK {
-                    return Err(match status {
-                        AUTH_STATUS_NOT_FOUND => Error::not_found("account was not found".into()),
-                        AUTH_STATUS_INVALID_REQUEST => Error::invalid_argument("auth rejected request".into()),
-                        _ => Error::unknown("auth returned an unknown status".into()),
-                    });
-                }
-
-                account.ok_or_else(|| Error::invalid_argument("successful auth response omitted account".into()))
+fn call_error(error: CallError) -> Error {
+    match error {
+        CallError::Io(error) => error,
+        CallError::Protocol(error) => error.into(),
+        CallError::Closed => Error::end_of_stream("Auth session is closed".into()),
+        CallError::Remote { code, message } => {
+            let detail = format!("Auth error {code}: {message}");
+            match code.get() {
+                AUTH_STATUS_NOT_FOUND => Error::not_found(detail),
+                AUTH_STATUS_INVALID_REQUEST => Error::invalid_argument(detail),
+                _ => Error::unknown(detail),
             }
-        }
+        },
     }
 }
 

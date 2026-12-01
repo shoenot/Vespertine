@@ -20,20 +20,13 @@ struct Node<T> {
 
 impl<T> Node<T> {
     fn new(start: usize, end: usize, value: T) -> Box<Self> {
-        Box::new(Self {
-            start,
-            end,
-            value,
-            color: Color::Red,
-            left: None,
-            right: None,
-        })
+        Box::new(Self { start, end, value, color: Color::Red, left: None, right: None })
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RangeMapError {
-    Empty, 
+    Empty,
     Overflow,
     Overlap,
     NotFound,
@@ -49,9 +42,7 @@ pub struct RangeEntry<'a, T> {
 }
 
 impl<'a, T> RangeEntry<'a, T> {
-    pub fn size(&self) -> usize {
-        self.end - self.start
-    }
+    pub fn size(&self) -> usize { self.end - self.start }
 }
 
 #[derive(Debug, Clone)]
@@ -61,17 +52,19 @@ pub struct RangeMap<T> {
 }
 
 impl<T> RangeMap<T> {
-    pub const fn new() -> Self {
-        Self { root: None, len: 0 }
-    }
+    pub const fn new() -> Self { Self { root: None, len: 0 } }
 
     pub fn len(&self) -> usize { self.len }
 
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
     pub fn insert(&mut self, start: usize, end: usize, value: T) -> Result<(), RangeMapError> {
-        if start >= end { return Err(RangeMapError::Empty); }
-        if self.find_overlap(start, end).is_some() { return Err(RangeMapError::Overlap) }
+        if start >= end {
+            return Err(RangeMapError::Empty);
+        }
+        if self.find_overlap(start, end).is_some() {
+            return Err(RangeMapError::Overlap);
+        }
 
         let root = self.root.take();
         self.root = Some(insert_node(root, start, end, value));
@@ -99,7 +92,9 @@ impl<T> RangeMap<T> {
             root.color = Color::Black;
         }
 
-        if removed.is_some() { self.len -= 1; }
+        if removed.is_some() {
+            self.len -= 1;
+        }
         removed
     }
 
@@ -111,7 +106,7 @@ impl<T> RangeMap<T> {
             } else if addr >= node.end {
                 current = &node.right;
             } else {
-                return Some(RangeEntry { start:node.start, end: node.end, value: &node.value })
+                return Some(RangeEntry { start: node.start, end: node.end, value: &node.value });
             }
         }
         None
@@ -125,7 +120,7 @@ impl<T> RangeMap<T> {
             } else if addr >= node.end {
                 current = &mut node.right;
             } else {
-                return Some((node.start, node.end, &mut node.value ))
+                return Some((node.start, node.end, &mut node.value));
             }
         }
         None
@@ -139,14 +134,16 @@ impl<T> RangeMap<T> {
             } else if start > node.start {
                 current = &node.right;
             } else {
-                return Some(RangeEntry { start: node.start, end: node.end, value: &node.value })
+                return Some(RangeEntry { start: node.start, end: node.end, value: &node.value });
             }
         }
         None
     }
 
     pub fn find_overlap(&self, start: usize, end: usize) -> Option<RangeEntry<'_, T>> {
-        if start >= end { return None; }
+        if start >= end {
+            return None;
+        }
 
         let mut current = &self.root;
         while let Some(node) = current {
@@ -155,26 +152,32 @@ impl<T> RangeMap<T> {
             } else if start >= node.end {
                 current = &node.right;
             } else {
-                return Some(RangeEntry { start: node.start, end: node.end, value: &node.value })
+                return Some(RangeEntry { start: node.start, end: node.end, value: &node.value });
             }
         }
         None
     }
 
-    pub fn for_each(&self, mut f: impl FnMut(RangeEntry<'_, T>)) {
-        visit_in_order(&self.root, &mut f);
-    }
+    pub fn for_each(&self, mut f: impl FnMut(RangeEntry<'_, T>)) { visit_in_order(&self.root, &mut f); }
 
     pub fn find_gap(&self, size: usize, align: usize, min: usize, max: usize) -> Result<Option<usize>, RangeMapError> {
-        if align == 0 { return Err(RangeMapError::InvalidAlignment); }
-        if size == 0 || min >= max { return Ok(None); }
+        if align == 0 {
+            return Err(RangeMapError::InvalidAlignment);
+        }
+        if size == 0 || min >= max {
+            return Ok(None);
+        }
 
         let mut cursor = min;
         let mut found = None;
-        
+
         self.for_each(|entry| {
-            if found.is_some() { return; }
-            if entry.end <= min { return; }
+            if found.is_some() {
+                return;
+            }
+            if entry.end <= min {
+                return;
+            }
 
             if entry.start >= max {
                 let candidate = align_up(cursor, align);
@@ -196,7 +199,6 @@ impl<T> RangeMap<T> {
                 }
             }
 
-
             if entry.end > cursor {
                 cursor = entry.end;
             }
@@ -206,12 +208,10 @@ impl<T> RangeMap<T> {
             return Ok(found);
         }
 
-        let Some(candidate) = align_up(cursor, align) else { return Ok(None); };
-        if candidate.checked_add(size).is_some_and(|end| end <= max) {
-            Ok(Some(candidate))
-        } else {
-            Ok(None)
-        }
+        let Some(candidate) = align_up(cursor, align) else {
+            return Ok(None);
+        };
+        if candidate.checked_add(size).is_some_and(|end| end <= max) { Ok(Some(candidate)) } else { Ok(None) }
     }
 
     pub fn validate(&self) -> bool {
@@ -231,7 +231,9 @@ impl<T> RangeMap<T> {
     }
 
     pub fn insert_size(&mut self, start: usize, size: usize, value: T) -> Result<(), RangeMapError> {
-        if size == 0 { return Err(RangeMapError::Empty); }
+        if size == 0 {
+            return Err(RangeMapError::Empty);
+        }
         let end = start.checked_add(size).ok_or(RangeMapError::Overflow)?;
         self.insert(start, end, value)
     }
@@ -245,7 +247,7 @@ impl<T> RangeMap<T> {
             } else if start > node.start {
                 current = &mut node.right;
             } else {
-                return Some((node.start, node.end, &mut node.value))
+                return Some((node.start, node.end, &mut node.value));
             }
         }
         None
@@ -253,7 +255,9 @@ impl<T> RangeMap<T> {
 
     pub fn remove_exact(&mut self, start: usize, end: usize) -> Result<T, RangeMapError> {
         let entry = self.get_by_start(start).ok_or(RangeMapError::NotFound)?;
-        if entry.end != end { return Err(RangeMapError::Mismatch); }
+        if entry.end != end {
+            return Err(RangeMapError::Mismatch);
+        }
         self.remove(start).ok_or(RangeMapError::NotFound)
     }
 }
@@ -262,11 +266,7 @@ fn visit_in_order<'a, T>(node: &'a Link<T>, f: &mut impl FnMut(RangeEntry<'a, T>
     if let Some(node) = node {
         visit_in_order(&node.left, f);
 
-        f(RangeEntry {
-            start: node.start,
-            end: node.end,
-            value: &node.value,
-        });
+        f(RangeEntry { start: node.start, end: node.end, value: &node.value });
 
         visit_in_order(&node.right, f);
     }
@@ -279,20 +279,14 @@ fn align_up(addr: usize, align: usize) -> Option<usize> {
     }
 
     let rem = addr % align;
-    if rem == 0 {
-        Some(addr)
-    } else {
-        addr.checked_add(align - rem)
-    }
+    if rem == 0 { Some(addr) } else { addr.checked_add(align - rem) }
 }
 
 impl<T> Default for RangeMap<T> {
     fn default() -> Self { Self::new() }
 }
 
-fn is_red<T>(node: &Link<T>) -> bool {
-    matches!(node, Some(node) if node.color == Color::Red)
-}
+fn is_red<T>(node: &Link<T>) -> bool { matches!(node, Some(node) if node.color == Color::Red) }
 
 fn rotate_left<T>(mut h: Box<Node<T>>) -> Box<Node<T>> {
     let mut x = h.right.take().expect("tried to rotate left without right child");
@@ -385,8 +379,10 @@ fn insert_node<T>(h: Link<T>, start: usize, end: usize, value: T) -> Box<Node<T>
 }
 
 fn delete_min<T>(mut h: Box<Node<T>>) -> (Link<T>, Box<Node<T>>) {
-    if h.left.is_none() { return (None, h); }
-    
+    if h.left.is_none() {
+        return (None, h);
+    }
+
     if !is_red(&h.left) && !is_red(&h.left.as_ref().expect("left child is missing").left) {
         h = move_red_left(h);
     }
@@ -407,7 +403,9 @@ fn delete_node<T>(mut h: Box<Node<T>>, start: usize, removed: &mut Option<T>) ->
             h.left = delete_node(left, start, removed);
         }
     } else {
-        if is_red(&h.left) { h = rotate_right(h); }
+        if is_red(&h.left) {
+            h = rotate_right(h);
+        }
 
         if start == h.start && h.right.is_none() {
             let Node { value, .. } = *h;
@@ -441,14 +439,22 @@ fn delete_node<T>(mut h: Box<Node<T>>, start: usize, removed: &mut Option<T>) ->
 }
 
 fn validate_order<T>(node: &Link<T>, previous_end: &mut Option<usize>, count: &mut usize) -> bool {
-    let Some(node) = node else { return true; };
-    if !validate_order(&node.left, previous_end, count) { return false; }
-
-    if let Some(previous_end) = previous_end {
-        if *previous_end > node.start { return false; }
+    let Some(node) = node else {
+        return true;
+    };
+    if !validate_order(&node.left, previous_end, count) {
+        return false;
     }
 
-    if node.start >= node.end { return false; }
+    if let Some(previous_end) = previous_end {
+        if *previous_end > node.start {
+            return false;
+        }
+    }
+
+    if node.start >= node.end {
+        return false;
+    }
 
     *previous_end = Some(node.end);
     *count += 1;
@@ -456,13 +462,19 @@ fn validate_order<T>(node: &Link<T>, previous_end: &mut Option<usize>, count: &m
 }
 
 fn black_height<T>(node: &Link<T>) -> Option<usize> {
-    let Some(node) = node else { return Some(1); };
+    let Some(node) = node else {
+        return Some(1);
+    };
 
-    if node.color == Color::Red && (is_red(&node.left) || is_red(&node.right)) { return None; }
+    if node.color == Color::Red && (is_red(&node.left) || is_red(&node.right)) {
+        return None;
+    }
 
     let left = black_height(&node.left)?;
     let right = black_height(&node.right)?;
-    if left != right { return None; }
+    if left != right {
+        return None;
+    }
 
     Some(left + usize::from(node.color == Color::Black))
 }

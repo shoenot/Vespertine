@@ -6,9 +6,17 @@ extern crate alloc;
 mod tests;
 
 use alloc::format;
+
 use vespertine_abi::ProcessInitPackage;
-use vstd::typed::{TypedValue, TypedWriter, write_help};
-use vstd::{Error, env};
+use vstd::typed::{
+    TypedValue,
+    TypedWriter,
+    write_help,
+};
+use vstd::{
+    Error,
+    env,
+};
 
 const HELP: &str = "usage: vtest [all | asyncio | threads | timed-wait]";
 
@@ -23,12 +31,10 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         "threads" => tests::thread_tests()?,
         "timed-wait" => tests::timed_wait_test()?,
         "help" | "--help" | "-h" => return write_help(HELP),
-        #[cfg(feature = "host-diagnostics")]
         "interrupt" => return tests::interrupt_probe(),
-        #[cfg(feature = "host-diagnostics")]
         "keyboard" => return tests::keyboard_probe(),
-        #[cfg(feature = "host-diagnostics")]
         "threads-probe" => return tests::threads_probe(),
+        "packet" => tests::packet_test()?,
         _ => return Err(Error::invalid_argument(HELP.into())),
     }
 

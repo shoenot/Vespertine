@@ -1,39 +1,69 @@
 use alloc::boxed::Box;
-use alloc::sync::{Arc, Weak};
-
+use alloc::sync::{
+    Arc,
+    Weak,
+};
 use alloc::vec::Vec;
+
 use async_trait::async_trait;
 use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
-    AccessRights, FileOp, FileStat, HandleID, Invocation, IoCompletion, ObjectType, SysError
+    AccessRights,
+    FileOp,
+    FileStat,
+    HandleID,
+    Invocation,
+    IoCompletion,
+    ObjectType,
+    SysError,
 };
 
 use crate::executor::Executor;
-use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::encode_file_stat;
-use crate::object::io_queue::{CompletionSlot, IoQueue};
-use crate::object::vmo::{VmoObject, install_private_file_vmo, new_private_file_vmo};
-use crate::object::obj::KernelObject;
-use crate::security::permissions::FilePermissions;
-use crate::storage::blockdev::BlockFlushError;
-use crate::sync::RwLock;
-use crate::time::get_realtime;
-use crate::process::current_process;
 use crate::memory::vmo::{
-    AnonymousVmo, FilePageWriteback, FileVmo, MappingPage, PagedBackingStore,
+    AnonymousVmo,
+    FilePageWriteback,
+    FileVmo,
+    MappingPage,
+    PagedBackingStore,
 };
 use crate::memory::{
-    DIRECT_MAP_OFFSET, Frame4K, PAGE_SIZE_4K, PageSize
+    DIRECT_MAP_OFFSET,
+    Frame4K,
+    PAGE_SIZE_4K,
+    PageSize,
 };
-use crate::storage::fs::ext2::{Ext2Error, Ext2FileSystem};
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::io_queue::{
+    CompletionSlot,
+    IoQueue,
+};
+use crate::object::obj::KernelObject;
+use crate::object::vmo::{
+    VmoObject,
+    install_private_file_vmo,
+    new_private_file_vmo,
+};
+use crate::process::current_process;
+use crate::security::permissions::FilePermissions;
+use crate::storage::blockdev::BlockFlushError;
 use crate::storage::fs::ext2::permissions::file_permissions;
 use crate::storage::fs::ext2::structs::DiskInode;
+use crate::storage::fs::ext2::{
+    Ext2Error,
+    Ext2FileSystem,
+};
 use crate::storage::fs::{
     VfsNode,
     VfsNodeType,
     VfsReadError,
 };
+use crate::sync::RwLock;
+use crate::time::get_realtime;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
 
@@ -50,19 +80,12 @@ unsafe impl Send for Ext2File {}
 unsafe impl Sync for Ext2File {}
 
 fn prepare_io(
-    queue: HandleID,
-    buffer: HandleID,
-    offset: usize,
-    len: usize,
-    buffer_rights: AccessRights,
+    queue: HandleID, buffer: HandleID, offset: usize, len: usize, buffer_rights: AccessRights,
 ) -> Result<(CompletionSlot, IoBufferRange), InvocationError> {
     let process = current_process().ok_or(InvocationError::InvalidHandle)?;
     let (queue, buffer) = {
         let handles = process.handles.read();
-        (
-            handles.resolve(queue, AccessRights::WRITE)?,
-            handles.resolve(buffer, buffer_rights)?,
-        )
+        (handles.resolve(queue, AccessRights::WRITE)?, handles.resolve(buffer, buffer_rights)?)
     };
 
     let queue = queue.as_any().downcast_ref::<IoQueue>().ok_or(InvocationError::InvalidHandle)?;
@@ -81,9 +104,7 @@ impl KernelObject for Ext2File {
 
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
-                self.read_bytes_async(offset, buffer_ptr, len, ctx).await
-            },
+            Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => self.read_bytes_async(offset, buffer_ptr, len, ctx).await,
             Invocation::File(FileOp::Stat { stat_ptr }) => {
                 let inode = *self.inode_data.read();
 
@@ -118,9 +139,7 @@ impl KernelObject for Ext2File {
 
                 Ok(handle_id.0 as usize)
             },
-            Invocation::File(FileOp::Write { offset, buffer_ptr, len }) => {
-                self.write_bytes_async(offset, buffer_ptr, len, ctx).await
-            },
+            Invocation::File(FileOp::Write { offset, buffer_ptr, len }) => self.write_bytes_async(offset, buffer_ptr, len, ctx).await,
             Invocation::File(FileOp::Seek { .. }) => Err(InvocationError::UnsupportedOperation),
             Invocation::File(FileOp::Truncate { size }) => {
                 self.truncate(size).await?;
@@ -147,11 +166,11 @@ impl KernelObject for Ext2File {
             },
             Invocation::File(FileOp::SubmitReadAt { queue, file_offset, buffer, buffer_offset, len, cookie }) => {
                 self.submit_read_at(queue, file_offset, buffer, buffer_offset, len, cookie)
-            }
+            },
             Invocation::File(FileOp::SubmitWriteAt { queue, file_offset, buffer, buffer_offset, len, cookie }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.submit_write_at(queue, file_offset, buffer, buffer_offset, len, cookie)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
@@ -187,27 +206,16 @@ impl Ext2File {
 
         let file = Arc::new_cyclic(|me: &Weak<Self>| {
             let node = me.clone() as Weak<dyn VfsNode>;
-            Self {
-                fs: Arc::clone(fs),
-                inode_num,
-                inode_data: RwLock::new(inode),
-                file_vmo: FileVmo::new(node),
-                self_ref: me.clone(),
-            }
+            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), self_ref: me.clone() }
         });
         active.insert(inode_num, Arc::downgrade(&file));
         file
     }
 
-    fn arc(&self) -> Arc<Self> {
-        self.self_ref.upgrade().expect("live ext2 file lost its owning Arc")
-    }
+    fn arc(&self) -> Arc<Self> { self.self_ref.upgrade().expect("live ext2 file lost its owning Arc") }
 
     async fn read_chunks(
-        &self,
-        offset: usize,
-        req_len: usize,
-        ctx: InvokeContext<'_>,
+        &self, offset: usize, req_len: usize, ctx: InvokeContext<'_>,
         mut copy_chunk: impl FnMut(usize, usize, usize) -> Result<(), InvocationError> + Send,
     ) -> Result<usize, InvocationError> {
         let cache = &self.file_vmo;
@@ -215,8 +223,7 @@ impl Ext2File {
         let mut limit = req_len;
 
         'read: while copied < limit {
-            let next = offset.checked_add(copied)
-                .ok_or(InvocationError::InvalidArgument)?;
+            let next = offset.checked_add(copied).ok_or(InvocationError::InvalidArgument)?;
             let next_page = next - next % PAGE_SIZE_4K;
 
             let io = match cache.io_lock.try_lock() {
@@ -228,7 +235,7 @@ impl Ext2File {
                     }
 
                     cache.io_lock.lock().await
-                }
+                },
             };
 
             let file_size = self.inode_data.read().size as usize;
@@ -255,22 +262,19 @@ impl Ext2File {
         Ok(copied)
     }
 
-    async fn read_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn read_bytes_async(
+        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         self.read_chunks(offset, len, ctx, |copied, src, count| {
-            let dst = buffer_ptr.checked_add(copied) .ok_or(InvocationError::InvalidPointer)?;
+            let dst = buffer_ptr.checked_add(copied).ok_or(InvocationError::InvalidPointer)?;
             let bytes = unsafe { core::slice::from_raw_parts(src as *const u8, count) };
             unsafe { ctx.write_buffer(dst, bytes) }
-        }).await
+        })
+        .await
     }
 
     fn submit_read_at(
-        &self,
-        queue_handle: HandleID,
-        file_offset: usize,
-        buffer_handle: HandleID,
-        buffer_offset: usize,
-        len: usize,
-        cookie: usize,
+        &self, queue_handle: HandleID, file_offset: usize, buffer_handle: HandleID, buffer_offset: usize, len: usize, cookie: usize,
     ) -> Result<usize, InvocationError> {
         if len == 0 || len > MAX_ASYNC_IO || file_offset.checked_add(len).is_none() {
             return Err(InvocationError::InvalidArgument);
@@ -281,16 +285,13 @@ impl Ext2File {
 
         Executor::new().spawn(async move {
             let mut bytes = 0;
-            let result = file.read_chunks(
-                file_offset,
-                len,
-                InvokeContext::kernel(),
-                |copied, src, count| {
+            let result = file
+                .read_chunks(file_offset, len, InvokeContext::kernel(), |copied, src, count| {
                     destination.copy_from_cache(copied, src, count);
                     bytes = copied + count;
                     Ok(())
-                },
-            ).await;
+                })
+                .await;
 
             let status = match result {
                 Ok(_) => SysError::Success,
@@ -307,13 +308,11 @@ impl Ext2File {
     }
 
     async fn write_bytes_async(
-        &self,
-        offset: usize,
-        buffer_ptr: usize,
-        len: usize,
-        ctx: InvokeContext<'_>,
+        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
-        if len == 0 { return Ok(0) };
+        if len == 0 {
+            return Ok(0);
+        };
 
         validate_write_range(offset, len)?;
         buffer_ptr.checked_add(len).ok_or(InvocationError::InvalidPointer)?;
@@ -334,12 +333,7 @@ impl Ext2File {
         }
     }
 
-    async fn write_chunks(
-        &self,
-        offset: usize,
-        len: usize,
-        mut source: WriteSource<'_>,
-    ) -> WriteOutcome {
+    async fn write_chunks(&self, offset: usize, len: usize, mut source: WriteSource<'_>) -> WriteOutcome {
         let _io = self.file_vmo.io_lock.lock().await;
         let inode = *self.inode_data.read();
         let old_size = inode.size as usize;
@@ -359,7 +353,8 @@ impl Ext2File {
                 self.file_vmo.mark_dirty(page_offset).map_err(|_| InvocationError::Io)?;
                 source.copy_into_cache(written, frame.virt() + in_page, count);
                 Ok::<(), InvocationError>(())
-            }.await;
+            }
+            .await;
 
             if let Err(error) = chunk {
                 outcome.chunk_error = Some(error);
@@ -379,23 +374,18 @@ impl Ext2File {
 
         if linked && outcome.bytes != 0 {
             let inode = *self.inode_data.read();
-            outcome.inode_error = self.fs.write_inode(self.inode_num, &inode)
-                .await.err().map(InvocationError::from);
+            outcome.inode_error = self.fs.write_inode(self.inode_num, &inode).await.err().map(InvocationError::from);
         }
 
         outcome
     }
 
     fn submit_write_at(
-        &self,
-        queue: HandleID,
-        file_offset: usize,
-        buffer: HandleID,
-        buffer_offset: usize,
-        len: usize,
-        cookie: usize,
+        &self, queue: HandleID, file_offset: usize, buffer: HandleID, buffer_offset: usize, len: usize, cookie: usize,
     ) -> Result<usize, InvocationError> {
-        if len == 0 || len > MAX_ASYNC_IO { return Err(InvocationError::InvalidArgument) };
+        if len == 0 || len > MAX_ASYNC_IO {
+            return Err(InvocationError::InvalidArgument);
+        };
         validate_write_range(file_offset, len)?;
 
         let (slot, source) = prepare_io(queue, buffer, buffer_offset, len, AccessRights::READ)?;
@@ -403,16 +393,11 @@ impl Ext2File {
 
         Executor::new().spawn(async move {
             let outcome = file.write_chunks(file_offset, len, WriteSource::Vmo(&source)).await;
-            let status = outcome.inode_error.or(outcome.chunk_error)
-                .map_or(SysError::Success, SysError::from);
+            let status = outcome.inode_error.or(outcome.chunk_error).map_or(SysError::Success, SysError::from);
 
             drop(source);
             drop(file);
-            slot.complete(IoCompletion {
-                cookie,
-                bytes: outcome.bytes,
-                status: status as usize,
-            });
+            slot.complete(IoCompletion { cookie, bytes: outcome.bytes, status: status as usize });
         });
 
         Ok(0)
@@ -442,9 +427,7 @@ impl Ext2File {
 
         let plan = self.fs.plan_shrink(inode, size).await?;
         let block_size = self.fs.metadata_block_size()? as usize;
-        let dirty_tail = if new_size % block_size != 0
-            && self.fs.resolve_file_block(&inode, new_size / block_size).await? != 0
-        {
+        let dirty_tail = if new_size % block_size != 0 && self.fs.resolve_file_block(&inode, new_size / block_size).await? != 0 {
             let page_offset = new_size - new_size % PAGE_SIZE_4K;
             self.file_vmo.get_frame_locked(page_offset, inode.size as usize).await?;
             Some(new_size - page_offset - new_size % block_size)
@@ -469,8 +452,7 @@ impl Ext2File {
         for dst_offset in (0..bytes).step_by(page) {
             let src_offset = offset + dst_offset;
             let count = (bytes - dst_offset).min(page);
-            let frame = backing.get_page(dst_offset)
-                .map_err(|_| InvocationError::OutOfMemory)?;
+            let frame = backing.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
             let dst_virt = frame.virt();
 
             if let Some(src_frame) = self.file_vmo.cached_frame(src_offset) {
@@ -524,18 +506,16 @@ impl Ext2File {
         let size = inode.size as usize;
 
         for (offset, frame, writeback) in self.file_vmo.dirty_frames() {
-            let remaining = size.checked_sub(offset)
-                .filter(|&bytes| bytes != 0)
-                .ok_or(Ext2Error::InvalidMetadata)?;
+            let remaining = size.checked_sub(offset).filter(|&bytes| bytes != 0).ok_or(Ext2Error::InvalidMetadata)?;
 
             match writeback {
                 FilePageWriteback::Page => {
                     self.write_page_locked(offset, frame.phys(), remaining.min(PAGE_SIZE_4K)).await?;
-                }
+                },
                 FilePageWriteback::TailBlock { offset: within_page } => {
                     let block_size = self.fs.metadata_block_size()? as usize;
                     self.write_page_locked(offset + within_page, frame.phys() + within_page, block_size).await?;
-                }
+                },
             }
             self.file_vmo.clear_dirty(offset);
         }
@@ -565,7 +545,8 @@ impl Ext2File {
 
             let sector = u64::from(disk_block) * u64::from(sectors);
             let block_phys = src_phys + index * block_size;
-            self.fs.partition
+            self.fs
+                .partition
                 .write_sectors(sector, sectors, block_phys as u64)
                 .map_err(|_| Ext2Error::BlockWrite)?
                 .await
@@ -587,13 +568,9 @@ impl Drop for Ext2File {
 }
 
 impl PagedBackingStore for Ext2File {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        self.file_vmo.request_page(offset)
-    }
+    fn request_page(&self, offset: usize) -> Result<usize, ()> { self.file_vmo.request_page(offset) }
 
-    fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
-        self.file_vmo.page_for_mapping(offset)
-    }
+    fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> { self.file_vmo.page_for_mapping(offset) }
 }
 
 #[async_trait]
@@ -622,21 +599,21 @@ impl VfsNode for Ext2File {
         let inode = *self.inode_data.read();
         let blocks = &mut block_ids[..block_count];
         for (index, block) in blocks.iter_mut().enumerate() {
-            *block = self.fs.resolve_file_block(&inode, start_file_block + index).await
-                .map_err(|error| match error {
-                    Ext2Error::OutOfMemory => VfsReadError::OutOfMemory,
-                    _ => VfsReadError::Io,
-                })?;
+            *block = self.fs.resolve_file_block(&inode, start_file_block + index).await.map_err(|error| match error {
+                Ext2Error::OutOfMemory => VfsReadError::OutOfMemory,
+                _ => VfsReadError::Io,
+            })?;
         }
 
         let sectors = self.fs.sectors_per_block;
-        let is_contiguous = blocks[0] != 0 && blocks.windows(2)
-            .all(|pair| pair[0].checked_add(1) == Some(pair[1]));
+        let is_contiguous = blocks[0] != 0 && blocks.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]));
 
         if is_contiguous {
             let first_sector = u64::from(blocks[0]) * u64::from(sectors);
             let count = block_count as u32 * sectors;
-            self.fs.partition.read_sectors(first_sector, count, dest_phys as u64)
+            self.fs
+                .partition
+                .read_sectors(first_sector, count, dest_phys as u64)
                 .map_err(|_| VfsReadError::Io)?
                 .await
                 .map_err(|_| VfsReadError::Io)?;
@@ -650,7 +627,9 @@ impl VfsNode for Ext2File {
                     }
                 } else {
                     let sector = u64::from(block) * u64::from(sectors);
-                    self.fs.partition.read_sectors(sector, sectors, phys as u64)
+                    self.fs
+                        .partition
+                        .read_sectors(sector, sectors, phys as u64)
                         .map_err(|_| VfsReadError::Io)?
                         .await
                         .map_err(|_| VfsReadError::Io)?;
@@ -677,7 +656,9 @@ impl IoBufferRange {
         let vmo = backing.as_anonymous().ok_or(InvocationError::UnsupportedOperation)?;
         let end = offset.checked_add(len).ok_or(InvocationError::InvalidArgument)?;
 
-        if len == 0 || end > vmo.len() { return Err(InvocationError::InvalidArgument) };
+        if len == 0 || end > vmo.len() {
+            return Err(InvocationError::InvalidArgument);
+        };
 
         let first_page = offset - offset % PAGE_SIZE_4K;
         let page_count = (end - first_page).div_ceil(PAGE_SIZE_4K);
@@ -728,11 +709,7 @@ struct WriteOutcome {
 }
 
 enum WriteSource<'a> {
-    Pointer {
-        address: usize,
-        staging: Vec<u8>,
-        ctx: InvokeContext<'a>,
-    },
+    Pointer { address: usize, staging: Vec<u8>, ctx: InvokeContext<'a> },
     Vmo(&'a IoBufferRange),
 }
 
@@ -749,11 +726,7 @@ impl WriteSource<'_> {
     fn copy_into_cache(&self, offset: usize, dst: usize, count: usize) {
         match self {
             Self::Pointer { staging, .. } => unsafe {
-                core::ptr::copy_nonoverlapping(
-                    staging.as_ptr(),
-                    dst as *mut u8,
-                    count,
-                );
+                core::ptr::copy_nonoverlapping(staging.as_ptr(), dst as *mut u8, count);
             },
             Self::Vmo(range) => range.copy_to_cache(offset, dst, count),
         }

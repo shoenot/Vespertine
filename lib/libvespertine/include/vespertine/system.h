@@ -27,6 +27,8 @@ struct vespertine_sysinfo {
     uint64_t uptime_ns;
     uint64_t managed_memory_bytes;
     uint64_t free_memory_bytes;
+    uint64_t total_root_bytes;
+    uint64_t free_root_bytes;
 
     uint8_t kernel_name[32];
     uint8_t kernel_version[64];

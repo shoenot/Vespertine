@@ -4,6 +4,4 @@ pub mod datetime;
 
 pub use clock::*;
 
-pub fn init() {
-    hal::timer::init();
-}
+pub fn init() { hal::timer::init(); }

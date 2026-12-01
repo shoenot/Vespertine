@@ -46,7 +46,7 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let body = match &function.sig.output {
         ReturnType::Default => {
             quote! { #call; }
-        }
+        },
         ReturnType::Type(..) => {
             quote! {
                 if let Err(error) = #call {
@@ -57,7 +57,7 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
                     vsys::sys_terminate(1);
                 }
             }
-        }
+        },
     };
 
     quote! {

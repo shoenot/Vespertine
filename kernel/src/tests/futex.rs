@@ -1,17 +1,44 @@
-use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Poll, Waker};
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+use core::task::{
+    Context,
+    Poll,
+    Waker,
+};
 
-use crate::executor::waiter::{TerminationToken, Terminating, interruptible_wait, wake_all};
+use crate::executor::waiter::{
+    Terminating,
+    TerminationToken,
+    interruptible_wait,
+    wake_all,
+};
 use crate::memory::PAGE_SIZE_4K;
-use crate::memory::vmm::{USER_SPACE_LIMIT, VmOptions, VmaBacking};
+use crate::memory::vmm::{
+    USER_SPACE_LIMIT,
+    VmOptions,
+    VmaBacking,
+};
 use crate::memory::vmo::AnonymousVmo;
 use crate::object::handle::HandleTable;
 use crate::object::invoke::InvocationError;
-use crate::process::{ProcessControlBlock, current_process, register_process};
-use crate::sched::dispatch::{create_tcb, enqueue_ready_thread};
+use crate::process::{
+    ProcessControlBlock,
+    current_process,
+    register_process,
+};
+use crate::sched::dispatch::{
+    create_tcb,
+    enqueue_ready_thread,
+};
 use crate::sched::priority::ThreadPriority;
 use crate::security::credentials::Credentials;
-use crate::time::{get_time, ns_to_ticks, sleep};
+use crate::time::{
+    get_time,
+    ns_to_ticks,
+    sleep,
+};
 
 static COMPLETE: AtomicBool = AtomicBool::new(false);
 
@@ -22,8 +49,7 @@ extern "C" fn futex_worker(addr: usize) -> ! {
         let mut cx = Context::from_waker(Waker::noop());
 
         let mut invalid = core::pin::pin!(table.wait(USER_SPACE_LIMIT, 0));
-        assert_eq!(invalid.as_mut().poll(&mut cx),
-            Poll::Ready(Err(InvocationError::InvalidPointer)));
+        assert_eq!(invalid.as_mut().poll(&mut cx), Poll::Ready(Err(InvocationError::InvalidPointer)));
 
         // First poll resolves the demand fault. The second compares and queues.
         assert!(hal::usercopy::load_user_u32_nofault(addr).is_none());
@@ -60,23 +86,18 @@ extern "C" fn futex_worker(addr: usize) -> ! {
 pub(super) fn run() {
     crate::klogln!(Info, "Test/Futex", "Demand fault, counted wake, and cancellation");
     COMPLETE.store(false, Ordering::Relaxed);
-    let process = ProcessControlBlock::new_unregistered(
-        HandleTable::new(),
-        "futex-diagnostics".into(),
-        Credentials::system(),
-    ).expect("create futex test process");
-    let addr = process.vmm.write().as_mut().unwrap().reserve(
-        PAGE_SIZE_4K,
-        VmOptions::user_rw(),
-        VmaBacking::Vmo(AnonymousVmo::new(PAGE_SIZE_4K)),
-    ).expect("reserve demand-paged futex word");
+    let process = ProcessControlBlock::new_unregistered(HandleTable::new(), "futex-diagnostics".into(), Credentials::system())
+        .expect("create futex test process");
+    let addr = process
+        .vmm
+        .write()
+        .as_mut()
+        .unwrap()
+        .reserve(PAGE_SIZE_4K, VmOptions::user_rw(), VmaBacking::Vmo(AnonymousVmo::new(PAGE_SIZE_4K)))
+        .expect("reserve demand-paged futex word");
 
-    let worker = create_tcb(
-        futex_worker as *const () as usize,
-        addr,
-        ThreadPriority::HIGH,
-        process.clone(),
-    ).expect("create futex test worker");
+    let worker =
+        create_tcb(futex_worker as *const () as usize, addr, ThreadPriority::HIGH, process.clone()).expect("create futex test worker");
     register_process(&process);
     enqueue_ready_thread(worker);
 

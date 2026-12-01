@@ -2,20 +2,22 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::sync::atomic::{
-    AtomicBool,
-};
+use core::sync::atomic::AtomicBool;
 
 use vespertine_abi::{
     HandleID,
     Invocation,
-    ProcOp, ThreadOp,
+    ProcOp,
+    ThreadOp,
+};
+use vsys::{
+    SysError,
+    sys_close,
+    sys_invoke,
+    sys_terminate,
 };
 
 use crate::get_init_pkg;
-use vsys::{
-    SysError, sys_close, sys_invoke, sys_terminate
-};
 
 const DEFAULT_STACK_SIZE: usize = 4096 * 16;
 const VM_FLAGS_STACK: usize = 0b101;
@@ -29,7 +31,7 @@ struct ThreadArgs {
 
 extern "sysv64" fn thread_trampoline(arg: usize) -> ! {
     {
-        let entry= unsafe { Box::from_raw(arg as *mut ThreadEntry) };
+        let entry = unsafe { Box::from_raw(arg as *mut ThreadEntry) };
         (*entry)();
     }
     sys_terminate(0);
@@ -40,19 +42,13 @@ pub struct JoinHandle {
 }
 
 impl JoinHandle {
-    pub fn join(self) -> Result<u32, SysError> {
-        sys_invoke(self.handle, &Invocation::Thread(ThreadOp::Join)).map(|code| code as u32)
-    }
+    pub fn join(self) -> Result<u32, SysError> { sys_invoke(self.handle, &Invocation::Thread(ThreadOp::Join)).map(|code| code as u32) }
 
-    pub fn detach(self) {
-        drop(self)
-    }
+    pub fn detach(self) { drop(self) }
 }
 
 impl Drop for JoinHandle {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
 pub fn spawn<F>(f: F) -> Result<JoinHandle, SysError>
@@ -67,7 +63,9 @@ where
     F: FnOnce() + Send + 'static,
 {
     let pkg = get_init_pkg();
-    if pkg.is_null() { return Err(SysError::InvalidHandle) };
+    if pkg.is_null() {
+        return Err(SysError::InvalidHandle);
+    };
     let self_handle = unsafe { (*pkg).self_handle };
 
     let entry: ThreadEntry = Box::new(f);
@@ -85,6 +83,6 @@ where
         Err(error) => {
             drop(unsafe { Box::from_raw(arg) });
             Err(error)
-        }
+        },
     }
 }

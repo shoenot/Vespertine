@@ -1,25 +1,29 @@
-pub mod scancodes;
 mod keymaps;
-use core::num;
+pub mod scancodes;
 use core::sync::atomic::{
     AtomicBool,
     AtomicUsize,
     Ordering,
 };
 
+use hal::io::{
+    inb,
+    outb,
+};
 use scancodes::*;
-use vespertine_abi::key::{KeyCode, KeyEvent, KeyState, Modifiers};
+use vespertine_abi::key::{
+    KeyCode,
+    KeyEvent,
+    KeyState,
+    Modifiers,
+};
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
     HandleID,
     Invocation,
 };
 
-use hal::io::{
-    inb,
-    outb,
-};
-use crate::executor::syscall_bridge::{block_on, handle_sys_invoke};
+use crate::executor::syscall_bridge::block_on;
 use crate::object::invoke::InvokeContext;
 use crate::object::vfs::kernel_invoke;
 use crate::sync::Semaphore;
@@ -84,7 +88,7 @@ pub extern "C" fn kbd_processor_thread(chan_handle_id: usize) -> ! {
     let mut alt_held = false;
     let mut super_held = false;
     let mut caps_lock = false;
-    let mut num_lock = true;    // default on
+    let mut num_lock = true; // default on
     let mut scroll_lock = false;
     let mut is_extended = false;
 
@@ -105,41 +109,45 @@ pub extern "C" fn kbd_processor_thread(chan_handle_id: usize) -> ! {
                 let code = scancode_to_keycode(key, is_extended);
 
                 match code {
-                    KeyCode::LeftShift | KeyCode::RightShift    => shift_held = !is_release,
-                    KeyCode::LeftCtrl | KeyCode::RightCtrl      => ctrl_held = !is_release,
-                    KeyCode::LeftAlt | KeyCode::RightAlt        => alt_held = !is_release,
-                    KeyCode::LeftSuper | KeyCode::RightSuper    => super_held = !is_release,
-                    KeyCode::CapsLock if !is_release            => caps_lock = !caps_lock,
-                    KeyCode::NumLock if !is_release             => num_lock = !num_lock,
-                    KeyCode::ScrollLock if !is_release          => scroll_lock = !scroll_lock,
+                    KeyCode::LeftShift | KeyCode::RightShift => shift_held = !is_release,
+                    KeyCode::LeftCtrl | KeyCode::RightCtrl => ctrl_held = !is_release,
+                    KeyCode::LeftAlt | KeyCode::RightAlt => alt_held = !is_release,
+                    KeyCode::LeftSuper | KeyCode::RightSuper => super_held = !is_release,
+                    KeyCode::CapsLock if !is_release => caps_lock = !caps_lock,
+                    KeyCode::NumLock if !is_release => num_lock = !num_lock,
+                    KeyCode::ScrollLock if !is_release => scroll_lock = !scroll_lock,
                     _ => {},
                 }
 
-                let state = if is_release {
-                    KeyState::Released
-                } else {
-                    KeyState::Pressed
-                };
+                let state = if is_release { KeyState::Released } else { KeyState::Pressed };
 
                 let mut mods = Modifiers::new();
-                if shift_held       { mods = mods.insert(Modifiers::SHIFT); }
-                if ctrl_held        { mods = mods.insert(Modifiers::CTRL); }
-                if alt_held         { mods = mods.insert(Modifiers::ALT); }
-                if super_held       { mods = mods.insert(Modifiers::SUPER); }
-                if caps_lock        { mods = mods.insert(Modifiers::CAPSL); }
-                if num_lock         { mods = mods.insert(Modifiers::NUML); }
-                if scroll_lock      { mods = mods.insert(Modifiers::SCRL); }
+                if shift_held {
+                    mods = mods.insert(Modifiers::SHIFT);
+                }
+                if ctrl_held {
+                    mods = mods.insert(Modifiers::CTRL);
+                }
+                if alt_held {
+                    mods = mods.insert(Modifiers::ALT);
+                }
+                if super_held {
+                    mods = mods.insert(Modifiers::SUPER);
+                }
+                if caps_lock {
+                    mods = mods.insert(Modifiers::CAPSL);
+                }
+                if num_lock {
+                    mods = mods.insert(Modifiers::NUML);
+                }
+                if scroll_lock {
+                    mods = mods.insert(Modifiers::SCRL);
+                }
 
-                let unicode = if !is_release {
-                    active_keymap().map_key(code, mods)
-                } else {
-                    '\0'
-                };
+                let unicode = if !is_release { active_keymap().map_key(code, mods) } else { '\0' };
 
                 if code != KeyCode::Unknown && event_count < events.len() {
-                    events[event_count] = KeyEvent {
-                        code, state, mods, unicode,
-                    };
+                    events[event_count] = KeyEvent { code, state, mods, unicode };
                     event_count += 1;
                 }
 

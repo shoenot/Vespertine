@@ -4,22 +4,24 @@ use core::ptr::{
     write_volatile,
 };
 use core::sync::atomic::{
+    AtomicBool,
     AtomicPtr,
     AtomicUsize,
-    AtomicBool,
     Ordering,
 };
 
-use crate::interrupts::{RESCHEDULE_IPI_VECTOR, TLB_SHOOTDOWN_IPI_VECTOR};
+use common::bitwise::check_bit;
+
+use crate::interrupts::{
+    RESCHEDULE_IPI_VECTOR,
+    TLB_SHOOTDOWN_IPI_VECTOR,
+};
 use crate::x86_64::apic::pic8259;
+use crate::x86_64::cpu::CpuLocalData;
 use crate::x86_64::msr::{
     read_from_msr,
     write_to_msr,
 };
-
-use crate::x86_64::cpu::CpuLocalData;
-
-use common::bitwise::check_bit;
 
 const SV_OFFSET: usize = 0xF0;
 const EOI_OFFSET: usize = 0xB0;
@@ -249,15 +251,9 @@ pub(crate) fn cpu_local_for(logical_id: usize) -> &'static CpuLocalData {
     unsafe { &*ptr }
 }
 
-pub fn current_local_apic() -> &'static mut LocalApic {
-    unsafe {
-        &mut (*crate::x86_64::cpu::current_cpu_local()).local_apic
-    }
-}
+pub fn current_local_apic() -> &'static mut LocalApic { unsafe { &mut (*crate::x86_64::cpu::current_cpu_local()).local_apic } }
 
-pub fn send_eoi() {
-    current_local_apic().eoi();
-}
+pub fn send_eoi() { current_local_apic().eoi(); }
 
 pub fn compose_msi_message(core_logical_id: usize, vector: u8) -> (u32, u32, u32) {
     let core = cpu_local_for(core_logical_id);
@@ -346,26 +342,14 @@ pub fn send_ipi_to_core(logical_id: usize, vector: u32) {
     current_local_apic().send_ipi(target.hardware_id as u32, vector);
 }
 
-pub fn send_reschedule_ipi(logical_id: usize) {
-    send_ipi_to_core(logical_id, RESCHEDULE_IPI_VECTOR as u32);
-}
+pub fn send_reschedule_ipi(logical_id: usize) { send_ipi_to_core(logical_id, RESCHEDULE_IPI_VECTOR as u32); }
 
-pub fn send_tlb_shootdown_ipi(logical_id: usize) {
-    send_ipi_to_core(logical_id, TLB_SHOOTDOWN_IPI_VECTOR as u32);
-}
+pub fn send_tlb_shootdown_ipi(logical_id: usize) { send_ipi_to_core(logical_id, TLB_SHOOTDOWN_IPI_VECTOR as u32); }
 
-pub fn arm_local_timer_oneshot(ticks: u32) {
-    current_local_apic().arm_oneshot(ticks);
-}
+pub fn arm_local_timer_oneshot(ticks: u32) { current_local_apic().arm_oneshot(ticks); }
 
-pub fn stop_local_timer() {
-    current_local_apic().stop_timer();
-}
+pub fn stop_local_timer() { current_local_apic().stop_timer(); }
 
-pub fn setup_local_timer(vector: u8, init_count: u32, mode: TimerMode) {
-    current_local_apic().timer_setup(vector, init_count, mode);
-}
+pub fn setup_local_timer(vector: u8, init_count: u32, mode: TimerMode) { current_local_apic().timer_setup(vector, init_count, mode); }
 
-pub fn hardware_id_for_core(logical_id: usize) -> usize {
-    cpu_local_for(logical_id).hardware_id
-}
+pub fn hardware_id_for_core(logical_id: usize) -> usize { cpu_local_for(logical_id).hardware_id }

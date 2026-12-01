@@ -3,34 +3,44 @@
 mod command;
 
 extern crate alloc;
+use vespertine_abi::packet::KIND_ERROR;
+use vstd::packet::{
+    PacketOutput,
+    PacketRef,
+    Presentation,
+};
 use vstd::prelude::*;
 
-const HELP_TEXT: &str = concat!(
-    "usage: ns [command] [flags] [args]\n", 
-    "commands:\n",
-    "  help\n",
-    "  list\n",
-    "  mkdir\n",
-    "  touch\n",
-    "  delete\n",
-);
+const HELP: &str = "\
+usage: ns <command> [args...]
+commands: list, stat, mkdir, touch, delete";
 
 #[vapp::main]
-fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
-    let args = env::args();
-    let Some(command) = args.get(1) else {
-        return Err(Error::invalid_argument(HELP_TEXT.into()));
+fn main() {
+    let sink = Socket::borrow_handle(env::sink());
+    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+
+    if let Err(error) = run(&mut out) {
+        let message = error.to_string();
+        let _ = out.send(PacketRef::new(KIND_ERROR, message.as_bytes()));
+        let _ = vsys::sys_close(env::sink());
+        vsys::sys_terminate(1);
+    }
+}
+
+fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+    let argv = env::args();
+    let Some((command, args)) = argv.get(1..).and_then(|args| args.split_first()) else {
+        return Err(Error::invalid_argument(HELP.into()));
     };
 
-    let command_args = &args[2..];
-
     match command.as_str() {
-        "list" => command::list(command_args)?,
-        "mkdir" => command::mkdir(command_args)?,
-        "touch" => command::touch(command_args)?,
-        "delete" => command::delete(command_args)?,
-        "help" | "--help" | "-h" => return vstd::typed::write_help(HELP_TEXT),
-        _ => return Err(Error::invalid_argument(HELP_TEXT.into())),
+        "list" => command::list(out, args),
+        "stat" => command::ns_stat(out, args),
+        "mkdir" => command::mkdir(out, args),
+        "touch" => command::touch(out, args),
+        "delete" => command::delete(out, args),
+        "help" | "--help" | "-h" => out.emit_text(HELP),
+        _ => Err(Error::invalid_argument(HELP.into())),
     }
-    Ok(())
 }

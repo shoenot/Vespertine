@@ -10,7 +10,15 @@ mod hpet;
 mod realtime;
 mod tsc;
 
+use hpet::{
+    Hpet,
+    read_hpet_counter,
+};
 pub use realtime::read_rtc;
+use tsc::{
+    Tsc,
+    read_tsc_counter,
+};
 
 use crate::x86_64::apic::lapic::{
     LocalApicDriver,
@@ -28,15 +36,6 @@ use crate::x86_64::cpu::cpuid::{
 };
 use crate::x86_64::msr::write_to_msr;
 use crate::x86_64::platform;
-
-use hpet::{
-    Hpet,
-    read_hpet_counter,
-};
-use tsc::{
-    Tsc,
-    read_tsc_counter,
-};
 
 const IA32_TSC_DEADLINE: u32 = 0x6E0;
 
@@ -168,27 +167,17 @@ pub fn read_counter() -> usize {
         TIME_SOURCE_TSC => read_tsc_counter(),
         TIME_SOURCE_HPET => {
             let base = HPET_BASE_ADDR.load(Ordering::Acquire);
-            if base == 0 {
-                0
-            } else {
-                read_hpet_counter(base)
-            }
-        }
+            if base == 0 { 0 } else { read_hpet_counter(base) }
+        },
         _ => 0,
     }
 }
 
-pub fn counter_frequency() -> usize {
-    *TIME_SRC_FQ
-}
+pub fn counter_frequency() -> usize { *TIME_SRC_FQ }
 
-pub fn ns_to_ticks(ns: usize) -> usize {
-    ((ns as u128 * counter_frequency() as u128) / 1_000_000_000) as usize
-}
+pub fn ns_to_ticks(ns: usize) -> usize { ((ns as u128 * counter_frequency() as u128) / 1_000_000_000) as usize }
 
-pub fn arm_relative_ns(ns: usize) {
-    arm_relative_ticks(ns_to_ticks(ns));
-}
+pub fn arm_relative_ns(ns: usize) { arm_relative_ticks(ns_to_ticks(ns)); }
 
 pub fn arm_relative_ticks(ticks: usize) {
     if USE_TSC_DEADLINE.load(Ordering::Acquire) {
@@ -209,6 +198,4 @@ pub fn arm_relative_ticks(ticks: usize) {
     arm_local_timer_oneshot(lapic_ticks as u32);
 }
 
-pub fn stop() {
-    stop_local_timer();
-}
+pub fn stop() { stop_local_timer(); }

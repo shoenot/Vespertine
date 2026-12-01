@@ -1,9 +1,19 @@
-use vespertine_abi::{HandleID, Signal, SysError};
-use vsys::{sys_claim_notifications, sys_close, sys_try_take_notifications, sys_wait};
+use vespertine_abi::{
+    HandleID,
+    Signal,
+    SysError,
+};
+use vsys::{
+    sys_claim_notifications,
+    sys_close,
+    sys_try_take_notifications,
+    sys_wait,
+};
 
-use crate::{Error, env};
-
-
+use crate::{
+    Error,
+    env,
+};
 
 pub struct Notifications {
     handle: HandleID,
@@ -15,9 +25,7 @@ impl Notifications {
         Ok(Self { handle })
     }
 
-    pub fn handle(&self) -> HandleID {
-        self.handle
-    }
+    pub fn handle(&self) -> HandleID { self.handle }
 
     pub fn try_take(&self) -> Result<Option<usize>, Error> {
         match sys_try_take_notifications(self.handle) {
@@ -38,7 +46,5 @@ impl Notifications {
 }
 
 impl Drop for Notifications {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }

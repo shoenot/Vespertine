@@ -31,8 +31,10 @@ use hal::interrupts::{
     interrupts_enabled,
 };
 
-use crate::cpu::{current_core_id, current_core_mut};
-use crate::sync::IrqTicketLock;
+use crate::cpu::{
+    current_core_id,
+    current_core_mut,
+};
 use crate::sched::dispatch::{
     cancel_block_if_awoken,
     wake_thread,
@@ -42,6 +44,7 @@ use crate::sched::{
     Thread,
     ThreadState,
 };
+use crate::sync::IrqTicketLock;
 use crate::time::arm_sleep_ns;
 
 static TASK_ID_COUNTER: AtomicUsize = AtomicUsize::new(0);
@@ -91,8 +94,7 @@ fn enqueue_task(task: Arc<Task>) {
     if ptr.is_null() {
         return; // thread not registered yet
     }
-    let executor_is_local_and_blocked =
-        unsafe { (*ptr).assigned_core() == current_core_id() && (*ptr).state() == ThreadState::Blocked };
+    let executor_is_local_and_blocked = unsafe { (*ptr).assigned_core() == current_core_id() && (*ptr).state() == ThreadState::Blocked };
     wake_thread(ptr);
     if executor_is_local_and_blocked {
         // A local wake can make the executor ready while the current CPU's
@@ -118,7 +120,7 @@ fn poll_task(task: Arc<Task>) {
                     .expect("pending task had invalid state");
                 enqueue_task(task);
             }
-        }
+        },
     }
 }
 
@@ -131,7 +133,7 @@ pub fn wake_task(task: Arc<Task>) {
                     enqueue_task(task);
                     return;
                 }
-            }
+            },
             state if state == TaskState::Running as u8 => {
                 if task
                     .state
@@ -140,7 +142,7 @@ pub fn wake_task(task: Arc<Task>) {
                 {
                     return;
                 }
-            }
+            },
             _ => return,
         }
     }

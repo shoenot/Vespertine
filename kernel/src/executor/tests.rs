@@ -1,6 +1,13 @@
 use alloc::sync::Arc;
-use core::future::{Future, pending, poll_fn};
-use core::pin::{pin, Pin};
+use core::future::{
+    Future,
+    pending,
+    poll_fn,
+};
+use core::pin::{
+    Pin,
+    pin,
+};
 use core::sync::atomic::{
     AtomicBool,
     AtomicUsize,
@@ -11,11 +18,14 @@ use core::task::{
     Poll,
 };
 
-use crate::tests::support::counting_waker;
-
 use super::async_mutex::AsyncMutex;
 use super::async_sleep::run_diagnostic_tests as run_async_sleep_tests;
-use super::waiter::{TerminationToken, Terminating, interruptible_wait, wake_all};
+use super::waiter::{
+    Terminating,
+    TerminationToken,
+    interruptible_wait,
+    wake_all,
+};
 use super::{
     RUN_QUEUE,
     Task,
@@ -23,6 +33,7 @@ use super::{
     poll_task,
     wake_task,
 };
+use crate::tests::support::counting_waker;
 
 fn pop_task() -> Arc<Task> { RUN_QUEUE.lock().pop_front().expect("expected queued task") }
 
@@ -69,11 +80,7 @@ fn assert_task_requeued_once(wakes: usize) {
     assert_queue_empty();
     let polling = Arc::new(AtomicBool::new(false));
     let polls = Arc::new(AtomicUsize::new(0));
-    let task = Arc::new(Task::new(SelfWakingFuture {
-        wakes_per_poll: wakes,
-        polling,
-        polls: Arc::clone(&polls),
-    }));
+    let task = Arc::new(Task::new(SelfWakingFuture { wakes_per_poll: wakes, polling, polls: Arc::clone(&polls) }));
 
     for _ in 0..wakes {
         wake_task(task.clone());

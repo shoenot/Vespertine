@@ -1,9 +1,12 @@
-use core::sync::atomic::{AtomicUsize, Ordering};
 use alloc::sync::Arc;
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
+
 use hal::mmu::PageSize;
 
 use crate::object::invoke::InvocationError;
-
 
 #[derive(Debug)]
 pub struct PoolState {
@@ -17,19 +20,12 @@ impl PoolState {
     pub fn new(limit: usize, maximum_limit: usize, parent: Option<Arc<Self>>) -> Self {
         assert!(limit <= maximum_limit);
 
-        Self {
-            limit: AtomicUsize::new(limit),
-            maximum_limit,
-            allocated: AtomicUsize::new(0),
-            parent,
-        }
+        Self { limit: AtomicUsize::new(limit), maximum_limit, allocated: AtomicUsize::new(0), parent }
     }
 
     pub fn reserve(self: &Arc<Self>, size: usize) -> Result<PoolReservation, InvocationError> {
-        let bytes = size
-            .div_ceil(PageSize::Size4K.bytes())
-            .checked_mul(PageSize::Size4K.bytes())
-            .ok_or(InvocationError::InvalidArgument)?;
+        let bytes =
+            size.div_ceil(PageSize::Size4K.bytes()).checked_mul(PageSize::Size4K.bytes()).ok_or(InvocationError::InvalidArgument)?;
 
         self.try_allocate(bytes)?;
 
@@ -95,7 +91,5 @@ pub(crate) struct PoolReservation {
 }
 
 impl Drop for PoolReservation {
-    fn drop(&mut self) {
-        self.pool.release(self.bytes);
-    }
+    fn drop(&mut self) { self.pool.release(self.bytes); }
 }

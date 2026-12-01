@@ -1,4 +1,7 @@
-use hal::boot::{BootMemoryKind, for_each_memory_region};
+use hal::boot::{
+    BootMemoryKind,
+    for_each_memory_region,
+};
 
 use crate::memory::DIRECT_MAP_OFFSET;
 
@@ -17,12 +20,9 @@ pub struct BitmapPMM {
 impl BitmapPMM {
     pub fn init() -> Self {
         let mut highest_addr: usize = 0;
-        
+
         for_each_memory_region(|entry| {
-            if matches!(
-                entry.kind,
-                BootMemoryKind::Usable | BootMemoryKind::BootloaderReclaimable | BootMemoryKind::ExecutableAndModules
-            ) {
+            if matches!(entry.kind, BootMemoryKind::Usable | BootMemoryKind::BootloaderReclaimable | BootMemoryKind::ExecutableAndModules) {
                 let top = entry.base + entry.length;
                 if top as usize > highest_addr {
                     highest_addr = top as usize;
@@ -58,7 +58,9 @@ impl BitmapPMM {
                 let end_frame = ((entry.base + entry.length) as usize / PAGE_SIZE) as usize;
                 for frame in start_frame..end_frame {
                     let phys_frame = PhysFrame { start_addr: frame * PAGE_SIZE };
-                    if phys_frame.start_addr < 0x100000 { continue; }
+                    if phys_frame.start_addr < 0x100000 {
+                        continue;
+                    }
                     if phys_frame.start_addr >= bitmap_phys_addr && phys_frame.start_addr < bitmap_phys_addr + bitmap_size_bytes {
                         continue;
                     }

@@ -1,17 +1,17 @@
-use crate::memory::vmo::AnonymousVmo;
-use crate::memory::{ALLOCATOR, PAGE_SIZE_4K};
+use crate::klogln;
+use crate::memory::range_tree::{
+    RangeMap,
+    RangeMapError,
+};
 use crate::memory::vmm::*;
+use crate::memory::vmo::AnonymousVmo;
 use crate::memory::{
-    PageSize,
+    ALLOCATOR,
     GLOBAL_PMM,
     PAGE_SIZE_2M,
-    range_tree::{
-        RangeMap,
-        RangeMapError,
-    },
+    PAGE_SIZE_4K,
+    PageSize,
 };
-
-use crate::klogln;
 
 pub(super) fn run() {
     run_pmm_tests();
@@ -186,7 +186,14 @@ fn test_vmm_unmap_across_multiple_vmas() {
         Ok(base),
     );
     assert_eq!(
-        vmm.map_at(base + page * 2, page * 2, VmOptions::user_ro(), VmaBacking::Vmo(AnonymousVmo::new(page * 2)), 0, MapBehavior::RequireVacant),
+        vmm.map_at(
+            base + page * 2,
+            page * 2,
+            VmOptions::user_ro(),
+            VmaBacking::Vmo(AnonymousVmo::new(page * 2)),
+            0,
+            MapBehavior::RequireVacant
+        ),
         Ok(base + page * 2),
     );
 
@@ -260,14 +267,7 @@ fn test_vmm_range_edits_reject_holes() {
     let right = VmOptions::user_rx();
 
     for (addr, options) in [(base, left), (base + 2 * page, right)] {
-        vmm.map_at(
-            addr,
-            page,
-            options,
-            VmaBacking::Vmo(AnonymousVmo::new(page)),
-            0,
-            MapBehavior::RequireVacant,
-        ).unwrap();
+        vmm.map_at(addr, page, options, VmaBacking::Vmo(AnonymousVmo::new(page)), 0, MapBehavior::RequireVacant).unwrap();
     }
 
     let before = vmm.accounting().snapshot();
@@ -293,7 +293,6 @@ fn test_vmm_range_edits_reject_holes() {
 }
 
 fn test_vmm_transaction_stress() {
-
     let mut vmm = VirtMemManager::new(&ALLOCATOR);
     let page = PAGE_SIZE_4K;
     let huge = PAGE_SIZE_2M;
@@ -302,8 +301,7 @@ fn test_vmm_transaction_stress() {
     let before = vmm.accounting().snapshot();
 
     // reserve 10mb
-    let base = vmm.reserve(size_10m, VmOptions::user_rw(), VmaBacking::Reserved)
-        .expect("Failed to reserve 10MB");
+    let base = vmm.reserve(size_10m, VmOptions::user_rw(), VmaBacking::Reserved).expect("Failed to reserve 10MB");
 
     // map 2mb exactly in the center
     assert_eq!(
@@ -312,22 +310,13 @@ fn test_vmm_transaction_stress() {
     );
 
     // protect exactly 4k inside that 2mb chunk to ro
-    assert_eq!(
-        vmm.protect_range(base + huge * 2 + page, page, VmOptions::user_ro().permissions),
-        Ok(())
-    );
+    assert_eq!(vmm.protect_range(base + huge * 2 + page, page, VmOptions::user_ro().permissions), Ok(()));
 
     // protect the entire 10mb block back to read-write
-    assert_eq!(
-        vmm.protect_range(base, size_10m, VmOptions::user_rw().permissions),
-        Ok(())
-    );
+    assert_eq!(vmm.protect_range(base, size_10m, VmOptions::user_rw().permissions), Ok(()));
 
     // unmap everything
-    assert_eq!(
-        vmm.unmap_range(base, size_10m),
-        Ok(())
-    );
+    assert_eq!(vmm.unmap_range(base, size_10m), Ok(()));
 
     assert!(vmm.validate());
 
@@ -338,6 +327,7 @@ fn test_vmm_transaction_stress() {
 
 fn test_owned_anonymous_mappings() {
     use alloc::sync::Arc;
+
     use crate::memory::vmo::AnonymousVmo;
 
     const USER_NOT_PRESENT: usize = 0x4;
@@ -352,26 +342,12 @@ fn test_owned_anonymous_mappings() {
     let weak = Arc::downgrade(&frame);
 
     for va in [left, right] {
-        assert_eq!(
-            vmm.map_at(
-                va,
-                page,
-                VmOptions::user_rw(),
-                VmaBacking::Vmo(vmo.clone()),
-                0,
-                MapBehavior::RequireVacant,
-            ),
-            Ok(va),
-        );
+        assert_eq!(vmm.map_at(va, page, VmOptions::user_rw(), VmaBacking::Vmo(vmo.clone()), 0, MapBehavior::RequireVacant,), Ok(va),);
     }
 
     let check = |vmm: &VirtMemManager, refs, resident| {
         assert_eq!(Arc::strong_count(&frame), refs, "frame reference count");
-        assert_eq!(
-            vmm.accounting().snapshot().resident_bytes,
-            resident,
-            "resident mapping bytes",
-        );
+        assert_eq!(vmm.accounting().snapshot().resident_bytes, resident, "resident mapping bytes",);
     };
 
     check(&vmm, 2, 0);

@@ -1,9 +1,17 @@
-use core::{ptr, slice};
+use core::{
+    ptr,
+    slice,
+};
 
+use super::structs::{
+    DiskDirHeader,
+    DiskInode,
+};
+use super::{
+    Ext2Error,
+    Ext2FileSystem,
+};
 use crate::memory::PhysBuffer;
-
-use super::structs::{DiskDirHeader, DiskInode};
-use super::{Ext2Error, Ext2FileSystem};
 
 const INDEXED_DIRECTORY: u32 = 0x0000_1000;
 
@@ -32,10 +40,7 @@ impl Ext2FileSystem {
 
     /// On a match, the caller's buffer still contains the matching block.
     pub(super) async fn walk_directory<T>(
-        &self,
-        inode: &DiskInode,
-        buffer: &PhysBuffer,
-        mut visit: impl FnMut(DirectoryRecord<'_>) -> Result<Option<T>, Ext2Error> + Send,
+        &self, inode: &DiskInode, buffer: &PhysBuffer, mut visit: impl FnMut(DirectoryRecord<'_>) -> Result<Option<T>, Ext2Error> + Send,
     ) -> Result<Option<(u32, T)>, Ext2Error> {
         const HEADER_SIZE: usize = size_of::<DiskDirHeader>();
 
@@ -59,9 +64,7 @@ impl Ext2FileSystem {
                 let header = unsafe { ptr::read(record.as_ptr().cast::<DiskDirHeader>()) };
                 let length = header.record_length as usize;
                 let name_end = HEADER_SIZE + header.name_length as usize;
-                if length % 4 != 0 || length > record.len() || name_end > length
-                    || (!self.directory_file_types && header.file_type != 0)
-                {
+                if length % 4 != 0 || length > record.len() || name_end > length || (!self.directory_file_types && header.file_type != 0) {
                     return Err(Ext2Error::InvalidMetadata);
                 }
 
@@ -78,10 +81,12 @@ impl Ext2FileSystem {
 
     pub async fn lookup_in_dir(&self, inode: &DiskInode, name: &str) -> Result<Option<u32>, Ext2Error> {
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
-        let entry = self.walk_directory(inode, &buffer, |record| {
-            let inode = record.header.inode;
-            Ok((inode != 0 && record.name == name.as_bytes()).then_some(inode))
-        }).await?;
+        let entry = self
+            .walk_directory(inode, &buffer, |record| {
+                let inode = record.header.inode;
+                Ok((inode != 0 && record.name == name.as_bytes()).then_some(inode))
+            })
+            .await?;
         Ok(entry.map(|(_, inode)| inode))
     }
 }

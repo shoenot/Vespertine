@@ -4,9 +4,8 @@ use core::task::{
     Poll,
 };
 
-use crate::tests::support::counting_waker;
-
 use super::AsyncSleep;
+use crate::tests::support::counting_waker;
 use crate::time::callout::{
     TimerRegistration,
     dispatch_timer,

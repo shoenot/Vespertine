@@ -1,6 +1,6 @@
 pub mod alloc;
-pub mod trap;
 pub mod extable;
+pub mod trap;
 
 use crate::interrupts::alloc::{
     ArchMsiFns,
@@ -18,9 +18,5 @@ fn arch_free_vector(vector: u8) {
 
 pub fn init() {
     hal::interrupts::init(trap::dispatch);
-    init_arch(ArchMsiFns {
-        program_msi: arch_program_msi,
-        free_vector: arch_free_vector,
-        register_irq_entry: trap::register_irq_entry,
-    });
+    init_arch(ArchMsiFns { program_msi: arch_program_msi, free_vector: arch_free_vector, register_irq_entry: trap::register_irq_entry });
 }

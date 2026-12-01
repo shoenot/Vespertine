@@ -60,13 +60,13 @@ impl<'a> Path<'a> {
         let mut last = None;
         for component in self.components() {
             match component {
-                Component::Root | Component::Current => {}
+                Component::Root | Component::Current => {},
                 Component::Parent => {
                     last = None;
-                }
+                },
                 Component::Normal(name) => {
                     last = Some(name);
-                }
+                },
             }
         }
         last
@@ -196,18 +196,18 @@ impl PathBuf {
                 Component::Root => {
                     absolute = true;
                     stack.clear();
-                }
-                Component::Current => {}
+                },
+                Component::Current => {},
                 Component::Parent => {
                     if !stack.is_empty() {
                         stack.pop();
                     } else if !absolute {
                         stack.push("..".to_string());
                     }
-                }
+                },
                 Component::Normal(name) => {
                     stack.push(name.to_string());
-                }
+                },
             }
         }
 
@@ -270,17 +270,17 @@ impl PathBuf {
 
         for component in path.components() {
             match component {
-                Component::Root | Component::Current => {}
+                Component::Root | Component::Current => {},
                 Component::Parent => {
                     if !components.is_empty() {
                         components.pop();
                     } else if !absolute {
                         components.push("..".to_string());
                     }
-                }
+                },
                 Component::Normal(name) => {
                     components.push(name.to_string());
-                }
+                },
             }
         }
 
@@ -382,18 +382,18 @@ fn normalized_parts(path: &Path<'_>) -> (bool, Vec<String>) {
             Component::Root => {
                 absolute = true;
                 components.clear();
-            }
-            Component::Current => {}
+            },
+            Component::Current => {},
             Component::Parent => {
                 if !components.is_empty() {
                     components.pop();
                 } else if !absolute {
                     components.push("..".to_string());
                 }
-            }
+            },
             Component::Normal(name) => {
                 components.push(name.to_string());
-            }
+            },
         }
     }
 

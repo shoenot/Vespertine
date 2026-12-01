@@ -6,22 +6,31 @@ extern crate alloc;
 mod error;
 mod lexer;
 mod parser;
+mod render;
 mod runtime;
 mod sys;
 
 use error::ShellError;
 use vespertine_abi::app::termios::*;
-use vliner::{LineState, Redraw};
+use vliner::{
+    LineState,
+    Redraw,
+};
 use vstd::auth::AuthClient;
-use vstd::{HandleReader, HandleWriter, Process, prelude::*};
+use vstd::prelude::*;
 use vstd::term::*;
+use vstd::{
+    HandleReader,
+    HandleWriter,
+    Process,
+};
 
 use crate::runtime::ShellRuntime;
 use crate::sys::ShellResult;
 use crate::sys::foreground::Foreground;
 
 fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
-    let user= Process::info_from_handle(env::self_handle())?.user;
+    let user = Process::info_from_handle(env::self_handle())?.user;
     let account = AuthClient::connect()?.lookup_id(user)?;
     let home = account.home();
     runtime.context.change_dir(Path::new(&home).to_path_buf())
@@ -42,11 +51,10 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), ShellError> {
     loop {
         disable_signals().map_err(|_| ShellError::TerminalError)?;
         let prompt = runtime.prompt();
-        let Some(line) = read_prompt(&mut editor, &input, &output, &prompt)
-            .map_err(|e| {
-                println!("dusk: {e}");
-                ShellError::TerminalError
-            })? 
+        let Some(line) = read_prompt(&mut editor, &input, &output, &prompt).map_err(|e| {
+            println!("dusk: {e}");
+            ShellError::TerminalError
+        })?
         else {
             break;
         };
@@ -67,12 +75,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), ShellError> {
     Ok(())
 }
 
-fn read_prompt(
-    editor: &mut LineState,
-    input: &HandleReader,
-    output: &HandleWriter,
-    prompt: &str,
-) -> Result<Option<String>, Error> {
+fn read_prompt(editor: &mut LineState, input: &HandleReader, output: &HandleWriter, prompt: &str) -> Result<Option<String>, Error> {
     let saved = get_terminfo()?;
     let mut mode = saved;
     mode.c_lflag &= !(ICANON | ECHO | ECHONL);
@@ -95,10 +98,7 @@ fn read_prompt(
 }
 
 fn read_prompt_in_edit_mode(
-    editor: &mut LineState,
-    input: &HandleReader,
-    output: &HandleWriter,
-    prompt: &str,
+    editor: &mut LineState, input: &HandleReader, output: &HandleWriter, prompt: &str,
 ) -> Result<Option<String>, Error> {
     // the reply confirms terminal processed the earlier mode change
     let (rows, cols) = get_termsize()?;
@@ -107,9 +107,7 @@ fn read_prompt_in_edit_mode(
     output.write_all(b"\x1b[N")?;
     redraw.paint(output, prompt, &[], 0, rows, cols)?;
 
-    let command = editor.read_line(input, |text, cursor| {
-        redraw.paint(output, prompt, text, cursor, rows, cols)
-    })?;
+    let command = editor.read_line(input, |text, cursor| redraw.paint(output, prompt, text, cursor, rows, cols))?;
 
     if command.is_some() {
         output.write_all(b"\r\n")?;

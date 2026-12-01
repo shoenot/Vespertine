@@ -4,6 +4,3 @@ id = "core.vespertine.dt"
 
 [entrypoints.main]
 binary = "dt"
-input = "any"
-modes = ["typed"]
-default = "typed"

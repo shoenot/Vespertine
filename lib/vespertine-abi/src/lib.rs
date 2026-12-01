@@ -2,6 +2,7 @@
 #![no_main]
 pub mod app;
 pub mod op;
+pub mod packet;
 pub mod protocol;
 pub mod tag;
 pub mod typed;
@@ -36,7 +37,7 @@ pub use syscall::SysError;
 pub mod key;
 
 mod log;
-pub use log::LogLevel;
+pub use log::*;
 
 mod io;
 pub use io::IoCompletion;

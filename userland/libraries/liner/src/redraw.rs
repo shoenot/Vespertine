@@ -1,9 +1,12 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::fmt::Write as _;
 
-use alloc::{string::String, vec::Vec};
-use alloc::vec;
-use vstd::Error;
-use vstd::Write;
+use vstd::{
+    Error,
+    Write,
+};
 
 struct Frame {
     rows: Vec<String>,
@@ -55,8 +58,7 @@ fn layout(prompt: &str, text: &[char], cursor: usize, width: usize) -> Frame {
     let mut caret = (0, 0);
     let mut row_colors = Colors::default();
     let prompt_len = prompt_chars(prompt).count();
-    let glyphs = prompt_chars(prompt)
-        .chain(text.iter().copied().map(|ch| (ch, Colors::default())));
+    let glyphs = prompt_chars(prompt).chain(text.iter().copied().map(|ch| (ch, Colors::default())));
 
     for (i, (ch, colors)) in glyphs.enumerate() {
         if ch != '\n' && col == width {
@@ -105,13 +107,7 @@ pub struct Redraw {
 
 impl Redraw {
     pub fn paint(
-        &mut self,
-        out: &impl Write,
-        prompt: &str,
-        text: &[char],
-        cursor: usize,
-        rows: usize,
-        cols: usize,
+        &mut self, out: &impl Write<Error = Error>, prompt: &str, text: &[char], cursor: usize, rows: usize, cols: usize,
     ) -> Result<(), Error> {
         if rows == 0 || cols < 2 || cursor > text.len() {
             return Err(Error::invalid_argument("invalid editor geometry".into()));

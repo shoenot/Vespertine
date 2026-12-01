@@ -1,277 +1,189 @@
-use vespertine_abi::FileStat;
-use vespertine_abi::typed::{
-    DATETIME_HAS_OFFSET,
-    DateTimeValue,
-    FileSizeValue,
-    ValueType,
-};
 use vcli::args::{
     Command,
     Opt,
+};
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
+use vespertine_abi::typed::{
+    DATETIME_HAS_OFFSET,
+    DateTimeValue,
+};
+use vespertine_abi::{
+    FileStat,
+    ObjectType,
 };
 use vstd::fs::{
     EntryKind,
     stat,
 };
+use vstd::packet::record::{
+    DATETIME,
+    Field,
+    NUMBER,
+    TEXT,
+};
+use vstd::packet::{
+    PacketOutput,
+    RecordDescriptor,
+    RecordRows,
+};
 use vstd::prelude::*;
-use vstd::typed::{RecordStream, write_help};
 
+const HELP_OPTION: Opt = Opt::flag("help", Some('h'), Some("help"));
 
-const NS_DIR_ENTRY_SCHEMA: u64 = 1;
+const ENTRY: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.ns.Entry",
+    version: 1,
+    fields: &[
+        ("name", TEXT),
+        ("kind", TEXT),
+        ("size_bytes", NUMBER),
+        ("block_size", NUMBER),
+        ("blocks", NUMBER),
+        ("owner", NUMBER),
+        ("mode", NUMBER),
+        ("changed", DATETIME),
+        ("modified", DATETIME),
+    ],
+};
 
-pub fn list(args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns list [flags] <path>";
-    const LIST_OPTIONS: &[Opt] = &[
-        Opt::flag("all", Some('a'), None), 
-        Opt::flag("help", Some('h'), Some("help"))
-    ];
-    let matches = Command::new("list")
-        .options(LIST_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
+pub fn list(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+    const USAGE: &str = "usage: ns list [-a] [path]";
+    const OPTIONS: &[Opt] = &[Opt::flag("all", Some('a'), None), HELP_OPTION];
 
+    let matches = Command::new("list").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
-        return write_help(USAGE);
+        return out.emit_text(USAGE);
     }
-
     if matches.positional_count() > 1 {
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    let dir_path = if let Some(path) = matches.positional(0) { Path::new(path) } else { Path::new(".") };
+    let path = Path::new(matches.positional(0).unwrap_or("."));
+    let dir = Dir::open(&path)?;
+    let entries = dir.list().map_err(|e| e.context(format_args!("cannot list '{}'", path.as_str())))?;
+    let mut rows = out.records(ENTRY)?;
 
-    let dir = Dir::open(&dir_path)?;
-
-    let mut out = RecordStream::typed_default_out(
-        NS_DIR_ENTRY_SCHEMA,
-        &[
-            ("name", ValueType::String),
-            ("kind", ValueType::String),
-            ("size", ValueType::FileSize),
-            ("owner", ValueType::Integer),
-            ("mode", ValueType::Integer),
-            ("created", ValueType::DateTime),
-            ("modified", ValueType::DateTime),
-        ],
-        &["name"],
-    )?;
-    out.list_intent()?;
-    out.table(&["name", "kind", "size", "owner", "mode", "created", "modified"])?;
-
-    let dir_iter = dir.list()
-        .map_err(|e| e.context(format_args!("cannot list '{}'", dir_path.as_str())))?;
-
-    for entry in dir_iter {
-        let entry = entry.map_err(|error| {
-            error.context(format_args!("listing '{}'", dir_path.as_str()))
-        })?;
-
-        if entry.name == "lost+found" {
+    for entry in entries {
+        let entry = entry.map_err(|e| e.context(format_args!("listing '{}'", path.as_str())))?;
+        if entry.name == "lost+found" || (entry.name.starts_with('.') && !matches.flag("all")) {
             continue;
         }
 
-        if entry.name.starts_with('.') {
-            if !matches.flag("all") {
-                continue;
-            }
-        }
-
-        let kind_str = match entry.kind {
+        let kind = match entry.kind {
             EntryKind::File => "File",
             EntryKind::Directory => "Directory",
             EntryKind::Object => "Object",
         };
 
-        let entry_path = PathBuf::from(dir_path.as_str()).join(&Path::new(entry.name.as_str()));
-        let stat = match stat(&entry_path.as_path()) {
-            Ok(res) => res,
-            Err(_) => FileStat::zeroed(),
-        };
+        let entry_path = PathBuf::from(path.as_str()).join(&Path::new(&entry.name));
+        let info = stat(&entry_path.as_path()).unwrap_or_else(|_| FileStat::zeroed());
 
-        out.row_values(&[
-            TypedValue::String(entry.name),
-            TypedValue::String(String::from(kind_str)),
-            TypedValue::FileSize(FileSizeValue {
-                bytes: stat.size as i128,
-                block_size: stat.block_size as u64,
-                blocks: stat.blocks as i128,
-                flags: 0,
-                reserved: 0,
-            }),
-            TypedValue::Integer(stat.user as i128),
-            TypedValue::Integer(stat.mode as i128),
-            TypedValue::DateTime(DateTimeValue {
-                unix_seconds: stat.ctime_sec,
-                nanos: stat.ctime_nsec as u32,
-                offset_minutes: 0,
-                flags: DATETIME_HAS_OFFSET,
-                calendar: 0,
-                reserved: 0,
-            }),
-            TypedValue::DateTime(DateTimeValue {
-                unix_seconds: stat.mtime_sec,
-                nanos: stat.mtime_nsec as u32,
-                offset_minutes: 0,
-                flags: DATETIME_HAS_OFFSET,
-                calendar: 0,
-                reserved: 0,
-            }),
-        ])?;
+        emit_entry(&mut rows, &entry.name, kind, &info, true)?;
     }
-    out.finish()?;
 
     Ok(())
 }
 
-pub fn ns_stat(args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns stat [flags] <path>";
-    const STAT_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
+pub fn ns_stat(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+    const USAGE: &str = "usage: ns stat <path>";
+    const OPTIONS: &[Opt] = &[HELP_OPTION];
 
-    let matches = Command::new("stat")
-        .options(STAT_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
-
+    let matches = Command::new("stat").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
-        return write_help(USAGE);
+        return out.emit_text(USAGE);
     }
-
-    if matches.positional_count() == 0 {
+    let [name] = matches.positionals() else {
         return Err(Error::invalid_argument(USAGE.into()));
-    }
-
-    if matches.positional_count() > 1 {
-        return write_help(USAGE);
-    }
-
-    let stat_path = Path::new(matches.positionals()[0]);
-    let stat_info = stat(&stat_path)?;
-
-    let mut out = RecordStream::typed_default_out(
-        NS_DIR_ENTRY_SCHEMA,
-        &[
-            ("name", ValueType::String),
-            ("kind", ValueType::String),
-            ("size", ValueType::FileSize),
-            ("owner", ValueType::Integer),
-            ("mode", ValueType::Integer),
-            ("created", ValueType::DateTime),
-            ("modified", ValueType::DateTime),
-        ],
-        &["name"],
-    )?;
-
-    out.table(&["kind", "size", "owner", "mode", "created", "modified"])?;
-
-    let kind_str = match stat_info.object_type {
-        0 => "File",
-        1 => "Directory",
-        2 => "Object",
-        _ => "",
     };
 
-    out.row_values(&[
-        TypedValue::String(String::from(kind_str)),
-        TypedValue::FileSize(FileSizeValue {
-            bytes: stat_info.size as i128,
-            block_size: stat_info.block_size as u64,
-            blocks: stat_info.blocks as i128,
-            flags: 0,
-            reserved: 0,
-        }),
-        TypedValue::Integer(stat_info.user as i128),
-        TypedValue::Integer(stat_info.mode as i128),
-        TypedValue::DateTime(DateTimeValue {
-            unix_seconds: stat_info.ctime_sec,
-            nanos: stat_info.ctime_nsec as u32,
-            offset_minutes: 0,
-            flags: DATETIME_HAS_OFFSET,
-            calendar: 0,
-            reserved: 0,
-        }),
-        TypedValue::DateTime(DateTimeValue {
-            unix_seconds: stat_info.mtime_sec,
-            nanos: stat_info.mtime_nsec as u32,
-            offset_minutes: 0,
-            flags: DATETIME_HAS_OFFSET,
-            calendar: 0,
-            reserved: 0,
-        }),
-    ])?;
+    let info = stat(&Path::new(name))?;
+    let kind = match info.object_type {
+        value if value == ObjectType::File as u32 => "File",
+        value if value == ObjectType::Directory as u32 => "Directory",
+        value if value == ObjectType::Other as u32 => "Object",
+        _ => "Unknown",
+    };
 
-    out.finish()?;
-
-    Ok(())
+    emit_entry(&mut out.records(ENTRY)?, name, kind, &info, false)
 }
 
-pub fn mkdir(args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns mkdir [flags] <path>";
-    const MKDIR_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
+fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &FileStat, compact: bool) -> Result<(), Error> {
+    rows.row(
+        &[
+            Field::Text(name),
+            Field::Text(kind),
+            Field::Number(info.size),
+            Field::Number(u64::from(info.block_size)),
+            Field::Number(info.blocks),
+            Field::Number(u64::from(info.user)),
+            Field::Number(u64::from(info.mode)),
+            Field::DateTime(timestamp(info.ctime_sec, info.ctime_nsec)?),
+            Field::DateTime(timestamp(info.mtime_sec, info.mtime_nsec)?),
+        ],
+        || compact.then(|| format!("{name:?}")),
+    )
+}
 
-    let matches = Command::new("mkdir")
-        .options(MKDIR_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
+fn timestamp(unix_seconds: i64, nanos: i64) -> Result<DateTimeValue, Error> {
+    let nanos = u32::try_from(nanos)
+        .ok()
+        .filter(|&nanos| nanos < 1_000_000_000)
+        .ok_or_else(|| Error::invalid_encoding("invalid file timestamp".into()))?;
 
+    Ok(DateTimeValue { unix_seconds, nanos, offset_minutes: 0, flags: DATETIME_HAS_OFFSET, calendar: 0, reserved: 0 })
+}
+
+pub fn mkdir(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+    const USAGE: &str = "usage: ns mkdir [--help] <path>...";
+    const OPTIONS: &[Opt] = &[HELP_OPTION];
+
+    let matches = Command::new("mkdir").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
-        return write_help(USAGE);
+        return out.emit_text(USAGE);
     }
-
-    if matches.positional_count() == 0 {
+    if matches.positionals().is_empty() {
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    for name in matches.positionals().iter() {
-        Dir::create_dir(&Path::new(name))?;
+    for &path in matches.positionals() {
+        Dir::create_dir(&Path::new(path))?;
     }
-
     Ok(())
 }
 
-pub fn touch(args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns touch [--help] <file>";
-    const HELP_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
+pub fn touch(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+    const USAGE: &str = "usage: ns touch [--help] <file>...";
+    const OPTIONS: &[Opt] = &[HELP_OPTION];
 
-    let matches = Command::new("touch")
-        .options(HELP_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
-
+    let matches = Command::new("touch").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
-        return write_help(USAGE);
+        return out.emit_text(USAGE);
     }
-
-    if matches.positional_count() == 0 {
+    if matches.positionals().is_empty() {
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    for name in matches.positionals().iter() {
-        File::create(&Path::new(name))?;
+    for &path in matches.positionals() {
+        File::create(&Path::new(path))?;
     }
-
     Ok(())
 }
 
-pub fn delete(args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns touch [flags] <path>";
-    const DELETE_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
+pub fn delete(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+    const USAGE: &str = "usage: ns delete [--help] <path>...";
+    const OPTIONS: &[Opt] = &[HELP_OPTION];
 
-    let matches = Command::new("delete")
-        .options(DELETE_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
-
+    let matches = Command::new("delete").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
-        return write_help(USAGE);
+        return out.emit_text(USAGE);
     }
-
-    if matches.positional_count() == 0 {
+    if matches.positionals().is_empty() {
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    for name in matches.positionals().iter() {
-        Dir::remove(&Path::new(name))?;
+    for &path in matches.positionals() {
+        Dir::remove(&Path::new(path))?;
     }
-
     Ok(())
 }

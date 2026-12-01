@@ -11,6 +11,7 @@ applications = [
     "core.vespertine.sys",
     "core.vespertine.table",
     "core.vespertine.vtest",
+    "core.vespertine.ctest",
     "os.vespertine.dusk",
     "os.vespertine.gloam",
     "ports.0xAether.cowsay",

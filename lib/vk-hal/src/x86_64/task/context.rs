@@ -1,28 +1,34 @@
 extern crate alloc;
-use alloc::alloc::alloc;
-use alloc::alloc::dealloc;
-use core::alloc::{Layout, LayoutError};
-use core::ptr::copy_nonoverlapping;
-use core::ptr::null_mut;
+use alloc::alloc::{
+    alloc,
+    dealloc,
+};
+use core::alloc::{
+    Layout,
+    LayoutError,
+};
+use core::ptr::{
+    copy_nonoverlapping,
+    null_mut,
+};
 use core::sync::atomic::Ordering;
 
-use crate::x86_64::cpu::BootAllocFn;
-use crate::x86_64::fpu::{
-    CLEAN_LEGACY_FPU_CXT,
-    CLEAN_FPU_CXT,
-    FPU_CXT_SIZE,
-    LegacyXtCxt,
-    USE_XSAVE,
-    FpuError,
-    gen_avx_dummy_fpu,
-    use_xsave,
-};
-
 use crate::x86_64::cpu::{
+    BootAllocFn,
     KERNEL_CS,
     KERNEL_SS,
     USER_CS,
     USER_SS,
+};
+use crate::x86_64::fpu::{
+    CLEAN_FPU_CXT,
+    CLEAN_LEGACY_FPU_CXT,
+    FPU_CXT_SIZE,
+    FpuError,
+    LegacyXtCxt,
+    USE_XSAVE,
+    gen_avx_dummy_fpu,
+    use_xsave,
 };
 
 #[derive(Debug)]
@@ -33,15 +39,11 @@ pub enum ContextError {
 }
 
 impl From<FpuError> for ContextError {
-    fn from(_: FpuError) -> Self {
-        Self::ExtendedContext
-    }
+    fn from(_: FpuError) -> Self { Self::ExtendedContext }
 }
 
 impl From<LayoutError> for ContextError {
-    fn from(error: LayoutError) -> Self {
-        Self::Layout(error)
-    }
+    fn from(error: LayoutError) -> Self { Self::Layout(error) }
 }
 
 #[repr(C, align(16))]
@@ -161,14 +163,7 @@ pub fn user_thread_entry_stack_pointer(stack_top: usize) -> usize {
     stack_top - 8
 }
 
-fn init_stack_context(
-    entry_point: usize,
-    arg: usize,
-    stack_base: usize,
-    stack_size: usize,
-    is_user: bool,
-    user_stack_top: usize,
-) -> usize {
+fn init_stack_context(entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, is_user: bool, user_stack_top: usize) -> usize {
     let stack_top = stack_base + stack_size;
     let context_addr = stack_top - size_of::<ThreadContext>();
     let context_addr = context_addr & !0xF;
@@ -193,8 +188,7 @@ fn init_stack_context(
 }
 
 pub fn init_thread_stack(
-    entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, is_user: bool,
-    user_stack_top: usize,
+    entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, is_user: bool, user_stack_top: usize,
 ) -> Result<(usize, *mut u8), ContextError> {
     let fpu_size = FPU_CXT_SIZE.load(Ordering::Relaxed);
 
@@ -210,24 +204,18 @@ pub fn init_thread_stack(
 
         let def = CLEAN_LEGACY_FPU_CXT.lock();
         let default_fpu_ref = def.as_ref().expect("Clean FPU not initialized");
-        unsafe { copy_nonoverlapping(default_fpu_ref as *const LegacyXtCxt, fpu_ptr as *mut
-        LegacyXtCxt, 1) };
+        unsafe { copy_nonoverlapping(default_fpu_ref as *const LegacyXtCxt, fpu_ptr as *mut LegacyXtCxt, 1) };
 
         fpu_ptr
     };
 
-    let switch_addr = init_stack_context(entry_point, arg, stack_base, stack_size, is_user,
-    user_stack_top);
+    let switch_addr = init_stack_context(entry_point, arg, stack_base, stack_size, is_user, user_stack_top);
 
     Ok((switch_addr, fpu_ptr))
 }
 
 pub fn init_bootstrap_thread_stack(
-    entry_point: usize,
-    arg: usize,
-    stack_base: usize,
-    stack_size: usize,
-    alloc: BootAllocFn,
+    entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, alloc: BootAllocFn,
 ) -> (usize, *mut u8) {
     let extended_context = allocate_bootstrap_extended_context(alloc);
     let switch_addr = init_stack_context(entry_point, arg, stack_base, stack_size, false, 0);
@@ -250,42 +238,33 @@ pub fn allocate_bootstrap_extended_context(alloc: BootAllocFn) -> *mut u8 {
 }
 
 pub unsafe fn deallocate_extended_context(extended_context: *mut u8) -> Result<(), ContextError> {
-    if extended_context.is_null() { return Ok(()); }
+    if extended_context.is_null() {
+        return Ok(());
+    }
     let size = FPU_CXT_SIZE.load(Ordering::Relaxed);
     let align = if USE_XSAVE.load(Ordering::Relaxed) { 64 } else { 16 };
     let layout = Layout::from_size_align(size, align)?;
-    unsafe { dealloc(extended_context, layout); }
+    unsafe {
+        dealloc(extended_context, layout);
+    }
     Ok(())
 }
 
-
 unsafe extern "sysv64" {
     fn switch_threads_avx(
-        old_stack_ptr: *mut usize, 
-        new_stack_ptr: usize, 
-        old_extended_context: *mut u8, 
-        new_extended_context: *const u8,
-        tail: Option<extern "sysv64" fn(*mut ())>,
-        tail_arg: *mut (),
+        old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
+        tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
     );
 
     fn switch_threads_legacy(
-        old_stack_ptr: *mut usize, 
-        new_stack_ptr: usize, 
-        old_extended_context: *mut u8, 
-        new_extended_context: *const u8,
-        tail: Option<extern "sysv64" fn(*mut ())>,
-        tail_arg: *mut (),
+        old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
+        tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
     );
 }
 
 pub unsafe fn switch_threads(
-    old_stack_ptr: *mut usize,
-    new_stack_ptr: usize,
-    old_extended_context: *mut u8,
-    new_extended_context: *const u8,
-    tail: Option<extern "sysv64" fn(*mut ())>,
-    tail_arg: *mut (),
+    old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
+    tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
 ) {
     unsafe {
         if use_xsave() {
@@ -302,27 +281,13 @@ pub unsafe fn switch_from_bootstrap(new_stack_ptr: usize, new_extended_context: 
     if use_xsave() {
         let dummy_fpu_ptr = gen_avx_dummy_fpu()?;
         unsafe {
-            switch_threads_avx(
-                &mut dummy_stack_ptr as *mut usize,
-                new_stack_ptr,
-                dummy_fpu_ptr,
-                new_extended_context,
-                None,
-                null_mut(),
-            );
+            switch_threads_avx(&mut dummy_stack_ptr as *mut usize, new_stack_ptr, dummy_fpu_ptr, new_extended_context, None, null_mut());
         }
     } else {
         let mut dummy_fpu = LegacyXtCxt::new();
         unsafe {
             let dummy_fpu_ptr = &mut dummy_fpu as *mut LegacyXtCxt as *mut u8;
-            switch_threads_legacy(
-                &mut dummy_stack_ptr as *mut usize,
-                new_stack_ptr,
-                dummy_fpu_ptr,
-                new_extended_context,
-                None,
-                null_mut(),
-            );
+            switch_threads_legacy(&mut dummy_stack_ptr as *mut usize, new_stack_ptr, dummy_fpu_ptr, new_extended_context, None, null_mut());
         }
     }
     Ok(())

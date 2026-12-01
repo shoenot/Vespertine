@@ -6,14 +6,16 @@ use vstd::prelude::*;
 
 mod accounts;
 
-use vespertine_abi::app::auth::AUTH_STATUS_OK;
+use core::num::NonZeroU32;
+
+use vespertine_abi::UserID;
+use vespertine_abi::app::auth::*;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;
-use vsys::sys_close;
 use vrt::thread as rt_thread;
 use vstd::auth::{
-    AuthRequest,
-    recv_auth_request,
-    send_account_response,
+    ACCOUNT_RECORD,
+    AccountInfo,
+    MAX_USER_NAME,
     status_from_error,
 };
 use vstd::fs::{
@@ -21,8 +23,17 @@ use vstd::fs::{
     resolve,
 };
 use vstd::log::SystemLog;
+use vstd::packet::record::decode_text;
+use vstd::packet::{
+    ReplyWriter,
+    Request,
+    ServicePacketReader,
+    decode_request,
+    decode_u64_value,
+};
 use vstd::portal::PortalFactory;
 use vstd::proc::Waiter;
+use vsys::sys_close;
 
 use crate::accounts::AccountStore;
 
@@ -32,40 +43,43 @@ fn recv_auth_accept(socket: &Socket) -> Result<HandleID, Error> {
     Ok(HandleID(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize))
 }
 
-fn handle_request(socket: &Socket, request: AuthRequest, accounts: &AccountStore, log: &SystemLog) -> Result<(), Error> {
-    match request {
-        AuthRequest::DefaultUser { request_id } => match accounts.default_user().and_then(|account| account.info()) {
-            Ok(account) => send_account_response(socket, request_id, AUTH_STATUS_OK, Some(&account)),
-            Err(error) => {
-                let _ = log.write_string(format!("auth default user lookup failed: {:?}", error));
-                send_account_response(socket, request_id, status_from_error(&error), None)?;
-                Err(error)
-            }
+fn lookup(request: Request<'_>, accounts: &AccountStore) -> Result<AccountInfo, Error> {
+    let account = match request.operation {
+        AUTH_DEFAULT_USER_REQUEST if request.arguments.is_empty() => accounts.default_user()?,
+        AUTH_LOOKUP_ID_REQUEST => {
+            let id = u32::try_from(decode_u64_value(request.arguments)?)
+                .map_err(|_| Error::invalid_argument("account ID exceeds u32".into()))?;
+            accounts.by_id(UserID(id))?
         },
-        AuthRequest::LookupId { request_id, user } => {
-            let _ = log.write_string(format!("auth lookup id {} start", user.0));
-            match accounts.by_id(user).and_then(|account| account.info()) {
-                Ok(account) => {
-                    let result = send_account_response(socket, request_id, AUTH_STATUS_OK, Some(&account));
-                    let _ = log.write_string(format!("auth lookup id {} response sent", user.0));
-                    result
-                }
-                Err(error) => {
-                    let _ = log.write_string(format!("auth user id lookup failed for {}: {:?}", user.0, error));
-                    send_account_response(socket, request_id, status_from_error(&error), None)?;
-                    Err(error)
-                }
-            }
+        AUTH_LOOKUP_NAME_REQUEST => {
+            let name = decode_text(request.arguments, MAX_USER_NAME)?;
+            accounts.by_name(&name)?
+        },
+        _ => return Err(Error::invalid_argument("unknown or invalid Auth request".into())),
+    };
+
+    account.info()
+}
+
+fn serve(socket: &Socket, accounts: &AccountStore) -> Result<(), Error> {
+    let mut replies = ReplyWriter::new(socket);
+
+    let mut packets = ServicePacketReader::service();
+    while let Some(frame) = packets.read_packet(socket)? {
+        let request = decode_request(frame.as_ref())?;
+        let id = request.id;
+        match lookup(request, accounts).and_then(|account| account.encode()) {
+            Ok(value) => {
+                replies.describe(ACCOUNT_RECORD)?;
+                replies.success(id, &value)?;
+            },
+            Err(error) => {
+                let code = NonZeroU32::new(status_from_error(&error)).expect("Auth errors have a nonzero status");
+                replies.failure(id, code, &error.message)?;
+            },
         }
-        AuthRequest::LookupName { request_id, name } => match accounts.by_name(&name).and_then(|account| account.info()) {
-            Ok(account) => send_account_response(socket, request_id, AUTH_STATUS_OK, Some(&account)),
-            Err(error) => {
-                let _ = log.write_string(format!("auth user name lookup failed for {}: {:?}", name, error));
-                send_account_response(socket, request_id, status_from_error(&error), None)?;
-                Err(error)
-            }
-        },
     }
+    Ok(())
 }
 
 fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(), Error> {
@@ -73,29 +87,13 @@ fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(
         let log = SystemLog::connect();
         let socket = Socket::from_handle(handle);
 
-        loop {
-            let request = match recv_auth_request(&socket) {
-                Ok(request) => request,
-                Err(error) if error.kind == ErrorKind::EndOfStream => {
-                    break;
-                }
-                Err(error) => {
-                    let _ = log.write_string(format!("auth session failed: {:?}", error));
-                    break;
-                }
-            };
-
-            if let Err(error) = handle_request(&socket, request, &accounts, &log) {
-                if error.kind != ErrorKind::NotFound {
-                    let _ = log.write_string(format!("auth request failed: {:?}", error));
-                }
-            }
+        if let Err(error) = serve(&socket, &accounts) {
+            let _ = log.write_string(format!("auth session failed: {error:?}"));
         }
     })
     .map(|_| ())
     .map_err(Error::from)
 }
-
 fn publish_service() -> Result<Socket, Error> {
     let portal_factory = PortalFactory::request()?;
     let (portal, accept) = portal_factory.create(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
@@ -125,7 +123,7 @@ fn main() -> Result<(), Error> {
             println!("[ERROR] auth account load failed: {:?}", error);
             let _ = log.write_string(format!("auth account load failed: {:?}", error));
             return Err(error);
-        }
+        },
     };
 
     println!("[INFO] auth publishing service");
@@ -137,7 +135,7 @@ fn main() -> Result<(), Error> {
             println!("[ERROR] auth service publish failed: {:?}", error);
             let _ = log.write_string(format!("auth service publish failed: {:?}", error));
             return Err(error);
-        }
+        },
     };
 
     println!("[INFO] auth online");
@@ -154,10 +152,10 @@ fn main() -> Result<(), Error> {
                     if let Err(error) = spawn_auth_session(session, accounts.clone()) {
                         let _ = log.write_string(format!("failed to spawn auth session: {:?}", error));
                     }
-                }
+                },
                 Err(error) => {
                     let _ = log.write_string(format!("invalid auth accept message: {:?}", error));
-                }
+                },
             }
         }
         waiter.clear();

@@ -26,14 +26,14 @@ use vespertine_abi::{
     VmoOp,
 };
 use vespertine_common::slab::SlabAllocator;
-
-use crate::memory::UserPageProvider;
-use crate::mutex::Mutex;
 use vsys::{
     sys_close,
     sys_invoke,
     sys_terminate,
 };
+
+use crate::memory::UserPageProvider;
+use crate::mutex::Mutex;
 
 pub const ARENA_SIZE: usize = 1024 * 64; // pre allocate 64kb per init heap
 

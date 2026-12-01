@@ -9,7 +9,8 @@ use crate::drivers::pci::{
     pci_get_dev,
 };
 use crate::memory::{
-    DIRECT_MAP_OFFSET, PAGER, hal_map_mmio,
+    DIRECT_MAP_OFFSET,
+    hal_map_mmio,
 };
 
 #[derive(Debug)]
@@ -104,10 +105,10 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
             2 => {
                 notify_base = block_virt as *mut u8;
                 notify_off_multiplier = cap.notify_off_multiplier;
-            }
+            },
             3 => isr_cfg = block_virt as *mut u8,
             4 => device_cfg = block_virt as *mut u8,
-            _ => {}
+            _ => {},
         }
     }
 

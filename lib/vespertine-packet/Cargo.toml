@@ -1,0 +1,15 @@
+[package]
+name = "vespertine-packet"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+test = false
+bench = false
+
+[dependencies]
+vespertine-io = { workspace = true }
+vespertine-abi = { workspace = true }
+
+[lints]
+workspace = true

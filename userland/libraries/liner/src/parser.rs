@@ -22,7 +22,7 @@ pub enum Modifiers {
 }
 
 pub struct ByteDecoder {
-    state: State
+    state: State,
 }
 
 enum State {
@@ -35,9 +35,7 @@ enum State {
 }
 
 impl ByteDecoder {
-    pub fn new() -> Self {
-        Self { state: State::Ground }
-    }
+    pub fn new() -> Self { Self { state: State::Ground } }
 
     pub fn push(&mut self, byte: u8) -> Option<InputType> {
         match core::mem::replace(&mut self.state, State::Ground) {
@@ -52,7 +50,7 @@ impl ByteDecoder {
                     _ => State::Ground,
                 };
                 None
-            }
+            },
             State::Ss3 => None,
             State::Csi { mut params, len } => match byte {
                 0x40..=0x7e => Self::csi_action(&params[..len], byte),
@@ -64,7 +62,7 @@ impl ByteDecoder {
                         self.state = State::Csi { params, len: len + 1 };
                     }
                     None
-                }
+                },
                 _ => self.ground(byte),
             },
             State::DiscardCsi => match byte {
@@ -72,7 +70,7 @@ impl ByteDecoder {
                 0x20..=0x3f => {
                     self.state = State::DiscardCsi;
                     None
-                }
+                },
                 _ => self.ground(byte),
             },
             State::Utf8 { mut bytes, len } => {
@@ -87,10 +85,10 @@ impl ByteDecoder {
                     Err(err) if err.error_len().is_none() && len < bytes.len() => {
                         self.state = State::Utf8 { bytes, len };
                         None
-                    }
+                    },
                     Err(_) => None,
                 }
-            }
+            },
         }
     }
 
@@ -104,17 +102,22 @@ impl ByteDecoder {
             0x1b => {
                 self.state = State::Escape;
                 None
-            }
+            },
             0xc2..=0xf4 => {
                 self.state = State::Utf8 { bytes: [byte, 0, 0, 0], len: 1 };
                 None
-            }
+            },
             _ => None,
         }
     }
 
     fn csi_action(params: &[u8], final_byte: u8) -> Option<InputType> {
-        use Movement::{Down, Left, Right, Up};
+        use Movement::{
+            Down,
+            Left,
+            Right,
+            Up,
+        };
 
         match (params, final_byte) {
             (b"", b'A') => Some(InputType::Move(Up)),

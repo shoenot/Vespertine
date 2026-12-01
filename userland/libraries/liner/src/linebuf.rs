@@ -1,7 +1,17 @@
-use alloc::{collections::vec_deque::VecDeque, string::String, vec::Vec};
-use vstd::{Error, Read};
+use alloc::collections::vec_deque::VecDeque;
+use alloc::string::String;
+use alloc::vec::Vec;
 
-use crate::parser::{ByteDecoder, InputType, Movement};
+use vstd::{
+    Error,
+    Read,
+};
+
+use crate::parser::{
+    ByteDecoder,
+    InputType,
+    Movement,
+};
 
 pub const MAX_HISTORY: usize = 1000;
 
@@ -20,12 +30,12 @@ impl LineBuffer {
     }
 
     fn move_right(&mut self) {
-        if self.cursor < self.buf.len() { self.cursor += 1 };
+        if self.cursor < self.buf.len() {
+            self.cursor += 1
+        };
     }
 
-    fn move_left(&mut self) {
-        self.cursor = self.cursor.saturating_sub(1);
-    }
+    fn move_left(&mut self) { self.cursor = self.cursor.saturating_sub(1); }
 
     fn backspace(&mut self) {
         if self.cursor > 0 {
@@ -40,13 +50,9 @@ impl LineBuffer {
         }
     }
 
-    fn len(&self) -> usize {
-        self.buf.len()
-    }
+    fn len(&self) -> usize { self.buf.len() }
 
-    fn is_empty(&self) -> bool {
-        self.buf.len() == 0
-    }
+    fn is_empty(&self) -> bool { self.buf.len() == 0 }
 
     fn set_cursor_absolute(&mut self, pos: usize) {
         let mut cursor = pos.min(self.buf.len());
@@ -54,21 +60,13 @@ impl LineBuffer {
         self.cursor = cursor;
     }
 
-    fn set_cursor_end(&mut self) {
-        self.cursor = self.cursor.max(self.buf.len())
-    }
+    fn set_cursor_end(&mut self) { self.cursor = self.cursor.max(self.buf.len()) }
 
-    fn is_cursor_at_end(&self) -> bool {
-        self.cursor == self.buf.len()
-    }
+    fn is_cursor_at_end(&self) -> bool { self.cursor == self.buf.len() }
 
-    fn cursor_pos(&self) -> usize {
-        self.cursor
-    }
+    fn cursor_pos(&self) -> usize { self.cursor }
 
-    fn get_buffer(&self) -> Vec<char> {
-        self.buf.clone()
-    }
+    fn get_buffer(&self) -> Vec<char> { self.buf.clone() }
 
     fn set_buffer(&mut self, buf: &Vec<char>) {
         self.buf = buf.clone();
@@ -80,7 +78,7 @@ pub struct LineState {
     current: LineBuffer,
     history: VecDeque<Vec<char>>,
     history_pos: usize,
-    current_draft: LineBuffer
+    current_draft: LineBuffer,
 }
 
 impl LineState {
@@ -93,7 +91,9 @@ impl LineState {
     }
 
     fn history_up(&mut self) {
-        if self.history.len() == 0 { return };
+        if self.history.len() == 0 {
+            return;
+        };
         if !self.current.is_empty() && self.history_pos == 0 {
             self.current_draft = self.current.clone();
         }
@@ -105,7 +105,9 @@ impl LineState {
     }
 
     fn history_down(&mut self) {
-        if self.history_pos == 0 { return };
+        if self.history_pos == 0 {
+            return;
+        };
         self.history_pos = self.history_pos.saturating_sub(1);
         // current_draft starts off empty
         if self.history_pos == 0 {
@@ -142,15 +144,13 @@ impl LineState {
                 Movement::Down => self.history_down(),
                 Movement::Left => self.current.move_left(),
                 Movement::Right => self.current.move_right(),
-            }
+            },
         }
         None
     }
 
     pub fn read_line(
-        &mut self, 
-        input: &impl Read, 
-        mut redraw: impl FnMut(&[char], usize) -> Result<(), Error>
+        &mut self, input: &impl Read<Error = Error>, mut redraw: impl FnMut(&[char], usize) -> Result<(), Error>,
     ) -> Result<Option<String>, Error> {
         let mut decoder = ByteDecoder::new();
         let mut byte = [0u8; 1];

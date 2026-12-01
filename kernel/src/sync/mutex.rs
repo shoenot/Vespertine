@@ -16,12 +16,10 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::IrqTicketLock;
+use crate::sched::ThreadState;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::wait::WaitQueue;
-use crate::sched::{
-    ThreadState,
-};
+use crate::sync::IrqTicketLock;
 
 pub struct Mutex<T> {
     is_locked: AtomicBool,
@@ -66,9 +64,7 @@ impl<T> Mutex<T> {
             }
 
             let current_thread = sched.get_current_thread();
-            unsafe {
-                (*current_thread).transition(ThreadState::Running, ThreadState::Blocked).expect("mutex waiter was not running")
-            };
+            unsafe { (*current_thread).transition(ThreadState::Running, ThreadState::Blocked).expect("mutex waiter was not running") };
             wq.push(current_thread);
 
             drop(wq);

@@ -5,25 +5,25 @@ mod x86_64;
 
 #[cfg(target_arch = "x86_64")]
 pub mod cpu {
+    pub use crate::x86_64::cpu::cpuid::cpu_brand_bytes;
     pub use crate::x86_64::cpu::{
-        activate_core,
-        current_kernel_core,
-        current_logical_id,
-        current_hardware_id,
-        set_kernel_stack,
-        set_user_thread_pointer,
-        kernel_core_from_cpu_local,
-        idle,
-        halt,
-        halt_loop,
-        init_bootstrap_cpu_local,
-        init_cpu_local_with_hardware_id,
-        init_ap_state,
-        init_bsp_state,
-        cpuid::cpu_brand_bytes,
         BootAllocFn,
         CpuLocalPtr,
         KernelCorePtr,
+        activate_core,
+        current_hardware_id,
+        current_kernel_core,
+        current_logical_id,
+        halt,
+        halt_loop,
+        idle,
+        init_ap_state,
+        init_bootstrap_cpu_local,
+        init_bsp_state,
+        init_cpu_local_with_hardware_id,
+        kernel_core_from_cpu_local,
+        set_kernel_stack,
+        set_user_thread_pointer,
     };
 }
 
@@ -48,15 +48,15 @@ pub mod ipi {
 #[cfg(target_arch = "x86_64")]
 pub mod context {
     pub use crate::x86_64::task::context::{
+        ContextError,
         SyscallFrame,
-        init_bootstrap_thread_stack,
         allocate_bootstrap_extended_context,
         deallocate_extended_context,
+        init_bootstrap_thread_stack,
         init_thread_stack,
         switch_from_bootstrap,
         switch_threads,
         user_thread_entry_stack_pointer,
-        ContextError,
     };
 }
 
@@ -68,53 +68,53 @@ pub mod boot {
         BootMemoryRegion,
         check,
         direct_map_offset,
-        framebuffer,
         for_each_memory_region,
+        framebuffer,
     };
 }
 
 #[cfg(target_arch = "x86_64")]
 pub mod platform {
     pub use crate::x86_64::platform::{
+        PlatformInit,
         init,
         init_early,
-        PlatformInit,
     };
 }
 
 #[cfg(target_arch = "x86_64")]
 pub mod timer {
     pub use crate::x86_64::timer::{
+        arm_relative_ns,
+        arm_relative_ticks,
+        counter_frequency,
         init,
         init_local,
-        read_counter,
-        counter_frequency,
         ns_to_ticks,
-        arm_relative_ticks,
-        arm_relative_ns,
-        stop,
+        read_counter,
         read_rtc,
+        stop,
     };
 }
 
 #[cfg(target_arch = "x86_64")]
 pub mod interrupts {
-    pub use crate::x86_64::interrupts::{
-        init,
-        enable_interrupts,
-        disable_interrupts,
-        interrupts_enabled,
-        TrapFrame,
-        load_local,
-        RESCHEDULE_IPI_VECTOR,
-        TLB_SHOOTDOWN_IPI_VECTOR,
-        page_fault_address,
-        TIMER_VECTOR,
-    };
-    pub use crate::x86_64::apic::lapic::compose_msi_message;
     pub use crate::x86_64::apic::ioapic::{
         init_ioapic as init_platform_interrupts,
         route_isa_irq,
+    };
+    pub use crate::x86_64::apic::lapic::compose_msi_message;
+    pub use crate::x86_64::interrupts::{
+        RESCHEDULE_IPI_VECTOR,
+        TIMER_VECTOR,
+        TLB_SHOOTDOWN_IPI_VECTOR,
+        TrapFrame,
+        disable_interrupts,
+        enable_interrupts,
+        init,
+        interrupts_enabled,
+        load_local,
+        page_fault_address,
     };
 }
 

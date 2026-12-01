@@ -14,14 +14,14 @@ pub use gdt::{
     init_syscall_msrs,
 };
 
-use crate::x86_64::fpu::init_fpu;
-use crate::x86_64::apic::lapic::LocalApicDriver;
-use crate::x86_64::cpu::gdt::GdtPointer;
 use crate::x86_64::apic::lapic::{
     LocalApic,
+    LocalApicDriver,
     init_local_apic,
     register_cpu_local,
 };
+use crate::x86_64::cpu::gdt::GdtPointer;
+use crate::x86_64::fpu::init_fpu;
 use crate::x86_64::msr::write_to_msr;
 
 pub type KernelCorePtr = *mut ();
@@ -32,9 +32,9 @@ const KERNEL_GS_BASE: u32 = 0xC0000101;
 #[repr(C)]
 pub(crate) struct CpuLocalData {
     pub self_ptr: *mut CpuLocalData, // offset 0x00
-    pub saved_user_rsp: usize,      // offset 0x08
-    pub kernel_rsp: usize,          // offset 0x10
-    pub kernel_core: KernelCorePtr, // offset 0x18
+    pub saved_user_rsp: usize,       // offset 0x08
+    pub kernel_rsp: usize,           // offset 0x10
+    pub kernel_core: KernelCorePtr,  // offset 0x18
     pub logical_id: usize,
     pub hardware_id: usize,
     pub core_gdt: CpuLocalGdt,
@@ -70,8 +70,9 @@ pub fn init_bootstrap_cpu_local(logical_id: usize, kernel_core: KernelCorePtr, a
     }
 }
 
-
-pub fn init_cpu_local_with_hardware_id(hardware_id: usize, logical_id: usize, kernel_core: KernelCorePtr, alloc: BootAllocFn) -> CpuLocalPtr {
+pub fn init_cpu_local_with_hardware_id(
+    hardware_id: usize, logical_id: usize, kernel_core: KernelCorePtr, alloc: BootAllocFn,
+) -> CpuLocalPtr {
     unsafe {
         let data_addr = alloc(size_of::<CpuLocalData>(), align_of::<CpuLocalData>());
         let data_ptr = data_addr as *mut CpuLocalData;
@@ -110,19 +111,11 @@ pub fn activate_core(cpu_local: CpuLocalPtr) {
     }
 }
 
-pub fn init_bsp_state(alloc: BootAllocFn) {
-    init_fpu(true, alloc);
-}
+pub fn init_bsp_state(alloc: BootAllocFn) { init_fpu(true, alloc); }
 
-pub fn init_ap_state(alloc: BootAllocFn) {
-    init_fpu(false, alloc);
-}
+pub fn init_ap_state(alloc: BootAllocFn) { init_fpu(false, alloc); }
 
-pub fn kernel_core_from_cpu_local(cpu_local: CpuLocalPtr) -> KernelCorePtr {
-    unsafe {
-        (*(cpu_local as *mut CpuLocalData)).kernel_core
-    }
-}
+pub fn kernel_core_from_cpu_local(cpu_local: CpuLocalPtr) -> KernelCorePtr { unsafe { (*(cpu_local as *mut CpuLocalData)).kernel_core } }
 
 #[inline(always)]
 pub(crate) fn current_cpu_local() -> *mut CpuLocalData {
@@ -138,25 +131,13 @@ pub(crate) fn current_cpu_local() -> *mut CpuLocalData {
 }
 
 #[inline(always)]
-pub fn current_kernel_core() -> KernelCorePtr {
-    unsafe {
-        (*current_cpu_local()).kernel_core
-    }
-}
+pub fn current_kernel_core() -> KernelCorePtr { unsafe { (*current_cpu_local()).kernel_core } }
 
 #[inline(always)]
-pub fn current_logical_id() -> usize {
-    unsafe {
-        (*current_cpu_local()).logical_id
-    }
-}
+pub fn current_logical_id() -> usize { unsafe { (*current_cpu_local()).logical_id } }
 
 #[inline(always)]
-pub fn current_hardware_id() -> usize {
-    unsafe {
-        (*current_cpu_local()).hardware_id
-    }
-}
+pub fn current_hardware_id() -> usize { unsafe { (*current_cpu_local()).hardware_id } }
 
 #[inline(always)]
 pub unsafe fn set_kernel_stack(stack_top: usize) {
@@ -193,4 +174,3 @@ pub fn halt_loop() -> ! {
         halt();
     }
 }
-

@@ -1,5 +1,9 @@
 use core::fmt::Display;
 
+use vstd::Error;
+
+use crate::sys::ShellResult;
+
 #[derive(Debug)]
 pub enum ShellError {
     InvalidToken,
@@ -20,3 +24,7 @@ impl Display for ShellError {
         }
     }
 }
+
+pub fn pipeline_launch_error(e: Error) -> ShellResult { ShellResult::FailedToLaunch("pipeline".into(), e) }
+
+pub fn launch_error(name: &str, e: Error) -> ShellResult { ShellResult::FailedToLaunch(name.into(), e) }

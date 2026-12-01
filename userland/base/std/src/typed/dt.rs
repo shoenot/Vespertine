@@ -77,7 +77,7 @@ pub fn format_datetime(v: DateTimeValue, opts: DisplayOptions) -> String {
             let tz =
                 if opts.datetime_show_tz && (v.flags & DATETIME_HAS_OFFSET) != 0 { format_tz(v.offset_minutes) } else { String::new() };
             format!("{:04}-{:02}-{:02}T{}{}", dt.year, dt.month, dt.day, format_time(&dt, v.nanos, opts), tz)
-        }
+        },
     }
 }
 
@@ -97,6 +97,20 @@ fn format_tz(offset_minutes: i32) -> String {
     let sign = if offset_minutes < 0 { '-' } else { '+' };
     let abs = offset_minutes.abs();
     format!("{}{:02}:{:02}", sign, abs / 60, abs % 60)
+}
+
+pub fn format_datetime_field(value: DateTimeValue) -> String {
+    let offset = value.offset_minutes;
+    let calendar_range = -62_135_596_800..=253_402_300_799;
+
+    if (-1439..=1439).contains(&offset) &&
+        calendar_range.contains(&value.unix_seconds) &&
+        value.unix_seconds.checked_add(i64::from(offset) * 60).is_some_and(|local_seconds| calendar_range.contains(&local_seconds))
+    {
+        format!("{}", datetime_display(value))
+    } else {
+        format!("Unix {} s + {} ns (offset {} min)", value.unix_seconds, value.nanos, offset,)
+    }
 }
 
 pub fn datetime_display(value: DateTimeValue) -> DateTimeDisplay { DateTimeDisplay::new(value) }
@@ -217,7 +231,7 @@ impl DateTimeValueExt for DateTimeValue {
                     return None;
                 } // Z but its not the last letter
                 0
-            }
+            },
             sign @ (b'+' | b'-') => {
                 let tz_bytes = &bytes[cursor + 1..];
                 if tz_bytes.len() != 5 || tz_bytes[2] != b':' {
@@ -232,7 +246,7 @@ impl DateTimeValueExt for DateTimeValue {
 
                 let total_minutes = tz_hour * 60 + tz_min;
                 if sign == b'-' { -total_minutes } else { total_minutes }
-            }
+            },
             _ => return None, // invalid timezone symbol
         };
 

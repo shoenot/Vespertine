@@ -43,3 +43,12 @@ pub trait VfsNode: Send + Sync + Debug {
 
     fn node_type(&self) -> VfsNodeType;
 }
+
+pub struct DiskUsage {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+}
+
+pub trait FilesystemStats: Send + Sync {
+    fn disk_usage(&self) -> DiskUsage;
+}

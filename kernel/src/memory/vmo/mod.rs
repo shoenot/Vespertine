@@ -1,15 +1,22 @@
 use alloc::sync::Arc;
 use core::fmt::Debug;
 
-use crate::memory::pool::PoolState;
+use hal::mmu::{
+    PageFlags,
+    PhysAddr,
+};
+
 use crate::memory::Frame4K;
+use crate::memory::pool::PoolState;
 use crate::object::invoke::InvocationError;
-use hal::mmu::{PageFlags, PhysAddr};
 
 mod anonymous;
 pub use anonymous::AnonymousVmo;
 mod file;
-pub use file::{FilePageWriteback, FileVmo};
+pub use file::{
+    FilePageWriteback,
+    FileVmo,
+};
 mod device;
 pub use device::DeviceVmo;
 

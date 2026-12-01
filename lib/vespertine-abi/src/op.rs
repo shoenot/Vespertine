@@ -21,29 +21,72 @@ pub enum SocketOp {
 #[repr(C)]
 #[derive(Debug)]
 pub enum DirectoryOp {
-    Link { name: usize, name_len: usize, handle_id: HandleID },
-    Unlink { name: usize, name_len: usize },
-    Lookup { name: usize, name_len: usize },
-    List { offset: usize, sink: HandleID },
-    CreateFile { name: usize, name_len: usize },
-    CreateDir { name: usize, name_len: usize },
+    Link {
+        name: usize,
+        name_len: usize,
+        handle_id: HandleID,
+    },
+    Unlink {
+        name: usize,
+        name_len: usize,
+    },
+    Lookup {
+        name: usize,
+        name_len: usize,
+    },
+    List {
+        offset: usize,
+        sink: HandleID,
+        request_id: u32,
+    },
+    CreateFile {
+        name: usize,
+        name_len: usize,
+    },
+    CreateDir {
+        name: usize,
+        name_len: usize,
+    },
     /// Resolves a path beneath the invoked directory. Relative paths start at start. The returned handle carries the requested rights.
-    Resolve { start: HandleID, path_ptr: usize, path_len: usize, rights: AccessRights },
+    Resolve {
+        start: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        rights: AccessRights,
+    },
 }
 
 #[repr(C)]
 #[derive(Debug)]
 pub enum FileOp {
     /// For an open file description, usize::MAX uses and advances the current cursor. An explicit offset leaves the cursor unchanged.
-    Read { offset: usize, buffer_ptr: usize, len: usize },
+    Read {
+        offset: usize,
+        buffer_ptr: usize,
+        len: usize,
+    },
     /// For an open file description, usize::MAX uses and advances the current cursor. An explicit offset leaves the cursor unchanged.
-    Write { offset: usize, buffer_ptr: usize, len: usize },
-    Stat { stat_ptr: usize },
+    Write {
+        offset: usize,
+        buffer_ptr: usize,
+        len: usize,
+    },
+    Stat {
+        stat_ptr: usize,
+    },
     GetVmo,
-    Seek { offset: i64, whence: u32 },
-    Truncate { size: usize },
+    Seek {
+        offset: i64,
+        whence: u32,
+    },
+    Truncate {
+        size: usize,
+    },
     /// Copies the requested file range into private anonymous backing and returns a VMO handle.
-    GetPrivateVmo { offset: usize, len: usize },
+    GetPrivateVmo {
+        offset: usize,
+        len: usize,
+    },
     Sync,
     /// Queues a read into a VMO. The completion reports the byte count and status with the supplied cookie.
     SubmitReadAt {
@@ -79,16 +122,41 @@ pub enum VmoOp {
 pub enum ProcOp {
     /// Enqueues the initial thread of a process created suspended. Repeated calls leave it unchanged.
     Resume,
-    Terminate { reason: u32 },
-    GetInfo { info_ptr: usize },
-    SpawnThread { entry: usize, arg: usize, stack_size: usize, priority: u8 },
-    InsertHandle { source_handle: HandleID, rights: AccessRights },
-    SetFsBase { fs_base: usize },
-    Unmap { vaddr: usize, len: usize },
-    Mprotect { vaddr: usize, len: usize, prot: usize },
-    SendSignal { code: u32 },
+    Terminate {
+        reason: u32,
+    },
+    GetInfo {
+        info_ptr: usize,
+    },
+    SpawnThread {
+        entry: usize,
+        arg: usize,
+        stack_size: usize,
+        priority: u8,
+    },
+    InsertHandle {
+        source_handle: HandleID,
+        rights: AccessRights,
+    },
+    SetFsBase {
+        fs_base: usize,
+    },
+    Unmap {
+        vaddr: usize,
+        len: usize,
+    },
+    Mprotect {
+        vaddr: usize,
+        len: usize,
+        prot: usize,
+    },
+    SendSignal {
+        code: u32,
+    },
     ClaimNotifications,
-    Exit { code: u32 },
+    Exit {
+        code: u32,
+    },
 }
 
 #[repr(C)]
@@ -104,7 +172,7 @@ pub const PROC_NAME_LEN_MAX: usize = 128;
 #[repr(C)]
 #[derive(Debug)]
 pub enum ProcManOp {
-    /// Creates a process from an executable handle. Arguments are supplied as NUL-terminated strings in a single buffer. 
+    /// Creates a process from an executable handle. Arguments are supplied as NUL-terminated strings in a single buffer.
     /// start_suspended defers enqueueing the initial thread until Resume.
     Spawn {
         name_ptr: usize,
@@ -131,6 +199,7 @@ pub enum ProcManOp {
         start_suspended: bool,
     },
     List {
+        request_id: u32,
         offset: usize,
         sink: HandleID,
     },
@@ -191,13 +260,11 @@ pub enum NotificationOp {
     TakeNotification,
 }
 
-
 #[repr(C)]
 #[derive(Debug)]
 pub enum IoQueueOp {
     Pop { completion_ptr: usize },
 }
-
 
 #[repr(C)]
 #[derive(Debug)]

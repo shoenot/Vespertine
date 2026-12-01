@@ -1,54 +1,86 @@
-mod types;
 mod accounting;
 mod transaction;
+mod types;
+use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::fmt::Debug;
 
-use alloc::{collections::BTreeMap, sync::Arc, vec::Vec};
-use crate::memory::{ALLOCATOR, FaultError, Frame4K, PageSize, shootdown::shootdown, vmm::transaction::PagerOp, vmo::{MappingPage, PagedBackingStore}};
-pub use types::*;
 pub use accounting::*;
-
-use crate::{memory::{PAGER, PCAllocator, range_tree::{RangeEntry, RangeMap}, vmm::transaction::{AccountingDelta, VmaTransaction}}, sync::IrqTicketLock};
-use hal::{mmu::{PageFlags, PhysAddr, VirtAddr, pager::{PageTable, Pager, PagerError}}};
+use hal::mmu::pager::{
+    PageTable,
+    Pager,
+    PagerError,
+};
+use hal::mmu::{
+    PageFlags,
+    PhysAddr,
+    VirtAddr,
+};
 pub use hal::usercopy::USER_SPACE_LIMIT;
+pub use types::*;
 
-pub const USER_NULL_GUARD_END:      usize = 0x0000_0000_0001_0000; // 64 KiB
-pub const USER_IMAGE_BASE:          usize = 0x0000_0000_0040_0000; // normal ELF image area
-pub const USER_DYNAMIC_BASE:        usize = 0x0000_0000_4000_0000; // mmap/reserve search base
-pub const USER_INTERPRETER_BASE:    usize = 0x0000_0040_0000_0000; // current ld.so base
-pub const USER_STACK_TOP:           usize = 0x0000_7000_0000_0000;
+use crate::memory::range_tree::{
+    RangeEntry,
+    RangeMap,
+};
+use crate::memory::shootdown::shootdown;
+use crate::memory::vmm::transaction::{
+    AccountingDelta,
+    PagerOp,
+    VmaTransaction,
+};
+use crate::memory::vmo::{
+    MappingPage,
+    PagedBackingStore,
+};
+use crate::memory::{
+    ALLOCATOR,
+    FaultError,
+    Frame4K,
+    PAGER,
+    PCAllocator,
+    PageSize,
+};
+use crate::sync::IrqTicketLock;
+
+pub const USER_NULL_GUARD_END: usize = 0x0000_0000_0001_0000; // 64 KiB
+pub const USER_IMAGE_BASE: usize = 0x0000_0000_0040_0000; // normal ELF image area
+pub const USER_DYNAMIC_BASE: usize = 0x0000_0000_4000_0000; // mmap/reserve search base
+pub const USER_INTERPRETER_BASE: usize = 0x0000_0040_0000_0000; // current ld.so base
+pub const USER_STACK_TOP: usize = 0x0000_7000_0000_0000;
 
 #[derive(Debug, Clone, Copy)]
 struct NormalizedMap {
-    start:          usize,
-    size:           usize,
-    end:            usize,
+    start: usize,
+    size: usize,
+    end: usize,
     backing_offset: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct NormalizedRange {
-    start:  usize,
-    size:   usize,
-    end:    usize,
+    start: usize,
+    size: usize,
+    end: usize,
 }
 
 #[derive(Debug, Clone)]
 struct VmaSegment {
-    start:  usize,
-    end:    usize,
-    vma:    Vma,
+    start: usize,
+    end: usize,
+    vma: Vma,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vma {
-    pub permissions:        VmPermissions,
-    pub max_permissions:    VmPermissions,
-    pub cache:              CachePolicy,
-    pub page_size:          PageSize,
-    pub backing:            VmaBacking,
-    pub backing_offset:     usize,
-    pub accounting:         VmaAccounting,
+    pub permissions: VmPermissions,
+    pub max_permissions: VmPermissions,
+    pub cache: CachePolicy,
+    pub page_size: PageSize,
+    pub backing: VmaBacking,
+    pub backing_offset: usize,
+    pub accounting: VmaAccounting,
 }
 
 impl Vma {
@@ -85,26 +117,24 @@ pub struct ManagedUserStack {
 }
 
 pub struct VirtMemManager {
-    vmas:               RangeMap<Vma>,
-    pager:              IrqTicketLock<PagerState>,
-    allocator:          &'static PCAllocator,
-    accounting:         Arc<VmAccounting>,
+    vmas: RangeMap<Vma>,
+    pager: IrqTicketLock<PagerState>,
+    allocator: &'static PCAllocator,
+    accounting: Arc<VmAccounting>,
 }
 
 impl Debug for VirtMemManager {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("VirtMemManager").finish()
-    }
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.debug_struct("VirtMemManager").finish() }
 }
 
 impl VirtMemManager {
-    pub fn new(allocator: &'static PCAllocator) -> Self {
-        Self::try_new(allocator).expect("cannot allocate address space")
-    }
+    pub fn new(allocator: &'static PCAllocator) -> Self { Self::try_new(allocator).expect("cannot allocate address space") }
 
     pub fn try_new(allocator: &'static PCAllocator) -> Result<Self, VmError> {
         let root_frame = allocator.alloc(super::PageSize::Size4K).ok_or(VmError::OutOfMemory)?;
-        unsafe { PageTable::from_phys(PhysAddr(root_frame)).zero(); }
+        unsafe {
+            PageTable::from_phys(PhysAddr(root_frame)).zero();
+        }
 
         let mut pager = Pager::new(PhysAddr(root_frame));
         let kernel_root = PAGER.lock().root_phys();
@@ -118,13 +148,9 @@ impl VirtMemManager {
         })
     }
 
-    pub fn accounting(&self) -> Arc<VmAccounting> {
-        self.accounting.clone()
-    }
+    pub fn accounting(&self) -> Arc<VmAccounting> { self.accounting.clone() }
 
-    pub fn find_vma(&self, addr: usize) -> Result<RangeEntry<'_, Vma>, VmError> {
-        self.vmas.get(addr).ok_or(VmError::NotFound)
-    }
+    pub fn find_vma(&self, addr: usize) -> Result<RangeEntry<'_, Vma>, VmError> { self.vmas.get(addr).ok_or(VmError::NotFound) }
 
     pub fn find_vma_by_start(&self, start: usize) -> Result<RangeEntry<'_, Vma>, VmError> {
         self.vmas.get_by_start(start).ok_or(VmError::NotFound)
@@ -155,8 +181,7 @@ impl VirtMemManager {
     }
 
     pub fn map_at(
-        &mut self, addr: usize, size: usize, options: VmOptions, 
-        backing: VmaBacking, backing_offset: usize, behavior: MapBehavior
+        &mut self, addr: usize, size: usize, options: VmOptions, backing: VmaBacking, backing_offset: usize, behavior: MapBehavior,
     ) -> Result<usize, VmError> {
         if !options.permissions.allowed_by(options.max_permissions) {
             return Err(VmError::AccessDenied);
@@ -180,7 +205,7 @@ impl VirtMemManager {
                 self.apply_transaction(tx)?;
                 Ok(req.start)
             },
-            MapBehavior::ReplaceContained => { 
+            MapBehavior::ReplaceContained => {
                 let required = required_granularity_for_range(req.start, req.end);
 
                 let mut working = self.vmas.clone();
@@ -193,7 +218,9 @@ impl VirtMemManager {
                 }
 
                 let mut all_txs = Vec::with_capacity(demotion_txs.len() + 1);
-                for dtx in &demotion_txs { all_txs.push(dtx); }
+                for dtx in &demotion_txs {
+                    all_txs.push(dtx);
+                }
                 all_txs.push(&tx);
                 self.execute_pager_ops(&all_txs)?;
 
@@ -209,8 +236,8 @@ impl VirtMemManager {
         let range = normalize_range(addr, size, PageSize::Size4K)?;
         let required = required_granularity_for_range(range.start, range.end);
 
-        // clone live map, plan and apply demotions sequentially to the clone 
-        // then collect, build and apply the unmap tx to the clone then 
+        // clone live map, plan and apply demotions sequentially to the clone
+        // then collect, build and apply the unmap tx to the clone then
         // ensure integrity and commit to live
 
         let mut working = self.vmas.clone();
@@ -219,13 +246,15 @@ impl VirtMemManager {
         require_full_coverage(range.start, range.end, &segments)?;
         let tx = self.build_unmap_transaction(range.start, range.end, &segments)?;
         tx.apply_to_map(&mut working)?;
-        
+
         if !working.validate() {
             return Err(VmError::InvalidRange);
         }
 
         let mut all_txs = Vec::with_capacity(demotion_txs.len() + 1);
-        for dtx in &demotion_txs { all_txs.push(dtx); }
+        for dtx in &demotion_txs {
+            all_txs.push(dtx);
+        }
         all_txs.push(&tx);
         self.execute_pager_ops(&all_txs)?;
 
@@ -238,67 +267,70 @@ impl VirtMemManager {
     pub fn protect_range(&mut self, addr: usize, size: usize, permissions: VmPermissions) -> Result<(), VmError> {
         let range = normalize_range(addr, size, PageSize::Size4K)?;
         let required = required_granularity_for_range(range.start, range.end);
-    
+
         let mut working = self.vmas.clone();
         let demotion_txs = self.plan_demotions(&mut working, range.start, range.end, required)?;
         let segments = collect_overlapping_vmas_from(&working, range.start, range.end);
         require_full_coverage(range.start, range.end, &segments)?;
         let tx = self.build_protect_transaction(range.start, range.end, permissions, &segments)?;
         tx.apply_to_map(&mut working)?;
-    
+
         if !working.validate() {
             return Err(VmError::InvalidRange);
         }
-    
+
         let mut all_txs = Vec::with_capacity(demotion_txs.len() + 1);
-        for dtx in &demotion_txs { all_txs.push(dtx); }
+        for dtx in &demotion_txs {
+            all_txs.push(dtx);
+        }
         all_txs.push(&tx);
         self.execute_pager_ops(&all_txs)?;
 
         self.vmas = working;
         self.apply_accounting_delta(tx.accounting);
-    
+
         Ok(())
     }
 
-
-    fn build_replace_contained_transaction(&self, start: usize, end: usize, replacement: Vma, map: &RangeMap<Vma>) -> Result<VmaTransaction, VmError> {
+    fn build_replace_contained_transaction(
+        &self, start: usize, end: usize, replacement: Vma, map: &RangeMap<Vma>,
+    ) -> Result<VmaTransaction, VmError> {
         let old_entry = map.get(start).ok_or(VmError::NotFound)?;
         let old_start = old_entry.start;
         let old_end = old_entry.end;
         let old = old_entry.value.clone();
-        
+
         if end > old_end {
             return Err(VmError::NotContained);
         }
-        
+
         let replaced_size = end - start;
         let old_committed = old.committed_bytes(replaced_size);
         let new_committed = replacement.committed_bytes(replaced_size);
-        
+
         let mut tx = VmaTransaction::new();
         tx.push_pager_unmap(start, end, old.page_size, old.accounting.charge);
         tx.remove(old_start, old_end);
-        
+
         if old_start < start {
             let left = old.clone();
             tx.insert(old_start, start, left);
         }
-        
+
         tx.insert(start, end, replacement);
-        
+
         if end < old_end {
             let mut right = old;
             right.backing_offset += end - old_start;
             tx.insert(end, old_end, right);
         }
-        
+
         if new_committed > old_committed {
             tx.add_committed(new_committed - old_committed)?;
         } else {
             tx.sub_committed(old_committed - new_committed)?;
         }
-        
+
         Ok(tx)
     }
 
@@ -328,7 +360,9 @@ impl VirtMemManager {
         Ok(tx)
     }
 
-    fn build_protect_transaction(&self, start: usize, end: usize, permissions: VmPermissions, segments: &[VmaSegment]) -> Result<VmaTransaction, VmError> {
+    fn build_protect_transaction(
+        &self, start: usize, end: usize, permissions: VmPermissions, segments: &[VmaSegment],
+    ) -> Result<VmaTransaction, VmError> {
         let mut tx = VmaTransaction::new();
         for segment in segments {
             let cut_start = segment.start.max(start);
@@ -366,11 +400,15 @@ impl VirtMemManager {
     fn validate_transaction(&self, tx: &VmaTransaction) -> Result<(), VmError> {
         for remove in &tx.removes {
             let existing = self.vmas.get_by_start(remove.start).ok_or(VmError::NotFound)?;
-            if existing.end != remove.end { return Err(VmError::InvalidRange); }
+            if existing.end != remove.end {
+                return Err(VmError::InvalidRange);
+            }
         }
 
         for insert in &tx.inserts {
-            if insert.start >= insert.end { return Err(VmError::InvalidRange); }
+            if insert.start >= insert.end {
+                return Err(VmError::InvalidRange);
+            }
             if !range_is_aligned_to(insert.start, insert.end, insert.vma.page_size) {
                 return Err(VmError::InvalidAlignment);
             }
@@ -390,11 +428,13 @@ impl VirtMemManager {
     fn apply_transaction(&mut self, tx: VmaTransaction) -> Result<(), VmError> {
         self.validate_transaction(&tx)?;
 
-        // clone the live map and then apply tx to the clone. if the tx fails, the live is untouched. 
-        // validate the clone before committing it to live. 
+        // clone the live map and then apply tx to the clone. if the tx fails, the live is untouched.
+        // validate the clone before committing it to live.
         let mut next = self.vmas.clone();
         tx.apply_to_map(&mut next)?;
-        if !next.validate() { return Err(VmError::InvalidRange); }
+        if !next.validate() {
+            return Err(VmError::InvalidRange);
+        }
 
         self.execute_pager_ops(&[&tx])?;
 
@@ -404,7 +444,9 @@ impl VirtMemManager {
         Ok(())
     }
 
-    fn build_demote_segment_once_transaction(&self, segment: &VmaSegment, target_start: usize, target_end: usize) -> Result<Option<VmaTransaction>, VmError> {
+    fn build_demote_segment_once_transaction(
+        &self, segment: &VmaSegment, target_start: usize, target_end: usize,
+    ) -> Result<Option<VmaTransaction>, VmError> {
         let Some(next_page_size) = segment.vma.page_size.demoted() else {
             return Ok(None);
         };
@@ -438,7 +480,9 @@ impl VirtMemManager {
         Ok(Some(tx))
     }
 
-    fn plan_demotions(&self, working: &mut RangeMap<Vma>, start: usize, end: usize, required: PageSize) -> Result<Vec<VmaTransaction>, VmError> {
+    fn plan_demotions(
+        &self, working: &mut RangeMap<Vma>, start: usize, end: usize, required: PageSize,
+    ) -> Result<Vec<VmaTransaction>, VmError> {
         let mut txs = Vec::new();
 
         loop {
@@ -493,20 +537,17 @@ impl VirtMemManager {
 
         let page_aligned_addr = addr & !0xFFF;
         let offset_in_vma = page_aligned_addr - vma_entry.start;
-        let backing_offset = vma
-            .backing_offset
-            .checked_add(offset_in_vma)
-            .ok_or(FaultError::InvalidAddress)?;
+        let backing_offset = vma.backing_offset.checked_add(offset_in_vma).ok_or(FaultError::InvalidAddress)?;
 
         let page = match &vma.backing {
             VmaBacking::Reserved => return Err(FaultError::AccessDenied),
-            VmaBacking::Vmo(vmo) => vmo
-                .page_for_mapping(backing_offset)
-                .map_err(|_| FaultError::OutOfMemory)?,
+            VmaBacking::Vmo(vmo) => vmo.page_for_mapping(backing_offset).map_err(|_| FaultError::OutOfMemory)?,
         };
 
         let size = PageSize::Size4K;
-        if vma.page_size != size { return Err(FaultError::InvalidAddress) };
+        if vma.page_size != size {
+            return Err(FaultError::InvalidAddress);
+        };
 
         let (phys, cache) = match &page {
             MappingPage::Owned(frame) => (PhysAddr(frame.phys()), PageFlags(0)),
@@ -519,16 +560,14 @@ impl VirtMemManager {
         let PagerState { pager, owned_pages } = &mut *state;
 
         if let Some((installed_phys, installed_size, installed_flags)) = pager.translate(virt) {
-            let mapping_mask = PageFlags::WRITABLE
-                | PageFlags::USER_ACCESSIBLE
-                | PageFlags::NO_EXECUTE
-                | PageFlags::WRITE_THROUGH
-                | PageFlags::NO_CACHE
-                | PageFlags::PAT_4K;
+            let mapping_mask = PageFlags::WRITABLE |
+                PageFlags::USER_ACCESSIBLE |
+                PageFlags::NO_EXECUTE |
+                PageFlags::WRITE_THROUGH |
+                PageFlags::NO_CACHE |
+                PageFlags::PAT_4K;
 
-            if installed_phys != phys || installed_size != size
-                || (installed_flags & mapping_mask) != (flags & mapping_mask)
-            {
+            if installed_phys != phys || installed_size != size || (installed_flags & mapping_mask) != (flags & mapping_mask) {
                 return Err(FaultError::AccessDenied);
             }
 
@@ -552,25 +591,26 @@ impl VirtMemManager {
             Ok(()) => {
                 self.accounting.add_resident(size.bytes(), vma.accounting.charge);
                 Ok(())
-            }
+            },
             Err(error) => {
                 owned_pages.remove(&virt.0);
                 match error {
                     PagerError::OutOfMemory => Err(FaultError::OutOfMemory),
                     _ => Err(FaultError::InvalidAddress),
                 }
-            }
+            },
         }
     }
 
     fn execute_pager_ops(&mut self, txs: &[&VmaTransaction]) -> Result<(), VmError> {
         let ops = || txs.iter().flat_map(|&tx| tx.pager_ops.iter());
-        if ops().next().is_none() { return Ok(()); }
+        if ops().next().is_none() {
+            return Ok(());
+        }
 
         let mut state = self.pager.lock();
         let PagerState { pager, owned_pages } = &mut *state;
         let mut alloc_wrapper = PCAllocator {};
-
 
         let base_page_batch = ops().all(|op| {
             matches!(op, PagerOp::Unmap { page_size: PageSize::Size4K, .. } | PagerOp::Protect { page_size: PageSize::Size4K, .. })
@@ -583,7 +623,11 @@ impl VirtMemManager {
                     _ => unreachable!("non-base operation in a base-page batch"),
                 };
 
-                if start >= end || start < USER_NULL_GUARD_END || end > USER_SPACE_LIMIT || !range_is_aligned_to(start, end, PageSize::Size4K) {
+                if start >= end ||
+                    start < USER_NULL_GUARD_END ||
+                    end > USER_SPACE_LIMIT ||
+                    !range_is_aligned_to(start, end, PageSize::Size4K)
+                {
                     return Err(VmError::InvalidRange);
                 }
 
@@ -591,12 +635,14 @@ impl VirtMemManager {
                     match pager.translate(VirtAddr(va)) {
                         Some((phys, PageSize::Size4K, _)) => {
                             if let Some(frame) = owned_pages.get(&va) {
-                                if frame.phys() != phys.0 { return Err(VmError::MappingFailed) };
+                                if frame.phys() != phys.0 {
+                                    return Err(VmError::MappingFailed);
+                                };
                             }
                         },
                         Some(_) => return Err(VmError::MappingFailed),
-                        None if owned_pages.contains_key(&va) => { return Err(VmError::MappingFailed) },
-                        None => {}
+                        None if owned_pages.contains_key(&va) => return Err(VmError::MappingFailed),
+                        None => {},
                     }
                 }
             }
@@ -605,14 +651,12 @@ impl VirtMemManager {
         let mut retire_capacity = 0usize;
         for op in ops() {
             if let PagerOp::Unmap { start, end, page_size: PageSize::Size4K, .. } = *op {
-                retire_capacity = retire_capacity.checked_add(owned_pages.range(start..end).count())
-                    .ok_or(VmError::Overflow)?;
+                retire_capacity = retire_capacity.checked_add(owned_pages.range(start..end).count()).ok_or(VmError::Overflow)?;
             }
         }
 
         let mut retired = Vec::new();
-        retired.try_reserve_exact(retire_capacity)
-            .map_err(|_| VmError::OutOfMemory)?;
+        retired.try_reserve_exact(retire_capacity).map_err(|_| VmError::OutOfMemory)?;
 
         let mut min_start = usize::MAX;
         let mut max_end = 0;
@@ -620,10 +664,10 @@ impl VirtMemManager {
         let result = (|| -> Result<(), VmError> {
             for op in ops() {
                 let (start, end) = match *op {
-                    PagerOp::Unmap { start, end, .. }
-                    | PagerOp::Protect { start, end, .. }
-                    | PagerOp::Demote { start, end, .. }
-                    | PagerOp::Map { start, end, .. } => (start, end),
+                    PagerOp::Unmap { start, end, .. } |
+                    PagerOp::Protect { start, end, .. } |
+                    PagerOp::Demote { start, end, .. } |
+                    PagerOp::Map { start, end, .. } => (start, end),
                 };
                 min_start = min_start.min(start);
                 max_end = max_end.max(end);
@@ -635,7 +679,9 @@ impl VirtMemManager {
                             match pager.unmap_page_no_flush(VirtAddr(current), *page_size) {
                                 Ok(_) => {
                                     if *page_size == PageSize::Size4K {
-                                        if let Some(frame) = owned_pages.remove(&current) { retired.push(frame) };
+                                        if let Some(frame) = owned_pages.remove(&current) {
+                                            retired.push(frame)
+                                        };
                                     }
                                     self.accounting.sub_resident(page_size.bytes(), *charge);
                                 },
@@ -651,7 +697,9 @@ impl VirtMemManager {
                         hw_flags = hw_flags.insert(PageFlags::PRESENT);
                         while current < *end {
                             if let Err(e) = pager.change_flags_no_flush(VirtAddr(current), hw_flags, *page_size) {
-                                if e != hal::mmu::pager::PagerError::NotMapped { return Err(VmError::MappingFailed); }
+                                if e != hal::mmu::pager::PagerError::NotMapped {
+                                    return Err(VmError::MappingFailed);
+                                }
                             }
                             current += page_size.bytes();
                         }
@@ -660,24 +708,34 @@ impl VirtMemManager {
                         let mut current = *start;
                         while current < *end {
                             if let Err(e) = pager.demote_page_no_flush(VirtAddr(current), *from, &mut alloc_wrapper) {
-                                if e != hal::mmu::pager::PagerError::NotMapped { return Err(VmError::MappingFailed); }
+                                if e != hal::mmu::pager::PagerError::NotMapped {
+                                    return Err(VmError::MappingFailed);
+                                }
                             }
                             current += from.bytes();
                         }
-                    }
+                    },
                     PagerOp::Map { start, end, phys, page_size, permissions } => {
                         let mut current_virt = *start;
                         let mut current_phys = *phys;
                         let mut hw_flags = permissions.to_hardware_flags();
                         hw_flags = hw_flags.insert(PageFlags::PRESENT);
                         while current_virt < *end {
-                            if let Err(e) = pager.map_page(VirtAddr(current_virt), hal::mmu::PhysAddr(current_phys), hw_flags, *page_size, &mut alloc_wrapper) {
-                                if e != hal::mmu::pager::PagerError::AlreadyMapped { return Err(VmError::MappingFailed); }
+                            if let Err(e) = pager.map_page(
+                                VirtAddr(current_virt),
+                                hal::mmu::PhysAddr(current_phys),
+                                hw_flags,
+                                *page_size,
+                                &mut alloc_wrapper,
+                            ) {
+                                if e != hal::mmu::pager::PagerError::AlreadyMapped {
+                                    return Err(VmError::MappingFailed);
+                                }
                             }
                             current_virt += page_size.bytes();
                             current_phys += page_size.bytes();
                         }
-                    }
+                    },
                 }
             }
             Ok(())
@@ -690,7 +748,7 @@ impl VirtMemManager {
         drop(retired);
         result
     }
-    
+
     fn apply_accounting_delta(&self, accounting: AccountingDelta) {
         self.accounting.add_reserved(accounting.reserved_add);
         self.accounting.sub_reserved(accounting.reserved_sub);
@@ -707,8 +765,7 @@ impl VirtMemManager {
     pub fn reserve_thread_stack(&mut self, usable: usize, backing: Arc<dyn PagedBackingStore>) -> Result<ManagedUserStack, VmError> {
         let page = PageSize::Size4K.bytes();
         let len = usable.checked_add(page).ok_or(VmError::Overflow)?;
-        let base = self.vmas.find_gap(len, page, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?
-            .ok_or(VmError::OutOfMemory)?;
+        let base = self.vmas.find_gap(len, page, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?.ok_or(VmError::OutOfMemory)?;
         let inner = base + page;
 
         let mut tx = VmaTransaction::new();
@@ -782,7 +839,9 @@ impl Drop for VirtMemManager {
 fn collect_overlapping_vmas_from(map: &RangeMap<Vma>, start: usize, end: usize) -> Vec<VmaSegment> {
     let mut segments = Vec::new();
     map.for_each(|vma| {
-        if vma.end <= start || vma.start >= end { return; }
+        if vma.end <= start || vma.start >= end {
+            return;
+        }
         segments.push(VmaSegment { start: vma.start, end: vma.end, vma: vma.value.clone() });
     });
     segments
@@ -798,15 +857,13 @@ fn require_full_coverage(start: usize, end: usize, segments: &[VmaSegment]) -> R
             cursor = segment.end;
         }
         if cursor >= end {
-            return Ok(())
+            return Ok(());
         }
     }
     Err(VmError::NotFound)
 }
 
-fn align_down(addr: usize, align: usize) -> usize {
-    addr & !(align - 1)
-}
+fn align_down(addr: usize, align: usize) -> usize { addr & !(align - 1) }
 
 fn align_up_checked(value: usize, align: usize) -> Result<usize, VmError> {
     if align == 0 || !align.is_power_of_two() {
@@ -815,21 +872,13 @@ fn align_up_checked(value: usize, align: usize) -> Result<usize, VmError> {
     value.checked_add(align - 1).map(|v| v & !(align - 1)).ok_or(VmError::Overflow)
 }
 
-fn align_down_to(addr: usize, align: usize) -> usize {
-    addr & !(align - 1)
-}
+fn align_down_to(addr: usize, align: usize) -> usize { addr & !(align - 1) }
 
-fn align_up_to(addr: usize, align: usize) -> Result<usize, VmError> {
-    align_up_checked(addr, align)
-}
+fn align_up_to(addr: usize, align: usize) -> Result<usize, VmError> { align_up_checked(addr, align) }
 
-fn clamp_range(start: usize, end: usize, min: usize, max: usize) -> (usize, usize) {
-    (start.max(min), end.min(max))
-}
+fn clamp_range(start: usize, end: usize, min: usize, max: usize) -> (usize, usize) { (start.max(min), end.min(max)) }
 
-fn is_aligned_to(addr: usize, page_size: PageSize) -> bool {
-    addr & (page_size.bytes() - 1) == 0
-}
+fn is_aligned_to(addr: usize, page_size: PageSize) -> bool { addr & (page_size.bytes() - 1) == 0 }
 
 fn range_is_aligned_to(start: usize, end: usize, page_size: PageSize) -> bool {
     is_aligned_to(start, page_size) && is_aligned_to(end, page_size)
@@ -852,39 +901,55 @@ fn required_granularity_for_range(start: usize, end: usize) -> PageSize {
 }
 
 fn normalize_map_request(addr: usize, size: usize, backing_offset: usize, page_size: PageSize) -> Result<NormalizedMap, VmError> {
-    if size == 0 { return Err(VmError::InvalidRange); }
+    if size == 0 {
+        return Err(VmError::InvalidRange);
+    }
     let align = page_size.bytes();
-    
-    if addr & (align - 1) != 0 { return Err(VmError::InvalidArgument); }
-    if backing_offset & (align - 1) != 0 { return Err(VmError::InvalidArgument); }
+
+    if addr & (align - 1) != 0 {
+        return Err(VmError::InvalidArgument);
+    }
+    if backing_offset & (align - 1) != 0 {
+        return Err(VmError::InvalidArgument);
+    }
 
     let page_offset = addr & (align - 1);
     let start = align_down(addr, align);
-    if start < USER_NULL_GUARD_END { return Err(VmError::InvalidRange); }
+    if start < USER_NULL_GUARD_END {
+        return Err(VmError::InvalidRange);
+    }
 
     let size_with_offset = size.checked_add(page_offset).ok_or(VmError::Overflow)?;
     let size = align_up_checked(size_with_offset, align)?;
     let end = start.checked_add(size).ok_or(VmError::Overflow)?;
 
-    if end > USER_SPACE_LIMIT { return Err(VmError::InvalidRange); }
+    if end > USER_SPACE_LIMIT {
+        return Err(VmError::InvalidRange);
+    }
 
     let backing_offset = backing_offset.checked_sub(page_offset).ok_or(VmError::InvalidArgument)?;
-    
+
     Ok(NormalizedMap { start, size, end, backing_offset })
 }
 
 fn normalize_range(addr: usize, size: usize, page_size: PageSize) -> Result<NormalizedRange, VmError> {
-    if size == 0 { return Err(VmError::InvalidRange); }
+    if size == 0 {
+        return Err(VmError::InvalidRange);
+    }
     let align = page_size.bytes();
     let page_offset = addr & (align - 1);
     let start = align_down(addr, align);
-    if start < USER_NULL_GUARD_END { return Err(VmError::InvalidRange); }
+    if start < USER_NULL_GUARD_END {
+        return Err(VmError::InvalidRange);
+    }
 
     let size_with_offset = size.checked_add(page_offset).ok_or(VmError::Overflow)?;
     let size = align_up_checked(size_with_offset, align)?;
     let end = start.checked_add(size).ok_or(VmError::Overflow)?;
 
-    if end > USER_SPACE_LIMIT { return Err(VmError::InvalidRange); }
-    
+    if end > USER_SPACE_LIMIT {
+        return Err(VmError::InvalidRange);
+    }
+
     Ok(NormalizedRange { start, size, end })
 }

@@ -1,6 +1,8 @@
+use crate::memory::{
+    DIRECT_MAP_OFFSET,
+    PAGE_SIZE_2M,
+};
 use crate::sync::IrqTicketLock;
-use crate::memory::DIRECT_MAP_OFFSET;
-use crate::memory::PAGE_SIZE_2M;
 
 pub static BOOTSTRAP_ALLOC: IrqTicketLock<BumpAllocator> = IrqTicketLock::new(BumpAllocator::new());
 

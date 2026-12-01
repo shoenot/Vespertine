@@ -1,12 +1,21 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+
 use hal::usercopy::copy_mapped_bytes;
 
-use super::{PagedBackingStore, MappingPage};
-use crate::memory::pool::{PoolReservation, PoolState};
-use crate::memory::Frame4K;
-use crate::memory::PAGE_SIZE_4K;
+use super::{
+    MappingPage,
+    PagedBackingStore,
+};
+use crate::memory::pool::{
+    PoolReservation,
+    PoolState,
+};
+use crate::memory::{
+    Frame4K,
+    PAGE_SIZE_4K,
+};
 use crate::object::invoke::InvocationError;
 use crate::sync::IrqTicketLock;
 
@@ -18,9 +27,7 @@ pub struct AnonymousVmo {
 }
 
 impl AnonymousVmo {
-    pub fn new(size: usize) -> Arc<Self> {
-        Self::with_reservation(size, None)
-    }
+    pub fn new(size: usize) -> Arc<Self> { Self::with_reservation(size, None) }
 
     pub fn new_in_pool(size: usize, pool: &Arc<PoolState>) -> Result<Arc<Self>, InvocationError> {
         let reservation = pool.reserve(size)?;
@@ -48,15 +55,11 @@ impl AnonymousVmo {
         Ok(frame)
     }
 
-    pub fn len(&self) -> usize {
-        self.size
-    }
+    pub fn len(&self) -> usize { self.size }
 }
 
 impl PagedBackingStore for AnonymousVmo {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        self.get_page(offset).map(|frame| frame.phys())
-    }
+    fn request_page(&self, offset: usize) -> Result<usize, ()> { self.get_page(offset).map(|frame| frame.phys()) }
 
     fn clone_range(&self, offset: usize, len: usize, pool: &Arc<PoolState>) -> Result<Arc<dyn PagedBackingStore>, InvocationError> {
         let page = PAGE_SIZE_4K;
@@ -74,8 +77,7 @@ impl PagedBackingStore for AnonymousVmo {
             let range = pages.range(first_page..end_page);
 
             let mut frames = Vec::new();
-            frames.try_reserve_exact(range.clone().count())
-                .map_err(|_| InvocationError::OutOfMemory)?;
+            frames.try_reserve_exact(range.clone().count()).map_err(|_| InvocationError::OutOfMemory)?;
             frames.extend(range.map(|(&index, frame)| (index, Arc::clone(frame))));
             frames
         };
@@ -83,8 +85,7 @@ impl PagedBackingStore for AnonymousVmo {
         for (index, source) in source_frames {
             let dst_offset = (index - first_page) * page;
             let count = (copy_len - dst_offset).min(page);
-            let dest = child.get_page(dst_offset)
-                .map_err(|_| InvocationError::OutOfMemory)?;
+            let dest = child.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
 
             unsafe {
                 copy_mapped_bytes(source.virt() as *const u8, dest.virt() as *mut u8, count);
@@ -94,9 +95,7 @@ impl PagedBackingStore for AnonymousVmo {
         Ok(child)
     }
 
-    fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
-        self.get_page(offset).map(MappingPage::Owned)
-    }
+    fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> { self.get_page(offset).map(MappingPage::Owned) }
 
     fn as_anonymous(&self) -> Option<&AnonymousVmo> { Some(self) }
 }

@@ -1,5 +1,4 @@
 use alloc::boxed::Box;
-use hal::boot::{self, BootFramebuffer};
 use core::fmt::{
     self,
     Write,
@@ -11,6 +10,10 @@ use core::{
 };
 
 use async_trait::async_trait;
+use hal::boot::{
+    self,
+    BootFramebuffer,
+};
 use simple_psf::Psf;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
@@ -24,11 +27,14 @@ use super::serial::{
     log_to_serial,
 };
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::obj::KernelObject;
 use crate::sync::{
-    KernelOnceCell,
     IrqTicketLock,
+    KernelOnceCell,
 };
 
 pub const COLOR_BG: u32 = 0x11080d;
@@ -205,7 +211,7 @@ impl KernelObject for ScreenWriter {
                     logger.write_screen(s);
                 }
                 Ok(len)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

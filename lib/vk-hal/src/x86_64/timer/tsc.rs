@@ -6,11 +6,7 @@ pub(crate) struct Tsc {
 }
 
 impl Tsc {
-    pub(crate) fn read_counter(&self) -> usize {
-        read_tsc_counter()
-    }
+    pub(crate) fn read_counter(&self) -> usize { read_tsc_counter() }
 }
 
-pub(crate) fn read_tsc_counter() -> usize {
-    unsafe { _rdtsc() as usize }
-}
+pub(crate) fn read_tsc_counter() -> usize { unsafe { _rdtsc() as usize } }

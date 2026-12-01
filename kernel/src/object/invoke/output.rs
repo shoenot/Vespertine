@@ -1,7 +1,14 @@
-use core::mem::{offset_of, size_of};
+use core::mem::{
+    offset_of,
+    size_of,
+};
 
 use vespertine_abi::protocol::PacketHeader;
-use vespertine_abi::{FileStat, IoCompletion, ProcInfo};
+use vespertine_abi::{
+    FileStat,
+    IoCompletion,
+    ProcInfo,
+};
 
 macro_rules! field {
     ($bytes:ident, $ty:ty, $field:ident, $value:expr) => {{

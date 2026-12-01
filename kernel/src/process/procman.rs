@@ -1,61 +1,77 @@
 use alloc::boxed::Box;
 use alloc::string::String;
-use alloc::sync::Arc;
-use alloc::vec;
 use alloc::vec::Vec;
-use core::ptr::{
-    null,
-};
-use core::sync::atomic::Ordering;
+use core::num::NonZeroU32;
+use core::ptr::null;
 
 use async_trait::async_trait;
 use vespertine_abi::op::ProcManOp;
-use vespertine_abi::protocol::{
-    PacketFlags,
-    PacketHeader,
-    PacketType,
-    VESPER_MAGIC,
+use vespertine_abi::packet::{
+    KIND_ITEM,
+    KIND_TYPE_DESCRIPTION,
+    TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
     CapabilityID,
-    FileOp,
     HandleID,
     Invocation,
     PROC_NAME_LEN_MAX,
     ProcInfo,
     ProcessInitPackage,
     SpawnCredentials,
+    SysError,
+};
+use vpacket::packet::record::Field::{
+    Number,
+    Text,
+};
+use vpacket::packet::record::{
+    NUMBER,
+    TEXT,
+    encode_description,
+    encode_record,
+};
+use vpacket::packet::{
+    RecordDescriptor,
+    ReplyBody,
+    encode_item,
 };
 
 use crate::executor::Executor;
 use crate::memory::PAGE_SIZE_4K;
+use crate::memory::vmm::{
+    VmOptions,
+    VmaBacking,
+};
+use crate::memory::vmo::AnonymousVmo;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::{encode_packet_header, encode_proc_info};
-use crate::object::mempool::MemPool;
-use crate::object::vfs::write_all_to_object;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::ipc::stream::{
+    write_list_frame,
+    write_list_reply,
+};
+use crate::object::obj::KernelObject;
 use crate::process::{
     ProcessControlBlock,
+    current_process,
     find_process,
     process_snapshot,
     register_process,
 };
-use crate::object::obj::KernelObject;
 use crate::program::env::ProcessEnvironment;
-use crate::program::{LoaderError, load_elf};
-use crate::security::credentials::Credentials;
-use crate::sched::dispatch::{
-    create_user_tcb, create_user_thread_suspended, spawn_user_thread,
+use crate::program::{
+    LoaderError,
+    load_elf,
 };
-use crate::process::current_process;
+use crate::sched::dispatch::create_user_tcb;
 use crate::sched::priority::ThreadPriority;
-use crate::memory::vmm::{
-    VmOptions, VmaBacking,
-};
-use crate::memory::vmo::AnonymousVmo;
+use crate::security::credentials::Credentials;
 
 #[derive(Debug)]
 pub struct ProcessManager {}
@@ -63,7 +79,67 @@ pub struct ProcessManager {}
 const CAPABILITY_GRANT_LEN: usize = size_of::<CapabilityGrant>();
 const _: () = assert!(CAPABILITY_GRANT_LEN == 24);
 
-/// For a kernel invocation, addr must identify a live readable buffer.
+const PROCESS_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.os.ProcInfo",
+    version: 1,
+    fields: &[
+        ("pid", NUMBER),
+        ("user", NUMBER),
+        ("name", TEXT),
+        ("state", NUMBER),
+        ("active_threads", NUMBER),
+        ("memory_usage", NUMBER),
+        ("term_reason", NUMBER),
+        ("term_code", NUMBER),
+        ("term_detail", NUMBER),
+    ],
+};
+
+fn encode_proc_record(info: &ProcInfo) -> Result<Vec<u8>, vpacket::Error> {
+    encode_record(
+        PROCESS_RECORD,
+        &[
+            Number(info.pid as u64),
+            Number(u64::from(info.user.0)),
+            Text(info.name()),
+            Number(info.state as u64),
+            Number(info.active_threads as u64),
+            Number(info.memory_usage as u64),
+            Number(info.term_reason as u64),
+            Number(u64::from(info.term_code)),
+            Number(info.term_detail as u64),
+        ],
+    )
+}
+
+async fn write_process_list(sink: &dyn KernelObject, entries: &[ProcInfo], request_id: u32) -> Result<(), InvocationError> {
+    let encoding_error = NonZeroU32::new(SysError::InvalidEncoding as u32).expect("InvalidEncoding is a failure status");
+
+    let description = match encode_description(PROCESS_RECORD.id, PROCESS_RECORD.name, PROCESS_RECORD.version, PROCESS_RECORD.fields) {
+        Ok(description) => description,
+        Err(_) => {
+            let body = ReplyBody::Failure { code: encoding_error, message: "could not encode process schema" };
+            return write_list_reply(sink, request_id, body).await;
+        },
+    };
+    write_list_frame(sink, KIND_TYPE_DESCRIPTION, &description).await?;
+
+    for info in entries {
+        let item = encode_proc_record(info).and_then(|record| encode_item(request_id, &record));
+        match item {
+            Ok(payload) => write_list_frame(sink, KIND_ITEM, &payload).await?,
+            Err(_) => {
+                let body = ReplyBody::Failure { code: encoding_error, message: "could not encode process record" };
+                return write_list_reply(sink, request_id, body).await;
+            },
+        }
+    }
+
+    write_list_reply(sink, request_id, ReplyBody::Success(&[])).await
+}
+
+/// for a kernel invocation, addr must identify a live readable buffer
 unsafe fn copy_spawn_buffer(ctx: InvokeContext<'_>, addr: usize, len: usize) -> Result<Vec<u8>, InvocationError> {
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(len).map_err(|_| InvocationError::OutOfMemory)?;
@@ -105,14 +181,14 @@ impl KernelObject for ProcessManager {
                 let new_proc_root = parent_proc.handles.read().resolve(root_handle, root_rights)?;
                 let new_proc_cwd = parent_proc.handles.read().resolve(cwd_handle, cwd_rights)?;
 
-                let grant_bytes = capabilities_len
-                    .checked_mul(CAPABILITY_GRANT_LEN)
-                    .ok_or(InvocationError::InvalidArgument)?;
+                let grant_bytes = capabilities_len.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
 
-                if grant_bytes.checked_add(args_buffer_len)
+                if grant_bytes
+                    .checked_add(args_buffer_len)
                     .and_then(|bytes| bytes.checked_add(env_buffer_len))
-                    .is_none_or(|bytes| bytes > PAGE_SIZE_4K) {
-                        return Err(InvocationError::OutOfMemory);
+                    .is_none_or(|bytes| bytes > PAGE_SIZE_4K)
+                {
+                    return Err(InvocationError::OutOfMemory);
                 }
 
                 let mut new_proc_table = HandleTable::new(); // create a blank table
@@ -158,7 +234,7 @@ impl KernelObject for ProcessManager {
                         }
 
                         Credentials::new(user)
-                    }
+                    },
                 };
 
                 if name_len == 0 || name_len > PROC_NAME_LEN_MAX {
@@ -167,14 +243,11 @@ impl KernelObject for ProcessManager {
                 let name_bytes = unsafe { copy_spawn_buffer(ctx, name_ptr, name_len)? };
                 let name_str = String::from_utf8(name_bytes).map_err(|_| InvocationError::InvalidArgument)?;
                 let args_buffer = unsafe { copy_spawn_buffer(ctx, args_buffer_ptr, args_buffer_len)? };
-                let env_buffer = if env_buffer_len == 0 {
-                    Vec::new()
-                } else  {
-                    unsafe { copy_spawn_buffer(ctx, env_buffer_ptr, env_buffer_len)? }
-                };
+                let env_buffer =
+                    if env_buffer_len == 0 { Vec::new() } else { unsafe { copy_spawn_buffer(ctx, env_buffer_ptr, env_buffer_len)? } };
                 for buffer in [args_buffer.as_slice(), env_buffer.as_slice()] {
                     if !buffer.is_empty() && buffer.last() != Some(&0) {
-                        return Err(InvocationError::InvalidArgument)
+                        return Err(InvocationError::InvalidArgument);
                     }
                 }
                 let argc = args_buffer.iter().filter(|&&b| b == 0).count();
@@ -183,12 +256,11 @@ impl KernelObject for ProcessManager {
                 let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, name_str, child_credentials)?;
 
                 // load_elf uses the parent's executable_handle since we are in the parent's context
-                let load_result = load_elf(executable, &new_proc, ctx).await
-                    .map_err(|error| match error {
-                        LoaderError::OutOfMemory => InvocationError::OutOfMemory,
-                        LoaderError::Terminating => InvocationError::Terminating,
-                        _ => InvocationError::InvalidHandle,
-                    })?;
+                let load_result = load_elf(executable, &new_proc, ctx).await.map_err(|error| match error {
+                    LoaderError::OutOfMemory => InvocationError::OutOfMemory,
+                    LoaderError::Terminating => InvocationError::Terminating,
+                    _ => InvocationError::InvalidHandle,
+                })?;
 
                 // stack building
                 let stack_size = 1024 * 1024; // 1 MB
@@ -197,7 +269,8 @@ impl KernelObject for ProcessManager {
                 let stack_addr = new_proc
                     .vmm
                     .write()
-                    .as_mut().ok_or(InvocationError::InvalidHandle)?
+                    .as_mut()
+                    .ok_or(InvocationError::InvalidHandle)?
                     .reserve(stack_size, VmOptions::user_rw(), VmaBacking::Vmo(stack_vmo.clone()))
                     .map_err(|_| InvocationError::OutOfMemory)?;
 
@@ -237,27 +310,27 @@ impl KernelObject for ProcessManager {
 
                 // spawn thread, passing the struct pointer as an arg
                 let start_ip = load_result.interpreter_entry.unwrap_or(load_result.entry_point);
-                let thread = create_user_tcb(
-                    start_ip,
-                    safe_stack_top,
-                    pkg_vaddr,
-                    ThreadPriority::MEDIUM,
-                    new_proc.clone(),
-                )?;
+                let thread = create_user_tcb(start_ip, safe_stack_top, pkg_vaddr, ThreadPriority::MEDIUM, new_proc.clone())?;
 
-                new_proc.handles.write().insert_at(HandleID(1), new_proc.clone(), 
-                    AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE | AccessRights::CREATE);
+                new_proc.handles.write().insert_at(
+                    HandleID(1),
+                    new_proc.clone(),
+                    AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE | AccessRights::CREATE,
+                );
 
                 unsafe { new_proc.install_initial_thread(thread) };
                 register_process(&new_proc);
 
-                let handle = parent_proc.handles.write().insert(new_proc.clone(), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE);
+                let handle =
+                    parent_proc.handles.write().insert(new_proc.clone(), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE);
 
-                if !start_suspended { new_proc.resume_initial_thread(); }
+                if !start_suspended {
+                    new_proc.resume_initial_thread();
+                }
 
                 Ok(handle.0)
-            }
-            Invocation::ProcessManager(ProcManOp::List { offset, sink }) => {
+            },
+            Invocation::ProcessManager(ProcManOp::List { request_id, offset, sink }) => {
                 calling_rights.err_if_no(AccessRights::LIST)?;
 
                 let processes = process_snapshot();
@@ -267,43 +340,11 @@ impl KernelObject for ProcessManager {
                 let sink_obj = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
 
                 Executor::new().spawn(async move {
-                    let mut iter = entries.iter().peekable();
-
-                    while let Some(info) = iter.next() {
-                        let header = PacketHeader {
-                            magic: VESPER_MAGIC,
-                            version: 1,
-                            packet_flags: PacketFlags::IS_STREAM,
-                            packet_type: PacketType::ProcessInfo as u32,
-                            payload_len: size_of::<ProcInfo>() as u32,
-                            reserved: 0,
-                        };
-
-                        let mut buffer = [0u8; size_of::<PacketHeader>() + size_of::<ProcInfo>()];
-                        let (header_bytes, payload_bytes) = buffer.split_at_mut(size_of::<PacketHeader>());
-                        header_bytes.copy_from_slice(&encode_packet_header(&header));
-                        payload_bytes.copy_from_slice(&encode_proc_info(info));
-
-                        if write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await.is_err() {
-                            return;
-                        }
-                    }
-
-                    let header = PacketHeader {
-                        magic: VESPER_MAGIC,
-                        version: 1,
-                        packet_flags: PacketFlags::IS_STREAM,
-                        packet_type: PacketType::ProcessInfo as u32,
-                        payload_len: 0,
-                        reserved: 0,
-                    };
-
-                    let buffer = encode_packet_header(&header);
-                    let _ = write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await;
+                    let _ = write_process_list(sink_obj.as_ref(), &entries, request_id).await;
                 });
 
                 Ok(processes.len())
-            }
+            },
             Invocation::ProcessManager(ProcManOp::Open { pid, rights }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
 
@@ -317,9 +358,8 @@ impl KernelObject for ProcessManager {
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let handle = caller.handles.write().insert(process, granted);
                 Ok(handle.0)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
 }
-

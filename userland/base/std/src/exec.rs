@@ -1,23 +1,38 @@
 use alloc::format;
-use core::slice;
 
-use vespertine_abi::protocol::{
-    PacketHeader,
-    PacketType,
-    VESPER_MAGIC,
-};
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, ProcInfo, ProcManOp, ProcOp, ProcSignal, Signal, SpawnCredentials, UserID, WaitOp,
+    AccessRights,
+    CapabilityGrant,
+    CapabilityID,
+    HandleID,
+    Invocation,
+    PROC_NAME_LEN_MAX,
+    ProcInfo,
+    ProcManOp,
+    ProcOp,
+    ProcSignal,
+    ProcState,
+    ProcTermReason,
+    Signal,
+    SpawnCredentials,
+    UserID,
+    WaitOp,
+};
+use vpacket::packet::record::{
+    Field,
+    decode_fields,
 };
 extern crate alloc;
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use alloc::collections::BTreeMap;
 
 use vrt::once::OnceCell;
 use vsys::{
-    sys_close, sys_invoke, sys_send_signal,
+    sys_close,
+    sys_invoke,
+    sys_send_signal,
 };
 
 use crate::broker::Broker;
@@ -25,11 +40,15 @@ use crate::fs::{
     Path,
     resolve,
 };
+use crate::packet::{
+    CallResult,
+    ReplyReader,
+    kernel_reply_error,
+};
 use crate::socket::Socket;
 use crate::{
     Error,
     ErrorKind,
-    Read,
     env,
 };
 
@@ -52,12 +71,13 @@ impl ProcManager {
 
     pub fn list(&self, offset: usize) -> Result<ReadProcesses, Error> {
         let (read_end, write_end) = Socket::new_pair()?;
+        let request_id = 1; // every request already creates a fresh socket pair
 
-        let op = ProcManOp::List { offset, sink: write_end.handle() };
+        let op = ProcManOp::List { request_id, offset, sink: write_end.handle() };
         sys_invoke(self.handle, &Invocation::ProcessManager(op)).map_err(Error::from)?;
-
         write_end.close();
-        Ok(ReadProcesses { read_end, finished: false })
+
+        Ok(ReadProcesses { replies: ReplyReader::new(read_end, request_id), finished: false })
     }
 
     pub fn open(&self, pid: usize, rights: AccessRights) -> Result<Process, Error> {
@@ -89,15 +109,11 @@ impl Process {
         sys_invoke(self.handle, &Invocation::Proc(ProcOp::Terminate { reason: 0 })).map(|_| ()).map_err(Error::from)
     }
 
-    pub fn info(&self) -> Result<ProcInfo, Error> {
-        Self::info_from_handle(self.handle)
-    }
+    pub fn info(&self) -> Result<ProcInfo, Error> { Self::info_from_handle(self.handle) }
 
     pub fn info_from_handle(handle: HandleID) -> Result<ProcInfo, Error> {
         let mut info = ProcInfo::zeroed();
-        let op = Invocation::Proc(ProcOp::GetInfo {
-            info_ptr: &mut info as *mut _ as usize,
-        });
+        let op = Invocation::Proc(ProcOp::GetInfo { info_ptr: &mut info as *mut _ as usize });
         sys_invoke(handle, &op).map_err(Error::from)?;
         Ok(info)
     }
@@ -112,17 +128,11 @@ impl Process {
         sys_invoke(self.handle, &Invocation::Proc(ProcOp::Resume)).map(|_| ()).map_err(Error::from)
     }
 
-    pub fn send_signal(&self, signal: ProcSignal) -> Result<(), Error> {
-        sys_send_signal(self.handle, signal).map_err(Error::from)
-    }
+    pub fn send_signal(&self, signal: ProcSignal) -> Result<(), Error> { sys_send_signal(self.handle, signal).map_err(Error::from) }
 
-    pub fn send_kill(&self) -> Result<(), Error> {
-        self.send_signal(ProcSignal::Kill)
-    }
+    pub fn send_kill(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Kill) }
 
-    pub fn send_interrupt(&self) -> Result<(), Error> {
-        self.send_signal(ProcSignal::Interrupt)
-    }
+    pub fn send_interrupt(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Interrupt) }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -132,13 +142,9 @@ impl NamespaceRights {
     pub const NONE: Self = Self(AccessRights::new());
     pub const FULL: Self = Self(AccessRights::all());
 
-    pub const fn from_access_rights(rights: AccessRights) -> Self {
-        Self(rights)
-    }
+    pub const fn from_access_rights(rights: AccessRights) -> Self { Self(rights) }
 
-    pub const fn as_access_rights(self) -> AccessRights {
-        self.0
-    }
+    pub const fn as_access_rights(self) -> AccessRights { self.0 }
 }
 
 pub struct Exec {
@@ -292,10 +298,8 @@ impl Exec {
             start_suspended: self.start_suspended,
         };
 
-        let manager = process_manager()
-            .map_err(|error| error.context("cannot acquire the process manager"))?;
-        let handle = manager.spawn(op)
-            .map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
+        let manager = process_manager().map_err(|error| error.context("cannot acquire the process manager"))?;
+        let handle = manager.spawn(op).map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
         Ok(Process { handle })
     }
 
@@ -347,40 +351,63 @@ impl Drop for Process {
 }
 
 pub struct ReadProcesses {
-    read_end: Socket,
+    replies: ReplyReader<Socket>,
     finished: bool,
 }
 
-impl ReadProcesses {
-    fn read_entry(&self) -> Result<Option<ProcInfo>, Error> {
-        let mut header = PacketHeader::default();
-        let header_bytes = unsafe {
-            slice::from_raw_parts_mut((&mut header as *mut PacketHeader).cast::<u8>(), size_of::<PacketHeader>())
-        };
-        self.read_end.read_exact(header_bytes)
-            .map_err(|error| error.context("reading process list header or end marker"))?;
+fn decode_process_record(value: &CallResult) -> Result<ProcInfo, Error> {
+    let schema = value.schema().ok_or_else(|| Error::invalid_encoding("expected a process record".into()))?;
 
-        if header.magic != VESPER_MAGIC || header.version != 1 || header.packet_type != PacketType::ProcessInfo as u32 {
-            return Err(Error::invalid_encoding("invalid process list header".into()));
-        }
-
-        if header.payload_len == 0 {
-            return Ok(None);
-        }
-
-        if header.payload_len as usize != size_of::<ProcInfo>() {
-            return Err(Error::invalid_encoding("invalid process entry size".into()));
-        }
-
-        let mut info = ProcInfo::zeroed();
-        let info_bytes = unsafe {
-            slice::from_raw_parts_mut((&mut info as *mut ProcInfo).cast::<u8>(), size_of::<ProcInfo>())
-        };
-        self.read_end.read_exact(info_bytes)
-            .map_err(|error| error.context("reading process entry payload"))?;
-
-        Ok(Some(info))
+    if schema.name != "vespertine.os.ProcInfo" || schema.version != 1 {
+        return Err(Error::invalid_encoding("unsupported process record schema".into()));
     }
+
+    let fields = decode_fields(schema, value.bytes())?;
+    let field = |name: &str| {
+        schema
+            .fields
+            .iter()
+            .zip(&fields)
+            .find_map(|((key, _), value)| (key.as_str() == name).then_some(value))
+            .ok_or_else(|| Error::invalid_encoding(format!("missing process field '{name}'")))
+    };
+    let number = |name: &str| match field(name)? {
+        Field::Number(value) => Ok(*value),
+        _ => Err(Error::invalid_encoding(format!("expected a number for process field '{name}'"))),
+    };
+    let out_of_range = |name: &str| Error::invalid_encoding(format!("process field '{name}' is out of range"));
+
+    let Field::Text(name) = field("name")? else {
+        return Err(Error::invalid_encoding("expected text for process name".into()));
+    };
+    if name.len() > PROC_NAME_LEN_MAX {
+        return Err(out_of_range("name"));
+    }
+
+    let mut info = ProcInfo::zeroed();
+    info.pid = usize::try_from(number("pid")?).map_err(|_| out_of_range("pid"))?;
+    info.user = UserID(u32::try_from(number("user")?).map_err(|_| out_of_range("user"))?);
+    info.set_name(name);
+    info.state = match number("state")? {
+        value if value == ProcState::Running as u64 => ProcState::Running,
+        value if value == ProcState::Terminating as u64 => ProcState::Terminating,
+        value if value == ProcState::Terminated as u64 => ProcState::Terminated,
+        value if value == ProcState::Suspended as u64 => ProcState::Suspended,
+        _ => return Err(out_of_range("state")),
+    };
+    info.active_threads = usize::try_from(number("active_threads")?).map_err(|_| out_of_range("active_threads"))?;
+    info.memory_usage = usize::try_from(number("memory_usage")?).map_err(|_| out_of_range("memory_usage"))?;
+    info.term_reason = match number("term_reason")? {
+        value if value == ProcTermReason::None as u64 => ProcTermReason::None,
+        value if value == ProcTermReason::Exited as u64 => ProcTermReason::Exited,
+        value if value == ProcTermReason::Terminated as u64 => ProcTermReason::Terminated,
+        value if value == ProcTermReason::Faulted as u64 => ProcTermReason::Faulted,
+        value if value == ProcTermReason::TerminatedBySignal as u64 => ProcTermReason::TerminatedBySignal,
+        _ => return Err(out_of_range("term_reason")),
+    };
+    info.term_code = u32::try_from(number("term_code")?).map_err(|_| out_of_range("term_code"))?;
+    info.term_detail = usize::try_from(number("term_detail")?).map_err(|_| out_of_range("term_detail"))?;
+    Ok(info)
 }
 
 impl Iterator for ReadProcesses {
@@ -391,7 +418,8 @@ impl Iterator for ReadProcesses {
             return None;
         }
 
-        let result = self.read_entry();
+        let result =
+            self.replies.next_item().map_err(kernel_reply_error).and_then(|item| item.as_ref().map(decode_process_record).transpose());
         if !matches!(&result, Ok(Some(_))) {
             self.finished = true;
         }
@@ -406,9 +434,8 @@ pub fn open_process(pid: usize, rights: AccessRights) -> Result<Process, Error> 
 fn encode_env(env: &BTreeMap<String, String>) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     for (name, value) in env {
-        if name.is_empty() || name.as_bytes().contains(&b'=') 
-            || name.as_bytes().contains(&0) || value.as_bytes().contains(&0) {
-                return Err(Error::invalid_argument("invalid environment entry".into()));
+        if name.is_empty() || name.as_bytes().contains(&b'=') || name.as_bytes().contains(&0) || value.as_bytes().contains(&0) {
+            return Err(Error::invalid_argument("invalid environment entry".into()));
         }
         bytes.extend_from_slice(name.as_bytes());
         bytes.push(b'=');

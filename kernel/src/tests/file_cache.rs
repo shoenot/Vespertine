@@ -1,17 +1,43 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::future::{Future, poll_fn};
-use core::pin::{Pin, pin};
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use core::task::{Poll, Waker};
+use core::future::{
+    Future,
+    poll_fn,
+};
+use core::pin::{
+    Pin,
+    pin,
+};
+use core::sync::atomic::{
+    AtomicBool,
+    AtomicUsize,
+    Ordering,
+};
+use core::task::{
+    Poll,
+    Waker,
+};
 
 use async_trait::async_trait;
 
-use crate::executor::waiter::{TerminationToken, wake_all};
+use crate::executor::waiter::{
+    TerminationToken,
+    wake_all,
+};
 use crate::memory::vmo::FileVmo;
-use crate::memory::{DIRECT_MAP_OFFSET, PAGE_SIZE_4K as PAGE};
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::storage::fs::{VfsNode, VfsNodeType, VfsReadError};
+use crate::memory::{
+    DIRECT_MAP_OFFSET,
+    PAGE_SIZE_4K as PAGE,
+};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::storage::fs::{
+    VfsNode,
+    VfsNodeType,
+    VfsReadError,
+};
 use crate::sync::IrqTicketLock;
 
 const PATTERN: u8 = 0xa7;
@@ -23,9 +49,7 @@ struct Event {
 }
 
 impl Event {
-    fn new() -> Self {
-        Self { state: IrqTicketLock::new((false, None)) }
-    }
+    fn new() -> Self { Self { state: IrqTicketLock::new((false, None)) } }
 
     async fn wait(&self) {
         poll_fn(|cx| {
@@ -36,7 +60,8 @@ impl Event {
 
             state.1 = Some(cx.waker().clone());
             Poll::Pending
-        }).await
+        })
+        .await
     }
 
     fn signal(&self) {
@@ -63,12 +88,7 @@ struct GatedFile {
 
 #[async_trait]
 impl VfsNode for GatedFile {
-    async fn read_at_phys(
-        &self,
-        offset: usize,
-        dest_phys: usize,
-        len: usize,
-    ) -> Result<usize, VfsReadError> {
+    async fn read_at_phys(&self, offset: usize, dest_phys: usize, len: usize) -> Result<usize, VfsReadError> {
         assert_eq!(offset, 0);
         assert_eq!(len, PAGE);
 
@@ -86,13 +106,9 @@ impl VfsNode for GatedFile {
         Ok(len)
     }
 
-    fn size(&self) -> usize {
-        self.size.load(Ordering::Acquire)
-    }
+    fn size(&self) -> usize { self.size.load(Ordering::Acquire) }
 
-    fn node_type(&self) -> VfsNodeType {
-        VfsNodeType::File
-    }
+    fn node_type(&self) -> VfsNodeType { VfsNodeType::File }
 }
 
 fn fixture(fail_once: bool) -> (Arc<GatedFile>, Arc<FileVmo>) {
@@ -109,16 +125,12 @@ fn fixture(fail_once: bool) -> (Arc<GatedFile>, Arc<FileVmo>) {
     (file, cache)
 }
 
-async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> {
-    poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await
-}
+async fn poll_once<F: Future>(mut future: Pin<&mut F>) -> Poll<F::Output> { poll_fn(|cx| Poll::Ready(future.as_mut().poll(cx))).await }
 
 fn assert_filled(cache: &FileVmo) {
     let frame = cache.cached_frame(0).expect("fill did not publish a frame");
     // The fixture has no concurrent writer at this point.
-    let bytes = unsafe {
-        core::slice::from_raw_parts(frame.virt() as *const u8, PAGE)
-    };
+    let bytes = unsafe { core::slice::from_raw_parts(frame.virt() as *const u8, PAGE) };
     assert!(bytes.iter().all(|&byte| byte == PATTERN));
 }
 

@@ -1,14 +1,17 @@
 use vespertine_abi::op::MemPoolOp;
 use vespertine_abi::{
-    AccessRights, FileOp, HandleID, Invocation
+    AccessRights,
+    FileOp,
+    HandleID,
+    Invocation,
 };
 
+use crate::klogln;
 use crate::object::invoke::InvokeContext;
 use crate::object::vfs::{
     kernel_invoke,
     kernel_walk,
 };
-use crate::klogln;
 
 const TEST_ELF: &str = "/System/Core/hesper";
 
@@ -25,13 +28,26 @@ pub(super) async fn run() {
 
 async fn test_native_vmo_rights() {
     use alloc::sync::Arc;
-    use vespertine_abi::{ProcOp, VmoOp};
 
-    use crate::memory::{FaultError, PAGE_SIZE_4K as PAGE};
+    use vespertine_abi::{
+        ProcOp,
+        VmoOp,
+    };
+
     use crate::memory::vmo::AnonymousVmo;
+    use crate::memory::{
+        FaultError,
+        PAGE_SIZE_4K as PAGE,
+    };
     use crate::object::fs::file::FileObj;
-    use crate::object::invoke::InvocationError::{AccessDenied, UnsupportedOperation};
-    use crate::object::vfs::{kernel_close, kernel_register_obj};
+    use crate::object::invoke::InvocationError::{
+        AccessDenied,
+        UnsupportedOperation,
+    };
+    use crate::object::vfs::{
+        kernel_close,
+        kernel_register_obj,
+    };
     use crate::object::vmo::VmoObject;
     use crate::process::current_process;
 
@@ -41,23 +57,13 @@ async fn test_native_vmo_rights() {
     const NONE: usize = USER | (1 << 7);
     const SELF: HandleID = HandleID(1);
 
-    let map = |vm_flags| Invocation::Vmo(VmoOp::MapIntoProc {
-        vaddr: 0,
-        len: PAGE,
-        vm_flags,
-    });
-    let protect = |vaddr, prot| Invocation::Proc(ProcOp::Mprotect {
-        vaddr,
-        len: PAGE,
-        prot,
-    });
+    let map = |vm_flags| Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: PAGE, vm_flags });
+    let protect = |vaddr, prot| Invocation::Proc(ProcOp::Mprotect { vaddr, len: PAGE, prot });
     let unmap = |vaddr| Invocation::Proc(ProcOp::Unmap { vaddr, len: PAGE });
 
     // Ext2 gives us a readable cache handle with mapping disabled.
-    let file = kernel_walk(TEST_ELF, HandleID(0), AccessRights::READ, InvokeContext::kernel())
-        .await.unwrap();
-    let raw = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel())
-        .await.unwrap());
+    let file = kernel_walk(TEST_ELF, HandleID(0), AccessRights::READ, InvokeContext::kernel()).await.unwrap();
+    let raw = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel()).await.unwrap());
     assert_eq!(kernel_invoke(raw, map(USER), InvokeContext::kernel()).await, Err(AccessDenied));
 
     for offset in [0, PAGE] {
@@ -98,12 +104,8 @@ async fn test_native_vmo_rights() {
 
     // The in-memory file produces a mappable snapshot with attenuated rights.
     let bytes = b"read-only snapshot";
-    let file = kernel_register_obj(
-        Arc::new(FileObj::new(bytes.as_ptr(), bytes.len())),
-        AccessRights::READ,
-    );
-    let snapshot = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel())
-        .await.unwrap());
+    let file = kernel_register_obj(Arc::new(FileObj::new(bytes.as_ptr(), bytes.len())), AccessRights::READ);
+    let snapshot = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel()).await.unwrap());
     kernel_close(file).unwrap();
 
     assert_eq!(kernel_invoke(snapshot, map(RW), InvokeContext::kernel()).await, Err(AccessDenied));
@@ -128,19 +130,14 @@ async fn test_native_vmo_rights() {
     // A backed no-access mapping keeps the RW ceiling after handle closure.
     let backing = AnonymousVmo::new(PAGE);
     let frame = backing.get_page(0).unwrap();
-    let vmo = kernel_register_obj(
-        Arc::new(VmoObject::new(backing)),
-        AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE,
-    );
+    let vmo = kernel_register_obj(Arc::new(VmoObject::new(backing)), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE);
     let addr = kernel_invoke(vmo, map(NONE), InvokeContext::kernel()).await.unwrap();
     kernel_close(vmo).unwrap();
 
     let proc = current_process().unwrap();
-    let fault = || { 
+    let fault = || {
         let slot = proc.vmm.read();
-        slot.as_ref()
-            .expect("test process has no address space")
-            .handle_page_fault(addr, USER)
+        slot.as_ref().expect("test process has no address space").handle_page_fault(addr, USER)
     };
     assert_eq!(fault(), Err(FaultError::AccessDenied));
 
@@ -163,18 +160,22 @@ async fn test_native_vmo_rights() {
 
 async fn test_pool_reservation_lifetime() {
     use alloc::sync::Arc;
-    use vespertine_abi::{ProcOp, VmoOp};
+
+    use vespertine_abi::{
+        ProcOp,
+        VmoOp,
+    };
 
     use crate::memory::PAGE_SIZE_4K as PAGE;
     use crate::object::invoke::InvocationError;
     use crate::object::mempool::MemPool;
-    use crate::object::vfs::{kernel_close, kernel_register_obj};
+    use crate::object::vfs::{
+        kernel_close,
+        kernel_register_obj,
+    };
     use crate::process::current_process;
 
-    let parent = kernel_register_obj(
-        Arc::new(MemPool::new(Some(PAGE), None)),
-        AccessRights::WRITE | AccessRights::CREATE,
-    );
+    let parent = kernel_register_obj(Arc::new(MemPool::new(Some(PAGE), None)), AccessRights::WRITE | AccessRights::CREATE);
     let new_subpool = || Invocation::MemPool(MemPoolOp::CreateSubPool { limit: PAGE });
     let left = HandleID(kernel_invoke(parent, new_subpool(), InvokeContext::kernel()).await.unwrap());
     let right = HandleID(kernel_invoke(parent, new_subpool(), InvokeContext::kernel()).await.unwrap());
@@ -192,10 +193,7 @@ async fn test_pool_reservation_lifetime() {
     // Install a writable PTE so unmap also goes through frame retirement.
     {
         let slot = current_process().unwrap().vmm.read();
-        slot.as_ref()
-            .expect("test process has no address space")
-            .handle_page_fault(addr, 0b110)
-            .unwrap();
+        slot.as_ref().expect("test process has no address space").handle_page_fault(addr, 0b110).unwrap();
     }
 
     kernel_close(vmo).unwrap();
@@ -221,20 +219,24 @@ async fn test_pool_reservation_lifetime() {
 }
 
 async fn test_private_copy_pool_charge() {
-    use vespertine_abi::{ProcOp, VmoOp};
+    use vespertine_abi::{
+        ProcOp,
+        VmoOp,
+    };
 
     use crate::memory::PAGE_SIZE_4K as PAGE;
     use crate::object::invoke::InvocationError;
     use crate::object::vfs::kernel_close;
-    use crate::process::{DEFAULT_PROCESS_MEMORY_LIMIT, current_process};
+    use crate::process::{
+        DEFAULT_PROCESS_MEMORY_LIMIT,
+        current_process,
+    };
 
     let proc = current_process().unwrap();
-    let _reservation = proc.default_pool
-        .allocate_backing(DEFAULT_PROCESS_MEMORY_LIMIT - PAGE)
-        .expect("leave one page available in the kernel test pool");
+    let _reservation =
+        proc.default_pool.allocate_backing(DEFAULT_PROCESS_MEMORY_LIMIT - PAGE).expect("leave one page available in the kernel test pool");
 
-    let file = kernel_walk(TEST_ELF, HandleID(0), AccessRights::READ, InvokeContext::kernel())
-        .await.unwrap();
+    let file = kernel_walk(TEST_ELF, HandleID(0), AccessRights::READ, InvokeContext::kernel()).await.unwrap();
 
     let copy = |len| Invocation::File(FileOp::GetPrivateVmo { offset: 0, len });
     let allocate = || Invocation::MemPool(MemPoolOp::AllocateVmo { size: 1 });
@@ -254,7 +256,9 @@ async fn test_private_copy_pool_charge() {
             vm_flags: 0b101, // USER | WRITE
         }),
         InvokeContext::kernel(),
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     kernel_close(private).unwrap();
 
     assert_eq!(
@@ -263,11 +267,7 @@ async fn test_private_copy_pool_charge() {
         "the private mapping must still hold the default pool's last page",
     );
 
-    kernel_invoke(
-        HandleID(1),
-        Invocation::Proc(ProcOp::Unmap { vaddr: addr, len: PAGE }),
-        InvokeContext::kernel(),
-    ).await.unwrap();
+    kernel_invoke(HandleID(1), Invocation::Proc(ProcOp::Unmap { vaddr: addr, len: PAGE }), InvokeContext::kernel()).await.unwrap();
 
     let recycled = HandleID(kernel_invoke(HandleID(4), allocate(), InvokeContext::kernel()).await.unwrap());
     kernel_close(recycled).unwrap();
@@ -276,21 +276,25 @@ async fn test_private_copy_pool_charge() {
 
 async fn test_failed_spawn_releases_child() {
     use alloc::sync::Arc;
-    use vespertine_abi::{ProcManOp, SpawnCredentials};
+
+    use vespertine_abi::{
+        ProcManOp,
+        SpawnCredentials,
+    };
 
     use crate::memory::PAGE_SIZE_4K as PAGE;
     use crate::object::fs::directory::Directory;
     use crate::object::invoke::InvocationError;
-    use crate::object::vfs::{kernel_close, kernel_register_obj};
+    use crate::object::vfs::{
+        kernel_close,
+        kernel_register_obj,
+    };
     use crate::process::procman::ProcessManager;
 
     let pm = kernel_register_obj(Arc::new(ProcessManager {}), AccessRights::CREATE);
-    let exec = kernel_walk(
-        TEST_ELF,
-        HandleID(0),
-        AccessRights::READ | AccessRights::EXECUTE,
-        InvokeContext::kernel(),
-    ).await.expect("open valid ELF for rollback test");
+    let exec = kernel_walk(TEST_ELF, HandleID(0), AccessRights::READ | AccessRights::EXECUTE, InvokeContext::kernel())
+        .await
+        .expect("open valid ELF for rollback test");
 
     let marker = Arc::new(Directory::new());
     let marker_handle = kernel_register_obj(marker.clone(), AccessRights::TRAVERSE);
@@ -325,11 +329,7 @@ async fn test_failed_spawn_releases_child() {
         Err(InvocationError::OutOfMemory),
         "spawn must fail during initial stack setup",
     );
-    assert_eq!(
-        Arc::strong_count(&marker),
-        baseline,
-        "failed spawn retained its child handle table",
-    );
+    assert_eq!(Arc::strong_count(&marker), baseline, "failed spawn retained its child handle table",);
 
     for handle in [marker_handle, exec, pm] {
         kernel_close(handle).unwrap();

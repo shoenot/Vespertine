@@ -17,15 +17,23 @@ use vespertine_abi::{
 };
 
 use crate::memory::vmo::AnonymousVmo;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::mount::mount;
 use crate::object::namespace::DirLocation;
-use crate::process::Process;
 use crate::object::obj::KernelObject;
+use crate::process::{
+    Process,
+    current_process,
+};
 use crate::security::permissions::FilePermissions;
 use crate::sync::KernelOnceCell;
-use crate::process::current_process;
-use crate::{klogln, klogln_serial};
+use crate::{
+    klogln,
+    klogln_serial,
+};
 
 pub static ROOT_DIRECTORY: KernelOnceCell<Arc<dyn KernelObject>> = KernelOnceCell::new();
 
@@ -42,8 +50,7 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
             Ok(entry) => (entry.object.clone(), entry.rights),
             Err(e) => {
                 if e == InvocationError::AccessDenied {
-                    let details = table.get(&handle)
-                        .map(|entry| (entry.object.clone(), entry.rights));
+                    let details = table.get(&handle).map(|entry| (entry.object.clone(), entry.rights));
                     drop(table);
 
                     if let Some((object, held)) = details {
@@ -66,11 +73,7 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
 
 pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights, mut bytes: &[u8]) -> Result<(), InvocationError> {
     while !bytes.is_empty() {
-        let op = FileOp::Write {
-            offset: 0,
-            buffer_ptr: bytes.as_ptr() as usize,
-            len: bytes.len(),
-        };
+        let op = FileOp::Write { offset: 0, buffer_ptr: bytes.as_ptr() as usize, len: bytes.len() };
 
         let count = object.invoke(Invocation::File(op), rights, InvokeContext::kernel()).await?;
         if count == 0 {
@@ -83,9 +86,7 @@ pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights
     Ok(())
 }
 
-pub fn kernel_close(handle: HandleID) -> Result<(), InvocationError> {
-    current_process().expect("No active process").close_handle(handle)
-}
+pub fn kernel_close(handle: HandleID) -> Result<(), InvocationError> { current_process().expect("No active process").close_handle(handle) }
 
 pub fn kernel_duplicate(handle: HandleID, requested_rights: AccessRights) -> Result<HandleID, InvocationError> {
     current_process().expect("No active process").handles.write().duplicate(handle, requested_rights)
@@ -169,7 +170,7 @@ impl KernelObject for FileDescription {
                     self.cursor.fetch_add(bytes, Ordering::SeqCst);
                 }
                 Ok(bytes)
-            }
+            },
             Invocation::File(FileOp::Write { offset, .. }) => {
                 let use_cursor = *offset == usize::MAX;
                 if use_cursor {
@@ -182,12 +183,14 @@ impl KernelObject for FileDescription {
                     self.cursor.fetch_add(bytes, Ordering::SeqCst);
                 }
                 Ok(bytes)
-            }
+            },
             Invocation::File(FileOp::Seek { offset, whence }) => {
                 let current = self.cursor.load(Ordering::SeqCst) as i64;
                 let file_size = if *whence == 2 {
                     let mut stat = MaybeUninit::<FileStat>::uninit();
-                    self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers()).await?;
+                    self.inner
+                        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers())
+                        .await?;
                     unsafe { stat.assume_init().size as i64 }
                 } else {
                     0
@@ -206,7 +209,7 @@ impl KernelObject for FileDescription {
 
                 self.cursor.store(new_cursor as usize, Ordering::SeqCst);
                 Ok(new_cursor as usize)
-            }
+            },
             // Transparently pass through GetVmo, Stat, etc. directly to Ext2File
             _ => self.inner.invoke(invocation, rights, ctx).await,
         }
@@ -218,4 +221,3 @@ impl KernelObject for FileDescription {
         self.inner.copy_file_into_vmo(offset, bytes, backing).await
     }
 }
-

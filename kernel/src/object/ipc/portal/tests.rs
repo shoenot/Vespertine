@@ -1,13 +1,30 @@
-use core::task::{Context, Poll};
-
 use alloc::sync::Arc;
-use vespertine_abi::{AccessRights, BrokerOp, CapabilityID, Invocation};
+use core::task::{
+    Context,
+    Poll,
+};
 
-use super::{Portal, SocketEndpoint, current_process};
-use crate::object::invoke::{InvocationError, InvokeContext};
+use vespertine_abi::{
+    AccessRights,
+    BrokerOp,
+    CapabilityID,
+    Invocation,
+};
+
+use super::{
+    Portal,
+    SocketEndpoint,
+    current_process,
+};
+use crate::executor::waiter::{
+    TerminationToken,
+    wake_all,
+};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::obj::KernelObject;
-use crate::executor::waiter::{TerminationToken, wake_all};
-
 use crate::tests::support::counting_waker;
 
 fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
@@ -18,19 +35,11 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     let filler = alloc::vec![0xa5; queued];
     assert_eq!(bus.inner.lock().buffer.push_slice(&filler), queued);
 
-    let portal = Portal {
-        owner: Arc::clone(caller),
-        accept_tx: writer,
-        capability: CapabilityID(1),
-        max_rights: AccessRights::READ,
-    };
+    let portal = Portal { owner: Arc::clone(caller), accept_tx: writer, capability: CapabilityID(1), max_rights: AccessRights::READ };
     let token = TerminationToken::new();
     let initial_handles = caller.handles.read().entries.len();
     let mut connect = portal.invoke(
-        Invocation::Broker(BrokerOp::Request {
-            capability: portal.capability,
-            requested_rights: AccessRights::READ,
-        }),
+        Invocation::Broker(BrokerOp::Request { capability: portal.capability, requested_rights: AccessRights::READ }),
         AccessRights::READ,
         InvokeContext::for_thread(&token),
     );

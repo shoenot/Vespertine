@@ -1,14 +1,16 @@
 #![no_std]
 #![no_main]
 
-pub mod system;
+extern crate alloc;
+
+mod allocator;
+pub mod dir;
 pub mod service;
+pub mod system;
 
 unsafe extern "C" {
     fn abort() -> !;
 }
 
 #[panic_handler]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    unsafe { abort() }
-}
+fn panic(_: &core::panic::PanicInfo<'_>) -> ! { unsafe { abort() } }

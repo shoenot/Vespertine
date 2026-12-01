@@ -1,154 +1,132 @@
-use alloc::collections::btree_map::BTreeMap;
+use alloc::collections::btree_map::{
+    BTreeMap,
+    Entry,
+};
+use alloc::format;
 
-use vespertine_abi::typed::{
-    FileSizeValue,
-    UserValue,
-    ValueType,
-};
-use vespertine_abi::{
-    ProcInfo,
-    UserID,
-};
-use vcli::args::{Command, Opt};
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
+use vespertine_abi::typed::UserValue;
 use vstd::auth::AuthClient;
-use vstd::list_processes;
-use vstd::prelude::*;
+use vstd::packet::record::{
+    Field,
+    NUMBER,
+    TEXT,
+};
+use vstd::packet::{
+    PacketOutput,
+    RecordDescriptor,
+};
+use vstd::socket::Socket;
 use vstd::system::SystemInformation;
-use vstd::typed::{user_value, write_help};
+use vstd::{
+    Error,
+    list_processes,
+};
 
-pub const SYS_PROCS_LIST_SCHEMA: u64 = 1;
-pub const SYS_INFO_SCHEMA: u64 = 2;
+const SYSTEM_INFO: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.sys.SystemInfo",
+    version: 1,
+    fields: &[
+        ("kernel", TEXT),
+        ("kernel_version", TEXT),
+        ("kernel_commit", TEXT),
+        ("architecture", TEXT),
+        ("cpu_model", TEXT),
+        ("logical_cpus", NUMBER),
+        ("uptime_ns", NUMBER),
+        ("managed_memory_bytes", NUMBER),
+        ("free_memory_bytes", NUMBER),
+        ("root_total_bytes", NUMBER),
+        ("root_used_bytes", NUMBER),
+    ],
+};
 
-pub fn procs(args: &[String]) -> Result<(), Error> {
-    let matches = Command::new("procs").parse(args).map_err(Error::from)?;
+const PROCESS: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD + 1,
+    name: "vespertine.sys.Process",
+    version: 1,
+    fields: &[
+        ("pid", NUMBER),
+        ("name", TEXT),
+        ("user_id", NUMBER),
+        ("user_name", TEXT),
+        ("user_display_name", TEXT),
+        ("user_first_name", TEXT),
+        ("user_last_name", TEXT),
+        ("state", TEXT),
+        ("threads", NUMBER),
+        ("memory_bytes", NUMBER),
+        ("reason", NUMBER),
+        ("code", NUMBER),
+        ("detail", NUMBER),
+    ],
+};
 
-    if matches.flag("help") {
-        println!("usage: sys procs");
-        return Ok(());
-    }
+pub fn info(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+    let info = SystemInformation::snapshot()?;
+    let mut rows = out.records(SYSTEM_INFO)?;
 
-    if matches.positional_count() > 0 {
-        return Err(Error::invalid_argument("usage: sys procs".into()));
-    }
-
-    let entries = list_processes()?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| error.context("cannot read process listing"))?;
-    let users = resolve_users(&entries)?;
-
-    let mut out = RecordStream::typed_default_out(
-        SYS_PROCS_LIST_SCHEMA,
+    rows.row(
         &[
-            ("pid", ValueType::Integer),
-            ("name", ValueType::String),
-            ("user", ValueType::User),
-            ("state", ValueType::String),
-            ("threads", ValueType::Integer),
-            ("memory", ValueType::FileSize),
-            ("reason", ValueType::Integer),
-            ("code", ValueType::Integer),
-            ("detail", ValueType::Integer),
+            Field::Text(text(&info.kernel_name, info.kernel_name_len as usize)?),
+            Field::Text(text(&info.kernel_version, info.kernel_version_len as usize)?),
+            Field::Text(text(&info.kernel_commit, info.kernel_commit_len as usize)?),
+            Field::Text(text(&info.architecture, info.architecture_len as usize)?),
+            Field::Text(text(&info.cpu_model, info.cpu_model_len as usize)?),
+            Field::Number(u64::from(info.online_logical_cpus)),
+            Field::Number(info.uptime_ns),
+            Field::Number(info.managed_memory_bytes),
+            Field::Number(info.free_memory_bytes),
+            Field::Number(info.total_root_bytes),
+            Field::Number(info.used_root_bytes),
         ],
-        &["pid", "name", "state"],
-    )?;
-    out.list_intent()?;
-    out.table(&["pid", "name", "user", "state", "threads", "memory", "reason", "code", "detail"])?;
+        || None,
+    )
+}
+
+pub fn procs(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+    let entries = list_processes()?;
+    let mut auth = AuthClient::connect()?;
+    let mut users: BTreeMap<u32, UserValue> = BTreeMap::new();
+    let mut rows = out.records(PROCESS)?;
 
     for entry in entries {
-        let user = users.get(&entry.user.0).copied().unwrap_or_else(|| user_value(entry.user.0));
-        out.row_values(&[
-            TypedValue::Integer(entry.pid as i128),
-            TypedValue::String(entry.name().into()),
-            TypedValue::User(user),
-            TypedValue::String(entry.short_status().into()),
-            TypedValue::Integer(entry.active_threads as i128),
-            TypedValue::FileSize(FileSizeValue { bytes: entry.memory_usage as i128, block_size: 0, blocks: 0, flags: 0, reserved: 0 }),
-            TypedValue::Integer(entry.term_reason as i128),
-            TypedValue::Integer(entry.term_code as i128),
-            TypedValue::Integer(entry.term_detail as i128),
-        ])?;
-    }
+        let entry = entry.map_err(|e| e.context("reading process listing"))?;
+        let user = match users.entry(entry.user.0) {
+            Entry::Occupied(slot) => slot.into_mut(),
+            Entry::Vacant(slot) => {
+                let account = auth.lookup_id(entry.user)?;
+                slot.insert(account.user)
+            },
+        };
+        let name = entry.name();
+        let status = entry.short_status();
 
-    out.finish()?;
-;
+        rows.row(
+            &[
+                Field::Number(entry.pid as u64),
+                Field::Text(name),
+                Field::Number(u64::from(entry.user.0)),
+                Field::Text(text(&user.name, usize::from(user.name_len))?),
+                Field::Text(text(&user.display_name, usize::from(user.display_name_len))?),
+                Field::Text(text(&user.first_name, usize::from(user.first_name_len))?),
+                Field::Text(text(&user.last_name, usize::from(user.last_name_len))?),
+                Field::Text(status),
+                Field::Number(entry.active_threads as u64),
+                Field::Number(entry.memory_usage as u64),
+                Field::Number(entry.term_reason as u64),
+                Field::Number(u64::from(entry.term_code)),
+                Field::Number(entry.term_detail as u64),
+            ],
+            || Some(format!("{:>5}  {:<20}  {status}", entry.pid, name)),
+        )?
+    }
 
     Ok(())
 }
 
-pub fn sysinfo(args: &[String]) -> Result<(), Error> {
-    const INFO_OPTIONS: &[Opt] = &[];
-    let matches = Command::new("info")
-        .options(INFO_OPTIONS)
-        .parse(args)
-        .map_err(Error::from)?;
-
-    if matches.flag("help") {
-        return write_help("usage: sys info");
-    }
-    if matches.positional_count() > 0 {
-        return Err(Error::invalid_argument("usage: sys info".into()));
-    }
-
-    let info = SystemInformation::snapshot()?;
-
-    let values = [
-        snapshot_text(&info.kernel_name, info.kernel_name_len)?,
-        snapshot_text(&info.kernel_version, info.kernel_version_len)?,
-        snapshot_text(&info.kernel_commit, info.kernel_commit_len)?,
-        snapshot_text(&info.architecture, info.architecture_len)?,
-        snapshot_text(&info.cpu_model, info.cpu_model_len)?,
-        TypedValue::Integer(i128::from(info.online_logical_cpus)),
-        TypedValue::Integer(i128::from(info.uptime_ns)),
-    ];
-
-    let mut out = RecordStream::typed_default_out(
-        SYS_INFO_SCHEMA,
-        &[
-            ("kernel", ValueType::String),
-            ("kernel_version", ValueType::String),
-            ("kernel_commit", ValueType::String),
-            ("architecture", ValueType::String),
-            ("cpu_model", ValueType::String),
-            ("logical_cpus", ValueType::Integer),
-            ("uptime_ns", ValueType::Integer),
-        ],
-        &["kernel", "kernel_version", "architecture"],
-    )?;
-    out.details(&[
-        "kernel",
-        "kernel_version",
-        "kernel_commit",
-        "architecture",
-        "cpu_model",
-        "logical_cpus",
-        "uptime_ns",
-    ])?;
-    out.details_intent()?;
-    out.row_values(&values)?;
-    out.finish()
-}
-
-fn resolve_users(entries: &[ProcInfo]) -> Result<BTreeMap<u32, UserValue>, Error> {
-    let mut users = BTreeMap::new();
-    for entry in entries {
-        if users.contains_key(&entry.user.0) {
-            continue;
-        }
-        users.insert(entry.user.0, user_value(entry.user.0));
-    }
-
-    let mut auth = AuthClient::connect()?;
-
-    for user_id in users.keys().copied().collect::<Vec<_>>() {
-        let account = auth.lookup_id(UserID(user_id))?;
-        users.insert(user_id, account.user);
-    }
-    Ok(users)
-}
-
-
-fn snapshot_text(bytes: &[u8], len: u32) -> Result<TypedValue, Error> {
-    let bytes = bytes.get(..len as usize).ok_or_else(|| Error::invalid_encoding("invalid system snapshot field length".into()))?;
-    let text = core::str::from_utf8(bytes).map_err(|_| Error::invalid_encoding("invalid UTF-8 in system snapshot".into()))?;
-    Ok(TypedValue::String(text.into()))
+fn text(bytes: &[u8], len: usize) -> Result<&str, Error> {
+    let bytes = bytes.get(..len).ok_or_else(|| Error::invalid_encoding("invalid text field length".into()))?;
+    str::from_utf8(bytes).map_err(|_| Error::invalid_encoding("invalid UTF-8 in text field".into()))
 }

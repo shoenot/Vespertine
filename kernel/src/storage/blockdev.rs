@@ -4,8 +4,8 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 use core::ptr::copy_nonoverlapping;
 
-use crate::executor::async_mutex::AsyncMutex;
 use crate::drivers::virtio::blk::BlockTransferFuture;
+use crate::executor::async_mutex::AsyncMutex;
 use crate::memory::{
     ALLOCATOR,
     DIRECT_MAP_OFFSET,
@@ -74,9 +74,7 @@ pub trait AsyncBlockDevice: Send + Sync + Debug {
     /// so the device does not retain access to `buf_phys` after this call returns.
     fn write_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()>;
 
-    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> {
-        Err(BlockFlushError::Unsupported)
-    }
+    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> { Err(BlockFlushError::Unsupported) }
 
     fn sector_size(&self) -> usize { 512 }
 }
@@ -111,9 +109,7 @@ pub enum BlockFlushError {
 }
 
 impl BlockCacheInner {
-    fn find(&self, block_id: usize) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.block_id == Some(block_id))
-    }
+    fn find(&self, block_id: usize) -> Option<usize> { self.entries.iter().position(|entry| entry.block_id == Some(block_id)) }
 
     fn victim(&mut self, reserved: &[usize]) -> usize {
         if let Some(index) = self.entries.iter().position(|entry| entry.block_id.is_none()) {
@@ -134,20 +130,11 @@ impl BlockCache {
     pub fn new(device: Arc<dyn AsyncBlockDevice>, block_size: usize, num_entries: usize) -> Self {
         assert!(num_entries > 0);
         let sectors_per_block = block_size / device.sector_size();
-        let entries = (0..num_entries).map(|_| CacheEntry {
-            block_id: None,
-            referenced: false,
-            dirty: false,
-            pending_write: None,
-            data: vec![0; block_size],
-        }).collect();
+        let entries = (0..num_entries)
+            .map(|_| CacheEntry { block_id: None, referenced: false, dirty: false, pending_write: None, data: vec![0; block_size] })
+            .collect();
 
-        Self {
-            device,
-            block_size,
-            sectors_per_block,
-            inner: AsyncMutex::new(BlockCacheInner { entries, clock_hand: 0 }),
-        }
+        Self { device, block_size, sectors_per_block, inner: AsyncMutex::new(BlockCacheInner { entries, clock_hand: 0 }) }
     }
 
     async fn finish_write(entry: &mut CacheEntry) -> Result<(), ()> {
@@ -170,19 +157,13 @@ impl BlockCache {
             let block_id = entry.block_id.expect("dirty cache entry without a block");
             let sector = block_id as u64 * self.sectors_per_block as u64;
             let dma = DmaBuffer::from_slice(&entry.data)?;
-            entry.pending_write = Some(self.device.write_sectors(
-                sector, self.sectors_per_block as u32, dma.phys() as u64,
-            )?);
+            entry.pending_write = Some(self.device.write_sectors(sector, self.sectors_per_block as u32, dma.phys() as u64)?);
         }
 
         Self::finish_write(entry).await
     }
 
-    async fn load_entry(
-        &self,
-        inner: &mut BlockCacheInner,
-        block_id: usize,
-        reserved: &[usize],) -> Result<usize, ()> {
+    async fn load_entry(&self, inner: &mut BlockCacheInner, block_id: usize, reserved: &[usize]) -> Result<usize, ()> {
         if let Some(index) = inner.find(block_id) {
             return Ok(index);
         }
@@ -202,11 +183,7 @@ impl BlockCache {
 
     /// Load and reserve every block before editing any of them.
     /// The edit callback runs under the cache lock and must be infallible.
-    pub(crate) async fn update_blocks(
-        &self,
-        blocks: &[usize],
-        mut edit: impl FnMut(usize, &mut [u8]) + Send,
-    ) -> Result<(), ()> {
+    pub(crate) async fn update_blocks(&self, blocks: &[usize], mut edit: impl FnMut(usize, &mut [u8]) + Send) -> Result<(), ()> {
         let mut inner = self.inner.lock().await;
         let mut reserved = [0; 4];
         if blocks.len() > inner.entries.len() || blocks.len() > reserved.len() {
@@ -248,12 +225,12 @@ impl BlockCache {
             Some(index) => {
                 Self::finish_write(&mut inner.entries[index]).await?;
                 index
-            }
+            },
             None => {
                 let index = inner.victim(&[]);
                 self.flush_entry(&mut inner.entries[index]).await?;
                 index
-            }
+            },
         };
 
         let entry = &mut inner.entries[index];

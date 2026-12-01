@@ -4,29 +4,40 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use vespertine_abi::{Invocation, LogLevel, ProcInfo};
-use vespertine_abi::tag::{CAP_LOGGER, CAP_SERIAL_WRITE};
-use vstd::broker::Broker;
-use vstd::portal::PortalFactory;
-use vstd::proc::Waiter;
-use vstd::Write;
-use core::str;
 use core::fmt::Write as _;
+use core::str;
+use core::task::Poll;
 
+use vespertine_abi::tag::{
+    CAP_LOGGER,
+    CAP_SERIAL_WRITE,
+};
+use vespertine_abi::{
+    MAX_LOG_PAYLOAD_BYTES,
+    ProcInfo,
+};
 use vespertine_common::datetime::epoch_to_datetime;
-use vsys::sys_close;
+use vstd::broker::Broker;
 use vstd::clock::Time;
-use vstd::fs::{link_object, resolve};
-use vstd::log::MAX_LOG_MESSAGE_BYTES;
-use vstd::{Process, prelude::*};
+use vstd::fs::{
+    link_object,
+    resolve,
+};
+use vstd::log::LogMessage;
+use vstd::packet::ServicePacketReader;
+use vstd::portal::PortalFactory;
+use vstd::prelude::*;
+use vstd::proc::Waiter;
+use vstd::{
+    Process,
+    Write,
+};
+use vsys::sys_close;
 
 const LOG_ROOT: &str = "/System/Logs";
 const LOG_BOOT_ROOT: &str = "/System/Logs/Boots";
 const MAX_RECORD_BYTES: usize = 4096;
 const RETAIN_BOOT_COUNT: usize = 8;
-
-// 4 for msg len and 1 for log level
-const HEADER_BYTES: usize = 5;
 
 fn publish_log() -> Result<Socket, Error> {
     let services = resolve(&Path::new("/System/Services"), AccessRights::CREATE)?;
@@ -48,43 +59,7 @@ fn publish_log() -> Result<Socket, Error> {
 struct Client {
     socket: Socket,
     caller: ProcInfo,
-    buffer: [u8; HEADER_BYTES + MAX_LOG_MESSAGE_BYTES],
-    filled: usize,
-    target: usize,
-}
-
-impl Client {
-    // returns the end of one complete frame or None if more bytes are needed
-    fn read_message(&mut self) -> Result<Option<(usize, LogLevel)>, Error> {
-        loop {
-            match self.socket.read(&mut self.buffer[self.filled..self.target]) {
-                Ok(0) => return Err(Error::end_of_stream("Log client closed".into())),
-                Ok(count) => self.filled += count,
-                Err(error) if error.kind == ErrorKind::WouldBlock => return Ok(None),
-                Err(error) => return Err(error),
-            }
-
-            if self.filled < self.target {
-                continue;
-            }
-
-            if self.target == HEADER_BYTES {
-                let header = [self.buffer[0], self.buffer[1], self.buffer[2], self.buffer[3]];
-                let len = u32::from_le_bytes(header) as usize;
-                if len == 0 || len > MAX_LOG_MESSAGE_BYTES {
-                    return Err(Error::invalid_argument("Invalid log message length".into()));
-                }
-                self.target = HEADER_BYTES + len;
-                continue;
-            }
-
-            let end = self.target;
-            let log_level = LogLevel::from_raw(self.buffer[4]);
-            self.filled = 0;
-            self.target = HEADER_BYTES;
-            return Ok(Some((end, log_level)));
-        }
-    }
+    reader: ServicePacketReader,
 }
 
 struct AppendFile {
@@ -112,8 +87,8 @@ impl AppendFile {
 }
 
 fn open_serial_sink() -> Result<Socket, Error> {
-    let serial_grant = env::capability(CAP_SERIAL_WRITE)
-        .ok_or_else(|| Error::access_denied("vlog requires a serial opener grant".into()))?;
+    let serial_grant =
+        env::capability(CAP_SERIAL_WRITE).ok_or_else(|| Error::access_denied("vlog requires a serial opener grant".into()))?;
 
     let serial_broker = Broker::from_handle(serial_grant.id);
     let serial_socket_id = serial_broker.request(CAP_SERIAL_WRITE, AccessRights::WRITE)?;
@@ -137,7 +112,6 @@ fn main() -> Result<(), Error> {
 
     let mut index = AppendFile::open(&format!("{}/index.vlog", boot_dir))?;
     let mut processes = BTreeMap::<String, AppendFile>::new();
-    let mut buf = [0u8; MAX_RECORD_BYTES];
 
     println!("vlog online: {}", boot_id);
 
@@ -146,7 +120,7 @@ fn main() -> Result<(), Error> {
         Err(e) => {
             println!("[WARN] [vlog] Could not open serial device: {:?}", e);
             None
-        }
+        },
     };
 
     let accept = publish_log()?;
@@ -164,21 +138,21 @@ fn main() -> Result<(), Error> {
                 continue;
             }
 
-            match clients[i].read_message() {
-                Ok(Some((end, level))) => {
-                    let client = &clients[i];
-                    let message = &client.buffer[HEADER_BYTES..end];
+            let client = &mut clients[i];
+            let frame = client.reader.poll_packet(&client.socket, |error| error.kind == ErrorKind::WouldBlock);
+            match frame {
+                Ok(Poll::Pending) => {},
+                Ok(Poll::Ready(Some(frame))) => {
+                    let Ok(LogMessage { level, message }) = LogMessage::decode(frame.kind, &frame.payload) else {
+                        clients.swap_remove(i);
+                        continue;
+                    };
                     let levelstr = level.as_str();
                     let record = build_record(&client.caller, levelstr, message);
 
                     index.append(record.as_bytes())?;
 
-                    let path = format!(
-                        "{}/{}-{}.vlog",
-                        process_dir,
-                        client.caller.pid,
-                        sanitize_name(client.caller.name()),
-                    );
+                    let path = format!("{}/{}-{}.vlog", process_dir, client.caller.pid, sanitize_name(client.caller.name()),);
                     if !processes.contains_key(&path) {
                         let file = AppendFile::open(&path)?;
                         processes.insert(path.clone(), file);
@@ -199,11 +173,10 @@ fn main() -> Result<(), Error> {
                             serial = None;
                         }
                     }
-                }
-                Ok(None) => {}
-                Err(_) => {
+                },
+                Ok(Poll::Ready(None)) | Err(_) => {
                     clients.swap_remove(i);
-                }
+                },
             }
         }
 
@@ -216,17 +189,11 @@ fn main() -> Result<(), Error> {
             let socket = Socket::from_handle(session);
             let process = Process::from_handle(process);
 
-            if clients.len() < 63
-                && let Ok(caller) = process.info()
-                && socket.set_nonblocking(true).is_ok()
+            if clients.len() < 63 &&
+                let Ok(caller) = process.info() &&
+                socket.set_nonblocking(true).is_ok()
             {
-                clients.push(Client {
-                    socket,
-                    caller,
-                    buffer: [0; HEADER_BYTES + MAX_LOG_MESSAGE_BYTES],
-                    filled: 0,
-                    target: HEADER_BYTES,
-                });
+                clients.push(Client { socket, caller, reader: ServicePacketReader::new(MAX_LOG_PAYLOAD_BYTES) });
             }
         }
     }
@@ -249,35 +216,32 @@ fn push_json_escaped(dst: &mut String, value: &[u8]) {
         match *byte {
             b'"' => {
                 let _ = dst.write_str("\\\"");
-            }
+            },
             b'\\' => {
                 let _ = dst.write_str("\\\\");
-            }
+            },
             b'\n' => {
                 let _ = dst.write_str("\\n");
-            }
+            },
             b'\r' => {
                 let _ = dst.write_str("\\r");
-            }
+            },
             b'\t' => {
                 let _ = dst.write_str("\\t");
-            }
+            },
             0x20..=0x7e => {
                 let _ = dst.write_char(*byte as char);
-            }
+            },
             _ => {
                 let _ = write!(dst, "\\u{:04x}", *byte);
-            }
+            },
         }
     }
 }
 
 fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
     let (ts_sec, ts_nsec) = Time::now();
-    let mut record = format!(
-        "{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{},\"user\":{},\"process\":",
-        caller.pid, caller.user.0,
-    );
+    let mut record = format!("{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{},\"user\":{},\"process\":", caller.pid, caller.user.0,);
     push_json_string(&mut record, caller.name());
     record.push_str(&format!(",\"level\":\"{level}\",\"dropped\":0,\"message\":"));
     push_json_bytes(&mut record, message);
@@ -296,7 +260,7 @@ fn ensure_dir(path: &str) -> Result<(), Error> {
         Ok(handle) => {
             sys_close(handle).map_err(Error::from)?;
             Ok(())
-        }
+        },
         Err(error) if error.kind == ErrorKind::NotFound => Dir::create_dir(&Path::new(path)).map(|_| ()),
         Err(error) => Err(error),
     }
@@ -327,7 +291,7 @@ fn remove_tree(path: &str) -> Result<(), Error> {
         Ok(dir) => dir,
         Err(_) => {
             return Dir::remove(&Path::new(path));
-        }
+        },
     };
 
     let mut children = alloc::vec::Vec::new();

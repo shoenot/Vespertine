@@ -1,9 +1,11 @@
 use alloc::alloc::dealloc;
 use alloc::sync::Arc;
-use hal::context::deallocate_extended_context;
 use core::alloc::Layout;
 use core::ptr::drop_in_place;
 use core::sync::atomic::Ordering;
+
+use hal::context::deallocate_extended_context;
+
 use crate::sched::Thread;
 use crate::sched::scheduler::GRAVEYARD;
 use crate::time::sleep;
@@ -15,12 +17,16 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
 
         for _ in 0..budget {
             let zombie = GRAVEYARD.lock().pop();
-            if zombie.is_null() { break };
+            if zombie.is_null() {
+                break;
+            };
 
             unsafe {
                 let target = &(*zombie).wake_target;
                 target.detach();
-                if let Some(object) = (*zombie).handle.as_ref() { object.detach() };
+                if let Some(object) = (*zombie).handle.as_ref() {
+                    object.detach()
+                };
             }
 
             if unsafe { (*zombie).reap_pins.load(Ordering::Acquire) } != 0 {
@@ -29,7 +35,7 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
                 GRAVEYARD.lock().push(zombie);
                 #[cfg(feature = "diagnostics")]
                 crate::tests::note_thread_reap_deferred(tid);
-                continue
+                continue;
             }
 
             let cleanup = unsafe {
@@ -38,7 +44,7 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
                     let mut slot = thread.process.vmm.write();
                     match slot.as_mut() {
                         Some(vmm) => vmm.release_managed_stack(stack),
-                        None => Ok(())
+                        None => Ok(()),
                     }
                 } else {
                     Ok(())
@@ -58,7 +64,6 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
         if !made_progress {
             sleep(100_000_000);
         }
-
     }
 }
 
@@ -89,7 +94,9 @@ fn reap_thread(thread: *mut Thread) {
         dealloc(thread as *mut u8, tcb_layout);
         proc.finish_thread_reap();
 
-        if let Some(object) = object { object.publish_reaped(exit_code); }
+        if let Some(object) = object {
+            object.publish_reaped(exit_code);
+        }
         #[cfg(feature = "diagnostics")]
         crate::tests::note_thread_reaped(tid);
     }

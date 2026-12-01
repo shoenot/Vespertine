@@ -1,10 +1,35 @@
-use core::{future::poll_fn, task::Poll};
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::sync::{
+    Arc,
+    Weak,
+};
+use alloc::vec::Vec;
+use core::future::poll_fn;
+use core::task::Poll;
 
-use alloc::{boxed::Box, collections::BTreeMap, sync::{Arc, Weak}, vec::Vec};
-
-use crate::{executor::{Executor, async_mutex::AsyncMutex, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::{Frame4K, PAGE_SIZE_4K, vmo::MappingPage}, object::invoke::InvocationError, sync::IrqTicketLock};
-
-use crate::{executor::syscall_bridge::block_on, memory::vmo::PagedBackingStore, storage::fs::{VfsNode, VfsReadError}};
+use crate::executor::Executor;
+use crate::executor::async_mutex::AsyncMutex;
+use crate::executor::syscall_bridge::block_on;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::memory::vmo::{
+    MappingPage,
+    PagedBackingStore,
+};
+use crate::memory::{
+    Frame4K,
+    PAGE_SIZE_4K,
+};
+use crate::object::invoke::InvocationError;
+use crate::storage::fs::{
+    VfsNode,
+    VfsReadError,
+};
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug, Clone, Copy)]
 pub enum FilePageWriteback {
@@ -24,9 +49,7 @@ pub struct PageFill {
 }
 
 impl PageFill {
-    fn new() -> Self {
-        Self { state: IrqTicketLock::new(FillState { result: None, waiters: WaiterList::new() }) }
-    }
+    fn new() -> Self { Self { state: IrqTicketLock::new(FillState { result: None, waiters: WaiterList::new() }) } }
 
     pub async fn wait(&self) -> Result<(), InvocationError> {
         let mut waiter = None;
@@ -40,7 +63,8 @@ impl PageFill {
             let waiter = waiter.get_or_insert_with(AsyncWaiter::new);
             state.waiters.register(waiter, cx.waker());
             Poll::Pending
-        }).await
+        })
+        .await
     }
 
     fn finish(&self, result: Result<(), VfsReadError>) {
@@ -71,23 +95,23 @@ pub struct FileVmo {
 
 impl FileVmo {
     pub fn new(node: Weak<dyn VfsNode>) -> Arc<Self> {
-        Arc::new(Self { 
-            node, 
-            pages: IrqTicketLock::new(BTreeMap::new()), 
+        Arc::new(Self {
+            node,
+            pages: IrqTicketLock::new(BTreeMap::new()),
             fills: IrqTicketLock::new(BTreeMap::new()),
             io_lock: AsyncMutex::new(()),
         })
     }
 
-    pub fn cached_frame(&self, offset: usize) -> Option<Arc<Frame4K>> {
-        self.pages.lock().get(&offset).map(|page| Arc::clone(&page.frame))
-    }
+    pub fn cached_frame(&self, offset: usize) -> Option<Arc<Frame4K>> { self.pages.lock().get(&offset).map(|page| Arc::clone(&page.frame)) }
 
     pub async fn get_frame_locked(&self, offset: usize, file_size: usize) -> Result<Arc<Frame4K>, VfsReadError> {
         if offset % PAGE_SIZE_4K != 0 {
             return Err(VfsReadError::InvalidArgument);
         }
-        if let Some(frame) = self.cached_frame(offset) { return Ok(frame) };
+        if let Some(frame) = self.cached_frame(offset) {
+            return Ok(frame);
+        };
 
         let frame = Arc::new(Frame4K::allocate_zeroed().ok_or(VfsReadError::OutOfMemory)?);
         let count = file_size.saturating_sub(offset).min(PAGE_SIZE_4K);
@@ -128,10 +152,10 @@ impl FileVmo {
     }
 
     pub fn dirty_frames(&self) -> Vec<(usize, Arc<Frame4K>, FilePageWriteback)> {
-        self.pages.lock().iter()
-            .filter_map(|(&offset, page)| {
-                page.writeback.map(|writeback| (offset, Arc::clone(&page.frame), writeback))
-            })
+        self.pages
+            .lock()
+            .iter()
+            .filter_map(|(&offset, page)| page.writeback.map(|writeback| (offset, Arc::clone(&page.frame), writeback)))
             .collect()
     }
 
@@ -146,9 +170,7 @@ impl FileVmo {
         }
     }
 
-    pub fn pending_fill(&self, page_offset: usize) -> Option<Arc<PageFill>> {
-        self.fills.lock().get(&page_offset).cloned()
-    }
+    pub fn pending_fill(&self, page_offset: usize) -> Option<Arc<PageFill>> { self.fills.lock().get(&page_offset).cloned() }
 
     pub fn start_or_join_fill_locked(self: &Arc<Self>, page_offset: usize) -> Result<Arc<PageFill>, VfsReadError> {
         debug_assert_eq!(page_offset % PAGE_SIZE_4K, 0);
@@ -181,8 +203,7 @@ impl FileVmo {
                 };
 
                 let removed = cache.fills.lock().remove(&page_offset);
-                debug_assert!(removed.as_ref()
-                    .is_some_and(|entry| Arc::ptr_eq(entry, &producer)));
+                debug_assert!(removed.as_ref().is_some_and(|entry| Arc::ptr_eq(entry, &producer)));
 
                 result
             };
@@ -200,14 +221,14 @@ impl PagedBackingStore for FileVmo {
             let _guard = self.io_lock.lock().await;
             let node = self.node.upgrade().ok_or(())?;
             let size = node.size();
-            if offset >= size { return Err(()) };
+            if offset >= size {
+                return Err(());
+            };
 
             let page_offset = offset - offset % PAGE_SIZE_4K;
             Ok(self.get_frame_locked(page_offset, size).await.map_err(|_| ())?.phys())
         }))
     }
 
-    fn page_for_mapping(&self, _offset: usize) -> Result<MappingPage, ()> {
-        Err(())
-    }
+    fn page_for_mapping(&self, _offset: usize) -> Result<MappingPage, ()> { Err(()) }
 }

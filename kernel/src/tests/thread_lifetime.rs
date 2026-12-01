@@ -1,18 +1,41 @@
-use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use core::sync::atomic::AtomicBool;
 use alloc::sync::Arc;
-use vespertine_abi::{ProcState, ProcTermReason};
+use core::sync::atomic::{
+    AtomicBool,
+    AtomicU8,
+    AtomicUsize,
+    Ordering,
+};
 
-use crate::object::invoke::InvokeContext;
-use crate::object::handle::HandleTable;
-use crate::process::{register_process, ProcTermination, Process, ProcessControlBlock};
-use crate::security::credentials::Credentials;
-use crate::cpu::{current_core_id, NUM_CORES};
-use crate::sched::dispatch::{create_tcb, enqueue_ready_thread};
-use crate::sched::priority::ThreadPriority;
-use crate::time::{get_time, ns_to_ticks, sleep};
+use vespertine_abi::{
+    ProcState,
+    ProcTermReason,
+};
+
 use crate::KERNEL_PROCESS;
+use crate::cpu::{
+    NUM_CORES,
+    current_core_id,
+};
+use crate::object::handle::HandleTable;
+use crate::object::invoke::InvokeContext;
+use crate::process::{
+    ProcTermination,
+    Process,
+    ProcessControlBlock,
+    register_process,
+};
 use crate::sched::block::ThreadWakeRegistration;
+use crate::sched::dispatch::{
+    create_tcb,
+    enqueue_ready_thread,
+};
+use crate::sched::priority::ThreadPriority;
+use crate::security::credentials::Credentials;
+use crate::time::{
+    get_time,
+    ns_to_ticks,
+    sleep,
+};
 
 const NO_TARGET: usize = usize::MAX;
 const DEFERRED: u8 = 1;
@@ -65,13 +88,8 @@ fn test_pinned_tcb_defers_reaping() {
     crate::klogln!(Info, "Test/Thread", "Pinned TCB defers reaping");
 
     let worker_core = if current_core_id() == 0 { 1 } else { 0 };
-    let worker = create_tcb(
-        exit_worker as *const () as usize,
-        worker_core,
-        ThreadPriority::HIGH,
-        KERNEL_PROCESS.clone(),
-    )
-    .expect("failed to create pin test worker");
+    let worker = create_tcb(exit_worker as *const () as usize, worker_core, ThreadPriority::HIGH, KERNEL_PROCESS.clone())
+        .expect("failed to create pin test worker");
 
     let tid = unsafe {
         (*worker).pin_to_core(worker_core);
@@ -93,20 +111,14 @@ fn test_pinned_tcb_defers_reaping() {
     wait_for_phase(DEFERRED);
 
     assert!(during_reap.is_active());
-    assert!(
-        !during_reap.wake(),
-        "reaper deferred the TCB without detaching its wake target"
-    );
+    assert!(!during_reap.wake(), "reaper deferred the TCB without detaching its wake target");
     assert!(!during_reap.fired());
 
     drop(pin);
     wait_for_phase(FREED);
 
     assert!(after_free.is_active());
-    assert!(
-        !after_free.wake(),
-        "an active registration accepted a wake after the TCB was freed"
-    );
+    assert!(!after_free.wake(), "an active registration accepted a wake after the TCB was freed");
     assert!(!after_free.fired());
 
     WATCHED_TID.store(NO_TARGET, Ordering::Release);
@@ -148,20 +160,12 @@ fn make_suspended_child(name: &str, entry: extern "C" fn(usize) -> !) -> Process
     ENTRY_CALLS.store(0, Ordering::Relaxed);
     MAY_EXIT.store(false, Ordering::Relaxed);
 
-    let child = ProcessControlBlock::new_unregistered(
-        HandleTable::new(),
-        name.into(),
-        Credentials::system(),
-    ).expect("cannot create suspended test process");
+    let child = ProcessControlBlock::new_unregistered(HandleTable::new(), name.into(), Credentials::system())
+        .expect("cannot create suspended test process");
 
     // use a tiny kernel entry point so we can count execution directly.
-    let thread = create_tcb(
-        entry as *const () as usize,
-        0,
-        ThreadPriority::HIGH,
-        child.clone(),
-    )
-    .expect("failed to create suspended test thread");
+    let thread =
+        create_tcb(entry as *const () as usize, 0, ThreadPriority::HIGH, child.clone()).expect("failed to create suspended test thread");
 
     let tid = unsafe { (*thread).thread_id };
     watch_thread(tid);
@@ -243,7 +247,11 @@ extern "C" fn race_controller(arg: usize) -> ! {
 }
 
 fn test_resume_terminate_race() {
-    use hal::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
+    use hal::interrupts::{
+        disable_interrupts,
+        enable_interrupts,
+        interrupts_enabled,
+    };
 
     let race = Arc::new(StartupRace {
         child: make_suspended_child("test-resume-terminate-race", race_child),
@@ -253,13 +261,8 @@ fn test_resume_terminate_race() {
 
     let controllers: [*mut crate::sched::Thread; 2] = core::array::from_fn(|core| {
         let arg = Arc::into_raw(Arc::clone(&race)) as usize;
-        let thread = create_tcb(
-            race_controller as *const () as usize,
-            arg,
-            ThreadPriority::HIGH,
-            KERNEL_PROCESS.clone(),
-        )
-        .expect("failed to create race controller");
+        let thread = create_tcb(race_controller as *const () as usize, arg, ThreadPriority::HIGH, KERNEL_PROCESS.clone())
+            .expect("failed to create race controller");
 
         unsafe { (*thread).pin_to_core(core) };
         thread
@@ -314,11 +317,7 @@ extern "C" fn smp_reap_worker(arg: usize) -> ! {
     let cr3 = hal::mmu::get_cr3() as usize & 0x000f_ffff_ffff_f000;
     assert_eq!(cr3, worker.root, "wrong address space on worker CPU");
 
-    assert!(hal::usercopy::copy_to_user(
-        worker.addr as *mut u8,
-        &worker.marker,
-        1,
-    ));
+    assert!(hal::usercopy::copy_to_user(worker.addr as *mut u8, &worker.marker, 1,));
     worker.entered.fetch_or(worker.bit, Ordering::AcqRel);
 
     // Leave retirement to the scheduler after the controller requests exit.
@@ -329,14 +328,27 @@ extern "C" fn smp_reap_worker(arg: usize) -> ! {
 
 fn test_smp_address_space_reap() {
     use alloc::boxed::Box;
-    use vespertine_abi::{AccessRights, Invocation, ProcInfo, ProcOp};
+
+    use vespertine_abi::{
+        AccessRights,
+        Invocation,
+        ProcInfo,
+        ProcOp,
+    };
 
     use crate::executor::syscall_bridge::block_on;
     use crate::memory::PAGE_SIZE_4K as PAGE;
-    use crate::memory::vmm::{VmOptions, VmaBacking};
+    use crate::memory::vmm::{
+        VmOptions,
+        VmaBacking,
+    };
     use crate::object::invoke::InvocationError;
     use crate::object::mempool::MemPool;
-    use crate::object::vfs::{kernel_close, kernel_invoke, kernel_register_obj};
+    use crate::object::vfs::{
+        kernel_close,
+        kernel_invoke,
+        kernel_register_obj,
+    };
     use crate::sched::Thread;
 
     const REASON: u32 = 0x4d4d;
@@ -352,32 +364,19 @@ fn test_smp_address_space_reap() {
     const ROUNDS: usize = 4;
     crate::klogln!(Info, "Test/Thread", "SMP address-space reap ({ROUNDS} rounds)");
     for _ in 0..ROUNDS {
-        let child = ProcessControlBlock::new_unregistered(
-            HandleTable::new(),
-            "smp-address-space-reap".into(),
-            Credentials::system(),
-        ).expect("create SMP test process");
+        let child = ProcessControlBlock::new_unregistered(HandleTable::new(), "smp-address-space-reap".into(), Credentials::system())
+            .expect("create SMP test process");
 
-        let handle = kernel_register_obj(
-            child.clone(),
-            AccessRights::READ | AccessRights::WRITE,
-        );
+        let handle = kernel_register_obj(child.clone(), AccessRights::READ | AccessRights::WRITE);
 
         let pool = MemPool::new(Some(2 * PAGE), None);
         let backing = pool.allocate_backing(2 * PAGE).unwrap();
-        let frames = [
-            Arc::downgrade(&backing.get_page(0).unwrap()),
-            Arc::downgrade(&backing.get_page(PAGE).unwrap()),
-        ];
+        let frames = [Arc::downgrade(&backing.get_page(0).unwrap()), Arc::downgrade(&backing.get_page(PAGE).unwrap())];
 
         let addr = {
             let mut slot = child.vmm.write();
             let vmm = slot.as_mut().unwrap();
-            let addr = vmm.reserve(
-                2 * PAGE,
-                VmOptions::user_rw(),
-                VmaBacking::Vmo(backing),
-            ).unwrap();
+            let addr = vmm.reserve(2 * PAGE, VmOptions::user_rw(), VmaBacking::Vmo(backing)).unwrap();
 
             // Install both PTEs so the workers test access through the child's CR3.
             vmm.handle_page_fault(addr, 0b110).unwrap();
@@ -400,16 +399,16 @@ fn test_smp_address_space_reap() {
                 (&args[i] as *const SmpReapWorker<'_>) as usize,
                 ThreadPriority::HIGH,
                 child.clone(),
-            ).expect("create SMP test worker");
+            )
+            .expect("create SMP test worker");
 
             unsafe { (*thread).pin_to_core(cores[i]) };
             thread
         });
         let tids = workers.map(|thread| unsafe { (*thread).thread_id });
 
-        let pin = child.pinned_thread_snapshot().into_iter()
-            .find(|pin| pin.as_ptr() == workers[0])
-            .expect("first worker missing from child");
+        let pin =
+            child.pinned_thread_snapshot().into_iter().find(|pin| pin.as_ptr() == workers[0]).expect("first worker missing from child");
 
         register_process(&child);
         watch_thread(tids[1]);
@@ -429,11 +428,7 @@ fn test_smp_address_space_reap() {
             assert_eq!(byte, args[i].marker);
         }
 
-        block_on(Box::pin(kernel_invoke(
-            handle,
-            Invocation::Proc(ProcOp::Terminate { reason: REASON }),
-            InvokeContext::kernel(),
-        ))).unwrap();
+        block_on(Box::pin(kernel_invoke(handle, Invocation::Proc(ProcOp::Terminate { reason: REASON }), InvokeContext::kernel()))).unwrap();
 
         wait_for_phase(FREED); // The unpinned worker is gone.
         watch_thread(tids[0]);
@@ -441,10 +436,7 @@ fn test_smp_address_space_reap() {
 
         assert!(child.is_terminated());
         assert!(child.vmm.read().is_some(), "VMM dropped before the final reap");
-        assert!(matches!(
-            pool.allocate_backing(1),
-            Err(InvocationError::PoolExhausted),
-        ));
+        assert!(matches!(pool.allocate_backing(1), Err(InvocationError::PoolExhausted),));
 
         drop(pin);
         wait_for_phase(FREED);
@@ -458,11 +450,10 @@ fn test_smp_address_space_reap() {
         let mut info = ProcInfo::zeroed();
         block_on(Box::pin(kernel_invoke(
             handle,
-            Invocation::Proc(ProcOp::GetInfo {
-                info_ptr: (&mut info as *mut ProcInfo) as usize,
-            }),
+            Invocation::Proc(ProcOp::GetInfo { info_ptr: (&mut info as *mut ProcInfo) as usize }),
             InvokeContext::kernel(),
-        ))).unwrap();
+        )))
+        .unwrap();
 
         assert_eq!(info.state, ProcState::Terminated);
         assert_eq!(info.term_reason, ProcTermReason::Terminated);

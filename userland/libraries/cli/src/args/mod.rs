@@ -69,45 +69,45 @@ impl<'a> Command<'a> {
                     }
 
                     out.positionals.push(value);
-                }
+                },
                 Arg::Short(ch) => {
                     let opt = self.find_short(ch).ok_or(CliError::UnknownOption(ch.to_string()))?;
                     match opt.value {
                         ValueMode::None => {
                             out.options.push(ParsedOpt { id: opt.id, value: None });
-                        }
+                        },
                         ValueMode::Required => {
                             let value = args.next_value(&format!("-{}", ch))?;
                             out.options.push(ParsedOpt { id: opt.id, value: Some(value) });
-                        }
+                        },
                     }
-                }
+                },
                 Arg::Long(name) => {
                     let opt = self.find_long(name).ok_or_else(|| CliError::UnknownOption(name.to_string()))?;
 
                     match opt.value {
                         ValueMode::None => {
                             out.options.push(ParsedOpt { id: opt.id, value: None });
-                        }
+                        },
                         ValueMode::Required => {
                             let value = args.next_value(&format!("--{}", name))?;
                             out.options.push(ParsedOpt { id: opt.id, value: Some(value) });
-                        }
+                        },
                     }
-                }
+                },
                 Arg::LongValue(name, value) => {
                     let opt = self.find_long(name).ok_or_else(|| CliError::UnknownOption(name.to_string()))?;
 
                     match opt.value {
                         ValueMode::None => {
                             return Err(CliError::UnexpectedValue(format!("--{}", name)));
-                        }
+                        },
 
                         ValueMode::Required => {
                             out.options.push(ParsedOpt { id: opt.id, value: Some(value) });
-                        }
+                        },
                     }
-                }
+                },
             }
         }
 

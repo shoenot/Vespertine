@@ -1,19 +1,15 @@
 use core::fmt::Display;
-use core::slice;
 
-use vespertine_abi::protocol::{
-    AbiDirEntry,
-    PacketFlags,
-    PacketHeader,
-    PacketType,
-    VESPER_MAGIC,
-};
 use vespertine_abi::{
     AccessRights,
     DirectoryOp,
     FileStat,
     HandleID,
     Invocation,
+};
+use vpacket::packet::record::{
+    Field,
+    decode_fields,
 };
 use vsys::{
     sys_close,
@@ -23,16 +19,18 @@ use vsys::{
     sys_unlink,
 };
 
+use crate::Error;
 use crate::fs::{
     Path,
     resolve,
     split_parent_name,
 };
-use crate::socket::Socket;
-use crate::{
-    Error,
-    Read,
+use crate::packet::{
+    CallResult,
+    ReplyReader,
+    kernel_reply_error,
 };
+use crate::socket::Socket;
 
 extern crate alloc;
 
@@ -78,58 +76,37 @@ impl Display for EntryKind {
 }
 
 pub struct ReadDir {
-    read_end: Socket,
-    expects_entry: bool,
+    replies: ReplyReader<Socket>,
     finished: bool,
 }
 
-impl ReadDir {
-    fn read_entry(&mut self) -> Result<Option<DirEntry>, Error> {
-        let mut header = PacketHeader::default();
-        let header_bytes = unsafe {
-            slice::from_raw_parts_mut((&mut header as *mut PacketHeader).cast::<u8>(), size_of::<PacketHeader>())
-        };
-
-        if !self.read_end.read_exact_or_eof(header_bytes)
-            .map_err(|error| error.context("reading directory entry header"))?
-        {
-            if self.expects_entry {
-                return Err(Error::end_of_stream("directory listing ended before the next entry".into()));
-            }
-            return Ok(None);
-        }
-
-        if header.magic != VESPER_MAGIC
-            || header.version != 1
-            || header.packet_type != PacketType::DirEntry as u32
-            || header.payload_len as usize != size_of::<AbiDirEntry>()
-        {
-            return Err(Error::invalid_encoding("invalid directory entry header".into()));
-        }
-
-        let mut entry = AbiDirEntry { entry_type: 0, name_len: 0, name: [0; 254] };
-        let entry_bytes = unsafe {
-            slice::from_raw_parts_mut((&mut entry as *mut AbiDirEntry).cast::<u8>(), size_of::<AbiDirEntry>())
-        };
-        self.read_end.read_exact(entry_bytes)
-            .map_err(|error| error.context("reading directory entry payload"))?;
-
-        let name_bytes = entry.name.get(..entry.name_len as usize)
-            .ok_or_else(|| Error::invalid_encoding("invalid directory entry name length".into()))?;
-        let name = core::str::from_utf8(name_bytes)
-            .map_err(|_| Error::invalid_encoding("directory entry name is not UTF-8".into()))?
-            .into();
-
-        let kind = match entry.entry_type {
-            1 => EntryKind::Directory,
-            2 => EntryKind::File,
-            _ => EntryKind::Object,
-        };
-
-        self.expects_entry = header.packet_flags.contains(PacketFlags::HAS_NEXT);
-        self.finished = !self.expects_entry;
-        Ok(Some(DirEntry { name, kind }))
+fn decode_dir_entry(value: &CallResult) -> Result<DirEntry, Error> {
+    let schema = value.schema().ok_or_else(|| Error::invalid_encoding("expected directory record".into()))?;
+    if schema.name != "vespertine.os.DirEntry" || schema.version != 1 {
+        return Err(Error::invalid_encoding("unsupported directory record".into()));
     }
+
+    let fields = decode_fields(schema, value.bytes())?;
+    let mut name = None;
+    let mut kind = None;
+    for ((key, _), value) in schema.fields.iter().zip(fields) {
+        match (key.as_str(), value) {
+            ("name", Field::Text(text)) => name = Some(String::from(text)),
+            ("kind", Field::Number(number)) => {
+                kind = Some(match number {
+                    1 => EntryKind::Directory,
+                    2 => EntryKind::File,
+                    _ => EntryKind::Object,
+                })
+            },
+            _ => {},
+        }
+    }
+
+    Ok(DirEntry {
+        name: name.ok_or_else(|| Error::invalid_encoding("missing directory entry name".into()))?,
+        kind: kind.ok_or_else(|| Error::invalid_encoding("missing directory entry kind".into()))?,
+    })
 }
 
 impl Iterator for ReadDir {
@@ -140,7 +117,7 @@ impl Iterator for ReadDir {
             return None;
         }
 
-        let result = self.read_entry();
+        let result = self.replies.next_item().map_err(kernel_reply_error).and_then(|item| item.as_ref().map(decode_dir_entry).transpose());
         if !matches!(&result, Ok(Some(_))) {
             self.finished = true;
         }
@@ -151,10 +128,8 @@ impl Iterator for ReadDir {
 impl Dir {
     pub fn open(path: &Path<'_>) -> Result<Self, Error> { Self::open_with_rights(path, AccessRights::LIST | AccessRights::TRAVERSE) }
 
-    pub fn open_with_rights(path: &Path<'_>, rights: AccessRights) -> Result<Self, Error> { 
-        resolve(path, rights)
-            .map(Dir)
-            .map_err(|error| error.context(format_args!("cannot open directory '{}'", path.as_str())))
+    pub fn open_with_rights(path: &Path<'_>, rights: AccessRights) -> Result<Self, Error> {
+        resolve(path, rights).map(Dir).map_err(|error| error.context(format_args!("cannot open directory '{}'", path.as_str())))
     }
 
     pub fn handle(&self) -> HandleID { self.0 }
@@ -164,13 +139,14 @@ impl Dir {
     pub fn list(&self) -> Result<ReadDir, Error> {
         let (read_end, write_end) = Socket::new_pair()?;
 
-        let op = DirectoryOp::List { offset: 0, sink: write_end.handle() };
+        let request_id = 1;
+        let op = DirectoryOp::List { offset: 0, sink: write_end.handle(), request_id };
 
         sys_invoke(self.0, &Invocation::Directory(op)).map_err(Error::from)?;
 
         write_end.close();
 
-        Ok(ReadDir { read_end, expects_entry: false, finished: false })
+        Ok(ReadDir { replies: ReplyReader::new(read_end, request_id), finished: false })
     }
 
     pub fn subdir(&self, name: &str) -> Result<Dir, Error> {
@@ -186,14 +162,10 @@ impl Dir {
     }
 
     pub fn create_dir(path: &Path<'_>) -> Result<Self, Error> {
-        let context = |error: Error| {
-            error.context(format_args!("cannot create directory '{}'", path.as_str()))
-        };
+        let context = |error: Error| error.context(format_args!("cannot create directory '{}'", path.as_str()));
 
-        let (parent_path, dir_name) = split_parent_name(path)
-            .map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE)
-            .map_err(context)?;
+        let (parent_path, dir_name) = split_parent_name(path).map_err(|error| context(error.into()))?;
+        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE).map_err(context)?;
 
         let res = sys_create_dir(parent, dir_name).map(Dir::from_handle);
         let _ = sys_close(parent);
@@ -202,14 +174,10 @@ impl Dir {
     }
 
     pub fn remove(path: &Path<'_>) -> Result<(), Error> {
-        let context = |error: Error| {
-            error.context(format_args!("cannot delete '{}'", path.as_str()))
-        };
+        let context = |error: Error| error.context(format_args!("cannot delete '{}'", path.as_str()));
 
-        let (parent_path, name) = split_parent_name(path)
-            .map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::REMOVE)
-            .map_err(context)?;
+        let (parent_path, name) = split_parent_name(path).map_err(|error| context(error.into()))?;
+        let parent = resolve(&parent_path.as_path(), AccessRights::REMOVE).map_err(context)?;
 
         let res = sys_unlink(parent, name);
         let _ = sys_close(parent);

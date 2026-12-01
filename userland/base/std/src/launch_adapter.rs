@@ -1,71 +1,106 @@
 extern crate alloc;
-use crate::payload::{write_string, write_u32};
-use crate::{Error, payload::PayloadReader, socket::Socket};
-use alloc::vec::Vec;
-use alloc::string::String;
 
-pub const ENVIRONMENT_REPLY: u32 = 1;
-const ENVIRONMENT_ERROR: u32 = 2;
-const MAX_ERROR_MESSAGE: usize = 1024;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
+use vpacket::packet::record::{
+    FieldType,
+    TEXT,
+};
+
+use crate::packet::record::{
+    Field,
+    encode_record,
+    encode_text,
+};
+use crate::packet::{
+    CallResult,
+    RecordDescriptor,
+    ServiceClient,
+};
+use crate::socket::Socket;
+use crate::{
+    Error,
+    Read,
+    Write,
+};
+
+const READ_TIMEOUT_DS: usize = 20;
 const MAX_ENTRIES: usize = 32;
 const MAX_NAME: usize = 128;
 const MAX_VALUE: usize = 1024;
-const MAX_REPLY: usize = 4096;
+const MAX_ENVIRONMENT_BYTES: usize = 4096;
 
-pub fn send_environment(socket: &Socket, entries: &[(String, String)]) -> Result<(), Error> {
-    if entries.len() > MAX_ENTRIES {
-        return Err(Error::invalid_argument("too many environment entries".into()));
-    }
+pub const ENVIRONMENT_REQUEST: u32 = 1;
+pub const MAX_APP_ID: usize = 256;
+pub const ENVIRONMENT_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.launch_adapter.Environment",
+    version: 1,
+    fields: &[("names", FieldType::list(TEXT)), ("values", FieldType::list(TEXT))],
+};
 
-    let mut payload = Vec::new();
-    write_u32(&mut payload, entries.len() as u32);
-    for (name, value) in entries {
-        write_string(&mut payload, name, MAX_NAME, "environment name")?;
-        write_string(&mut payload, value, MAX_VALUE, "environment value")?;
-        if payload.len() > MAX_REPLY {
-            return Err(Error::invalid_argument("environment reply is too large".into()));
+pub struct Environment(pub Vec<(String, String)>);
+
+impl Environment {
+    fn validate(&self) -> Result<(), Error> {
+        if self.0.len() > MAX_ENTRIES ||
+            self.0.iter().any(|(name, value)| name.len() > MAX_NAME || value.len() > MAX_VALUE) ||
+            4 + self.0.iter().map(|(n, v)| 8 + n.len() + v.len()).sum::<usize>() > MAX_ENVIRONMENT_BYTES
+        {
+            return Err(Error::invalid_argument("launch environment exceeds service limits".into()));
         }
+        Ok(())
     }
 
-    socket.send_frame(ENVIRONMENT_REPLY, &payload)
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        self.validate()?;
+
+        let (names, values) = self.0.iter().map(|(name, value)| (Field::Text(name.as_str()), Field::Text(value.as_str()))).unzip();
+
+        Ok(encode_record(ENVIRONMENT_RECORD, &[Field::List(names), Field::List(values)])?)
+    }
+
+    pub fn decode(result: &CallResult) -> Result<Self, Error> {
+        let fields = ENVIRONMENT_RECORD.decode_result(result)?;
+        let [Field::List(names), Field::List(values)] = fields.as_slice() else {
+            return Err(Error::invalid_encoding("invalid environment fields".into()));
+        };
+
+        if names.len() != values.len() || names.len() > MAX_ENTRIES {
+            return Err(Error::invalid_encoding("invalid environment entry count".into()));
+        }
+
+        let mut entries = Vec::with_capacity(names.len());
+        for (name, value) in names.iter().zip(values) {
+            let (Field::Text(name), Field::Text(value)) = (name, value) else {
+                return Err(Error::invalid_encoding("invalid environment entry".into()));
+            };
+            entries.push((String::from(*name), String::from(*value)));
+        }
+
+        let environment = Self(entries);
+        environment.validate()?;
+        Ok(environment)
+    }
 }
 
-pub fn send_environment_error(socket: &Socket, message: &str) -> Result<(), Error> {
-    let message = if message.len() <= MAX_ERROR_MESSAGE {
-        message
-    } else {
-        "launch adapter failed while preparing the environment"
-    };
+struct AdapterSocket<'a>(&'a Socket);
 
-    let mut payload = Vec::new();
-    write_string(&mut payload, message, MAX_ERROR_MESSAGE, "launch adapter error")?;
-    socket.send_frame(ENVIRONMENT_ERROR, &payload)
+impl Read for AdapterSocket<'_> {
+    type Error = Error;
+    fn read(&self, buf: &mut [u8]) -> Result<usize, Error> { self.0.read_timeout(buf, READ_TIMEOUT_DS) }
 }
 
-pub fn read_environment(socket: &Socket) -> Result<Vec<(String, String)>, Error> {
-    let frame = socket.recv_frame_timeout(20)?;
-    if frame.payload.len() > MAX_REPLY {
-        return Err(Error::invalid_argument("launch adapter reply is too large".into()));
-    }
+impl Write for AdapterSocket<'_> {
+    type Error = Error;
+    fn write(&self, buf: &[u8]) -> Result<usize, Error> { self.0.write(buf) }
+}
 
-    let mut reader = PayloadReader::new(&frame.payload);
-    match frame.header.packet_type {
-        ENVIRONMENT_REPLY => {},
-        ENVIRONMENT_ERROR => {
-            let message = reader.read_string(MAX_ERROR_MESSAGE, "launch adapter error")?;
-            reader.finish()?;
-            return Err(Error::application(message));
-        },
-        _ => return Err(Error::invalid_argument("unknown launch adapter reply".into())),
-    }
-
-    let count = reader.read_u32()?;
-    let mut entries = Vec::with_capacity(count as usize);
-    for _ in 0..count {
-        let name = reader.read_string(MAX_NAME, "environment name")?;
-        let value = reader.read_string(MAX_VALUE, "environment value")?;
-        entries.push((name, value));
-    }
-    reader.finish()?;
-    Ok(entries)
+pub fn environment(socket: &Socket, app_id: &str) -> Result<Vec<(String, String)>, Error> {
+    let mut session = ServiceClient::from_transport(AdapterSocket(socket));
+    let arg = encode_text(app_id, MAX_APP_ID)?;
+    let result = session.call(ENVIRONMENT_REQUEST, Some(&arg)).map_err(Error::from)?;
+    Ok(Environment::decode(&result)?.0)
 }

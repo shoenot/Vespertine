@@ -1,28 +1,36 @@
+use core::num::NonZeroU32;
+
 use vespertine_abi::UserID;
 use vespertine_abi::app::hesper::{
-    AppIoMode,
-    AppIoModes,
+    HESPER_APP_METADATA_REQUEST,
+    HESPER_EXECUTE_REQUEST,
     HESPER_STATUS_INVALID_REQUEST,
     HESPER_STATUS_LAUNCH_FAILED,
     HESPER_STATUS_NOT_FOUND,
     HESPER_STATUS_OK,
 };
-use vespertine_abi::tag::{CAP_FRAMEBUFFER, CAP_LIBC, CAP_PROCMAN};
-use vsys::{
-    sys_close,
-    sys_yield,
+use vespertine_abi::tag::{
+    CAP_FRAMEBUFFER,
+    CAP_LIBC,
+    CAP_PROCMAN,
 };
-use vstd::{Exec, Process};
 use vstd::broker::Broker;
 use vstd::fs::resolve;
 use vstd::hesper::{
+    AppMetadataResponse,
     CapabilityOffer,
     ExecuteRequest,
-    HesperRequest,
-    send_app_metadata_response,
-    send_execute_response,
+    MAX_APP_NAME,
+    METADATA_RECORD,
 };
+use vstd::launch_adapter::environment;
 use vstd::log::SystemLog;
+use vstd::packet::record::decode_text;
+use vstd::packet::{
+    ReplyWriter,
+    Request,
+    encode_u64_value,
+};
 use vstd::portal::{
     accept_handle,
     offer_handle,
@@ -33,18 +41,24 @@ use vstd::vreg::{
     ResolvedApplication,
     VRegistryClient,
 };
-use vstd::NamespaceRights;
-use vstd::launch_adapter::read_environment;
-
+use vstd::{
+    Exec,
+    NamespaceRights,
+    Process,
+};
+use vsys::{
+    sys_close,
+    sys_yield,
+};
 
 use crate::meta::load_manifest;
 use crate::policy::{
-    CapabilityPolicy, LaunchPolicy, PolicyStore,
+    CapabilityPolicy,
+    LaunchPolicy,
+    PolicyStore,
 };
 
-const LAUNCH_ADAPTERS: &[(&str, &str)] = &[
-    ("posix", "/System/Core/posixer"),
-];
+const LAUNCH_ADAPTERS: &[(&str, &str)] = &[("posix", "/System/Core/posixer")];
 
 struct AcceptedHandle {
     handle: HandleID,
@@ -82,38 +96,43 @@ fn connect_registry() -> Result<VRegistryClient, Error> {
 
 fn resolve_request(name: &str) -> Result<ResolvedApplication, Error> {
     let mut registry = connect_registry()?;
-    registry.resolve(name)
-        .map_err(|error| error.context(format_args!("cannot resolve application '{name}' through VReg")))
+    registry.resolve(name).map_err(|error| error.context(format_args!("cannot resolve application '{name}' through VReg")))
 }
 
+fn failure(replies: &ReplyWriter<'_, Socket>, id: u32, status: u32, message: &str) -> Result<(), Error> {
+    let code = NonZeroU32::new(status).ok_or_else(|| Error::invalid_argument("missing launch failure code".into()))?;
+    replies.failure(id, code, if message.len() <= 4096 { message } else { "application launch failed" })
+}
 pub fn handle_request(
-    socket: &Socket, request: HesperRequest, log: &SystemLog, policy: &PolicyStore, caller_user: UserID,
+    socket: &Socket, replies: &mut ReplyWriter<'_, Socket>, request: Request<'_>, log: &SystemLog, policy: &PolicyStore,
+    caller_user: UserID,
 ) -> Result<(), Error> {
-    match request {
-        HesperRequest::AppMetadata { request_id, request } => match resolve_request(&request.app_name) {
-            Ok(app) => send_app_metadata_response(
-                socket,
-                request_id,
-                HESPER_STATUS_OK,
-                app.input,
-                app.modes,
-                app.default_mode,
-                &app.app_id,
-                &app.display_name,
-            ),
-            Err(error) => {
-                let status = if error.kind == ErrorKind::NotFound {
-                    HESPER_STATUS_NOT_FOUND
-                } else {
-                    HESPER_STATUS_LAUNCH_FAILED
-                };
-                send_app_metadata_response(socket, request_id, status, AppIoMode::Any, AppIoModes::new(), AppIoMode::Any, "", "")?;
-                return Err(error);
+    let Request { id, operation, arguments } = request;
+    match operation {
+        HESPER_APP_METADATA_REQUEST => {
+            let name = match decode_text(arguments, MAX_APP_NAME) {
+                Ok(name) => name,
+                Err(e) => return failure(replies, id, HESPER_STATUS_INVALID_REQUEST, &e.to_string()),
+            };
+            match resolve_request(&name) {
+                Ok(app) => {
+                    let metadata = AppMetadataResponse { status: HESPER_STATUS_OK, app_id: app.app_id, display_name: app.display_name };
+                    let bytes = metadata.encode()?;
+                    replies.describe(METADATA_RECORD)?;
+                    replies.success(id, &bytes)
+                },
+                Err(error) => {
+                    let status = if error.kind == ErrorKind::NotFound { HESPER_STATUS_NOT_FOUND } else { HESPER_STATUS_LAUNCH_FAILED };
+                    let _ = log.write_string(format!("Hesper metadata lookup failed: {error:?}"));
+                    failure(replies, id, status, "application metadata lookup failed")
+                },
             }
         },
-        HesperRequest::Execute { request_id, request } => {
-            handle_execute(socket, request_id, request, log, policy, caller_user)
-        }
+        HESPER_EXECUTE_REQUEST => match ExecuteRequest::decode(arguments) {
+            Ok(request) => handle_execute(socket, replies, id, request, log, policy, caller_user),
+            Err(e) => failure(replies, id, HESPER_STATUS_INVALID_REQUEST, &e.to_string()),
+        },
+        _ => failure(replies, id, HESPER_STATUS_INVALID_REQUEST, "unknown launcher operation"),
     }
 }
 
@@ -124,7 +143,9 @@ struct PreparedLaunch {
 }
 
 fn resolve_launch_adapter(id: &str) -> Result<&'static str, Error> {
-    LAUNCH_ADAPTERS.iter().find_map(|&(name, path)| (name == id).then_some(path))
+    LAUNCH_ADAPTERS
+        .iter()
+        .find_map(|&(name, path)| (name == id).then_some(path))
         .ok_or_else(|| Error::invalid_argument(format!("unknown launch adapter '{id}'")))
 }
 
@@ -140,37 +161,29 @@ impl PrepareError {
     }
 }
 
-fn prepare_launch(name: &str, mode: AppIoMode, policies: &PolicyStore) -> Result<PreparedLaunch, PrepareError> {
+fn prepare_launch(name: &str, policies: &PolicyStore) -> Result<PreparedLaunch, PrepareError> {
     let app = resolve_request(&name).map_err(|error| {
-        let status = if error.kind == ErrorKind::NotFound {
-            HESPER_STATUS_NOT_FOUND
-        } else {
-            HESPER_STATUS_LAUNCH_FAILED
-        };
+        let status = if error.kind == ErrorKind::NotFound { HESPER_STATUS_NOT_FOUND } else { HESPER_STATUS_LAUNCH_FAILED };
         PrepareError { status, error, public_message: None }
     })?;
 
-    let manifest = load_manifest(&app.bundle)
-        .map_err(|e| PrepareError::invalid(e, Some("Application manifest is invalid")))?;
+    let manifest = load_manifest(&app.bundle).map_err(|e| PrepareError::invalid(e, Some("Application manifest is invalid")))?;
 
     if manifest.application.id != app.app_id {
         return Err(PrepareError::invalid(
-                Error::access_denied("Registry app ID does not match bundle manifest".into()), 
-                Some("Application registry app ID does not match bundle manifest"),
+            Error::access_denied("Registry app ID does not match bundle manifest".into()),
+            Some("Application registry app ID does not match bundle manifest"),
         ));
     }
 
-    let policy = policies.resolve(&app.app_id, &manifest)
-        .map_err(|e| PrepareError::invalid(e, None))?;
+    let policy = policies.resolve(&app.app_id, &manifest).map_err(|e| PrepareError::invalid(e, None))?;
 
-    if mode == AppIoMode::Any || !app.modes.contains_mode(mode) {
-        return Err(PrepareError::invalid(
-                Error::invalid_argument("Application does not support requested launch mode".into()), 
-                None,
-        ));
-    }
-
-    let adapter_path = manifest.application.launch_adapter.as_deref().map(resolve_launch_adapter).transpose()
+    let adapter_path = manifest
+        .application
+        .launch_adapter
+        .as_deref()
+        .map(resolve_launch_adapter)
+        .transpose()
         .map_err(|error| PrepareError::invalid(error, Some("Invalid launch adapter")))?;
 
     Ok(PreparedLaunch { app, policy, adapter_path })
@@ -185,15 +198,17 @@ pub struct LaunchHandles {
 fn run_launch_adapter(path: &str, user: UserID, app_id: &str) -> Result<Vec<(String, String)>, Error> {
     let rights = AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST;
 
-    let (helper, reply) = Exec::open(&Path::new(path), path.into())?
-        .arg(app_id.into())
+    let (session, child) = Socket::new_pair()?;
+    let helper = Exec::open(&Path::new(path), path.into())?
+        .source(child.handle())
+        .sink(child.handle())
         .user(user)
         .namespace_rights(NamespaceRights::from_access_rights(rights))
-        .spawn_piped_sink()
+        .spawn()
         .map_err(|error| error.context(format_args!("starting launch adapter '{path}'")))?;
 
-    let result = read_environment(&reply)
-        .map_err(|error| error.context(format_args!("launch adapter '{path}'")));
+    drop(child);
+    let result = environment(&session, app_id).map_err(|error| error.context(format_args!("launch adapter '{path}'")));
 
     if result.is_err() {
         let _ = helper.send_kill();
@@ -203,11 +218,7 @@ fn run_launch_adapter(path: &str, user: UserID, app_id: &str) -> Result<Vec<(Str
 }
 
 fn spawn_application(
-    launch: PreparedLaunch,
-    user: UserID,
-    handles: LaunchHandles,
-    args: &[String],
-    capabilities: &[AcceptedCapability],
+    launch: PreparedLaunch, user: UserID, handles: LaunchHandles, args: &[String], capabilities: &[AcceptedCapability],
 ) -> Result<Process, Error> {
     let PreparedLaunch { app, policy, adapter_path } = launch;
     let binary_path = format!("{}/bin/{}", app.bundle, app.binary);
@@ -221,11 +232,7 @@ fn spawn_application(
         .user(user);
 
     for grant in capabilities {
-        exec = exec.grant_new(
-            grant.handle.handle(),
-            grant.policy.capability,
-            grant.policy.rights,
-        )?;
+        exec = exec.grant_new(grant.handle.handle(), grant.policy.capability, grant.policy.rights)?;
     }
 
     if let Some(path) = adapter_path {
@@ -237,14 +244,17 @@ fn spawn_application(
     exec.spawn()
 }
 
-fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log: &SystemLog, policy: &PolicyStore, caller_user: UserID) -> Result<(), Error> {
-    let launch = match prepare_launch(&request.app_name, request.mode, policy) {
+fn handle_execute(
+    socket: &Socket, replies: &ReplyWriter<'_, Socket>, request_id: u32, request: ExecuteRequest, log: &SystemLog, policy: &PolicyStore,
+    caller_user: UserID,
+) -> Result<(), Error> {
+    let launch = match prepare_launch(&request.app_name, policy) {
         Ok(launch) => launch,
         Err(e) => {
             let message = e.public_message.map(String::from).unwrap_or_else(|| e.error.to_string());
-            send_execute_response(socket, request_id, e.status, None, &message)?;
-            return Err(e.error);
-        }
+            let _ = log.write_string(format!("Hesper launch preparation failed: {:?}", e.error));
+            return failure(replies, request_id, e.status, &message);
+        },
     };
     let policy = &launch.policy;
 
@@ -262,9 +272,9 @@ fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log
     let (source, sink, cwd) = match accepted {
         Ok(handles) => handles,
         Err(error) => {
-            send_execute_response(socket, request_id, HESPER_STATUS_INVALID_REQUEST, None, &error.to_string())?;
-            return Err(error);
-        }
+            let _ = log.write_string(format!("Hesper could not accept launch handles: {error:?}"));
+            return failure(replies, request_id, HESPER_STATUS_INVALID_REQUEST, &error.to_string());
+        },
     };
 
     let mut system_capabilities = Vec::new();
@@ -275,16 +285,9 @@ fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log
             Ok(Some(capability)) => system_capabilities.push(capability),
             Ok(None) => caller_capabilities.push(*capability),
             Err(error) => {
-                let _ = send_execute_response(
-                    socket,
-                    request_id,
-                    HESPER_STATUS_INVALID_REQUEST,
-                    None,
-                    "application launch policy denied the request",
-                );
-
-                return Err(error);
-            }
+                let _ = log.write_string(format!("Hesper launch policy denied the request: {error:?}"));
+                return failure(replies, request_id, HESPER_STATUS_INVALID_REQUEST, "application launch policy denied the request");
+            },
         }
     }
 
@@ -292,29 +295,18 @@ fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log
         Ok(capabilities) => capabilities,
 
         Err(error) => {
-            let _ = send_execute_response(
-                socket,
-                request_id,
-                HESPER_STATUS_INVALID_REQUEST,
-                None,
-                "required launch capability was not offered",
-            );
-
-            return Err(error);
-        }
+            let _ = log.write_string(format!("Hesper could not accept a launch capability: {error:?}"));
+            return failure(replies, request_id, HESPER_STATUS_INVALID_REQUEST, "required launch capability was not offered");
+        },
     };
 
     accepted_capabilities.extend(system_capabilities);
 
     let spawn_result = spawn_application(
-        launch, 
-        caller_user, 
-        LaunchHandles {
-            source: source.handle(),
-            sink: sink.handle(),
-            cwd: cwd.handle(),
-        }, 
-        &request.arguments, 
+        launch,
+        caller_user,
+        LaunchHandles { source: source.handle(), sink: sink.handle(), cwd: cwd.handle() },
+        &request.arguments,
         &accepted_capabilities,
     );
 
@@ -322,20 +314,20 @@ fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log
         Ok(process) => process,
 
         Err(error) => {
-            send_execute_response(socket, request_id, HESPER_STATUS_LAUNCH_FAILED, None, &error.to_string())?;
-            return Err(error);
-        }
+            let _ = log.write_string(format!("Hesper could not spawn the application: {error:?}"));
+            return failure(replies, request_id, HESPER_STATUS_LAUNCH_FAILED, &error.to_string());
+        },
     };
 
     let process_offer = match offer_handle(session, process.handle(), AccessRights::READ | AccessRights::WRITE) {
         Ok(offer) => offer,
         Err(error) => {
-            let _ = send_execute_response(socket, request_id, HESPER_STATUS_LAUNCH_FAILED, None, "failed to return process capability");
-            return Err(error);
-        }
+            let _ = log.write_string(format!("Hesper could not offer the process handle: {error:?}"));
+            return failure(replies, request_id, HESPER_STATUS_LAUNCH_FAILED, "failed to return process capability");
+        },
     };
 
-    if let Err(error) = send_execute_response(socket, request_id, HESPER_STATUS_OK, Some(process_offer), "") {
+    if let Err(error) = replies.success(request_id, &encode_u64_value(process_offer as u64)) {
         // the client never learned the offer id.
         let _ = revoke_offer(session, process_offer);
         return Err(error);
@@ -343,22 +335,17 @@ fn handle_execute(socket: &Socket, request_id: u32, request: ExecuteRequest, log
     Ok(())
 }
 
-pub fn spawn_local(name: &str, mode: AppIoMode, policies: &PolicyStore, user: UserID, handles: LaunchHandles) -> Result<Process, Error> {
-    let launch = prepare_launch(name, mode, policies).map_err(|e| e.error)?;
+pub fn spawn_local(name: &str, policies: &PolicyStore, user: UserID, handles: LaunchHandles) -> Result<Process, Error> {
+    let launch = prepare_launch(name, policies).map_err(|e| e.error)?;
     let mut capabilities = Vec::new();
 
     for &grant in &launch.policy.capabilities {
-        let capability = request_system_capability(grant)?.ok_or_else(|| {
-            Error::invalid_argument(format!("Local launch of '{name}' requires a caller-supplied capability"))
-        })?;
+        let capability = request_system_capability(grant)?
+            .ok_or_else(|| Error::invalid_argument(format!("Local launch of '{name}' requires a caller-supplied capability")))?;
         capabilities.push(capability);
     }
 
     spawn_application(launch, user, handles, &[], &capabilities)
-}
-
-fn send_launcher_invalid_request(sock: &Socket, id: u32) {
-    let _ = send_app_metadata_response(&sock, id, HESPER_STATUS_INVALID_REQUEST, AppIoMode::Any, AppIoModes::new(), AppIoMode::Any, "", "");
 }
 
 fn request_system_capability(policy: CapabilityPolicy) -> Result<Option<AcceptedCapability>, Error> {

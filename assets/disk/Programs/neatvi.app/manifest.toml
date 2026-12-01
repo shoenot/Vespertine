@@ -1,6 +1,7 @@
 [application]
 name = "neatvi"
 id = "ports.aligrudi.neatvi"
+version = "20"
 launch-adapter = "posix"
 
 [entrypoints.main]

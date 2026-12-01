@@ -42,7 +42,7 @@ pub struct TerminalRenderer<W> {
     needs_separator: bool,
 }
 
-impl<W: Write> TerminalRenderer<W> {
+impl<W: Write<Error = Error>> TerminalRenderer<W> {
     pub fn new(out: W) -> Self {
         Self { out, intent: STREAM_INTENT_DEFAULT, schemas: BTreeMap::new(), presentations: BTreeMap::new(), needs_separator: false }
     }
@@ -61,20 +61,20 @@ impl<W: Write> TerminalRenderer<W> {
             ShellValue::RecordSchema { schema_id, fields } => {
                 self.schemas.insert(schema_id, fields);
                 Ok(())
-            }
+            },
             ShellValue::RecordPresentation { schema_id, presentation, fields } => {
                 self.presentations.insert((schema_id, presentation), fields);
                 Ok(())
-            }
+            },
             ShellValue::StreamIntent { intent, .. } => {
                 self.intent = intent;
                 Ok(())
-            }
+            },
             ShellValue::Error(message) => {
                 self.begin_visible_value()?;
                 self.out.write_all(b"error: ")?;
                 self.out.write_all(message.as_bytes())
-            }
+            },
             ShellValue::StreamEnd => Ok(()),
         }
     }
@@ -87,7 +87,7 @@ impl<W: Write> TerminalRenderer<W> {
             other => {
                 let text = other.display_with(Default::default());
                 self.out.write_all(text.as_bytes())
-            }
+            },
         }
     }
 
@@ -134,7 +134,7 @@ impl<W: Write> TerminalRenderer<W> {
     }
 }
 
-pub fn render_typed_stream<R: Read, W: Write>(source: R, sink: W) -> Result<(), Error> {
+pub fn render_typed_stream<R: Read<Error = Error>, W: Write<Error = Error>>(source: R, sink: W) -> Result<(), Error> {
     let reader = TypedReader::new(source);
     let opts = DisplayOptions::default();
     let mut stream = BufferedRecordStream::new();
@@ -148,13 +148,13 @@ pub fn render_typed_stream<R: Read, W: Write>(source: R, sink: W) -> Result<(), 
     match stream.intent {
         STREAM_INTENT_DETAILS => {
             render_record_details(&sink, schema, stream.presentation(RECORD_PRESENTATION_DETAILS), &[], &stream.rows, opts)
-        }
+        },
         STREAM_INTENT_TABLE | STREAM_INTENT_CHOICES => {
             render_record_table(&sink, schema, stream.presentation(RECORD_PRESENTATION_TABLE), &[], &stream.rows, opts)
-        }
+        },
         STREAM_INTENT_LIST | STREAM_INTENT_DEFAULT | _ => {
             render_default_records(&sink, schema, stream.presentation(RECORD_PRESENTATION_DEFAULT), &stream.rows, opts)
-        }
+        },
     }
 }
 
@@ -195,7 +195,7 @@ impl RecordStream<HandleWriter> {
     }
 }
 
-impl<W: Write> RecordStream<W> {
+impl<W: Write<Error = Error>> RecordStream<W> {
     pub fn new(writer: TypedWriter<W>, schema_id: u64, fields: &[&str]) -> Result<Self, Error> {
         let specs = fields.iter().map(|field| (*field, ValueType::String)).collect::<Vec<_>>();
 
@@ -258,7 +258,7 @@ impl<W: Write> RecordStream<W> {
     }
 }
 
-pub fn render_default_records<W: Write>(
+pub fn render_default_records<W: Write<Error = Error>>(
     out: &W, schema: &[RecordFieldInfo], default_presentation: Option<&Vec<u16>>, rows: &[Vec<TypedValue>], opts: DisplayOptions,
 ) -> Result<(), Error> {
     let fields =
@@ -300,7 +300,7 @@ pub fn render_default_records<W: Write>(
     Ok(())
 }
 
-pub fn render_record_table<W: Write>(
+pub fn render_record_table<W: Write<Error = Error>>(
     out: &W, schema: &[RecordFieldInfo], table_presentation: Option<&Vec<u16>>, requested: &[&str], rows: &[Vec<TypedValue>],
     opts: DisplayOptions,
 ) -> Result<(), Error> {
@@ -365,7 +365,7 @@ pub fn render_record_table<W: Write>(
     Ok(())
 }
 
-pub fn render_record_details<W: Write>(
+pub fn render_record_details<W: Write<Error = Error>>(
     out: &W, schema: &[RecordFieldInfo], details_presentation: Option<&Vec<u16>>, requested: &[&str], rows: &[Vec<TypedValue>],
     opts: DisplayOptions,
 ) -> Result<(), Error> {
@@ -442,7 +442,7 @@ fn resolve_details_fields(
     Ok((0..schema.len()).map(|idx| idx as u16).collect())
 }
 
-fn render_one_record_details<W: Write>(
+fn render_one_record_details<W: Write<Error = Error>>(
     out: &W, schema: &[RecordFieldInfo], fields: &[u16], row: &[TypedValue], opts: DisplayOptions, indent: usize,
 ) -> Result<(), Error> {
     let mut name_width = 0usize;
@@ -507,7 +507,7 @@ fn filter_title_field(fields: &[u16], title_index: Option<usize>) -> Vec<u16> {
     fields.iter().copied().filter(|field| *field as usize != title_index).collect()
 }
 
-fn write_padded<W: Write>(out: &W, bytes: &[u8], width: usize) -> Result<(), Error> {
+fn write_padded<W: Write<Error = Error>>(out: &W, bytes: &[u8], width: usize) -> Result<(), Error> {
     out.write_all(bytes)?;
     let mut remaining = width.saturating_sub(bytes.len());
     while remaining > 0 {
@@ -517,19 +517,19 @@ fn write_padded<W: Write>(out: &W, bytes: &[u8], width: usize) -> Result<(), Err
     Ok(())
 }
 
-fn write_table_separator<W: Write>(out: &W) -> Result<(), Error> { out.write_all(" │ ".as_bytes()) }
+fn write_table_separator<W: Write<Error = Error>>(out: &W) -> Result<(), Error> { out.write_all(" │ ".as_bytes()) }
 
-fn write_table_rule_separator<W: Write>(out: &W) -> Result<(), Error> { out.write_all("─┼─".as_bytes()) }
+fn write_table_rule_separator<W: Write<Error = Error>>(out: &W) -> Result<(), Error> { out.write_all("─┼─".as_bytes()) }
 
-fn write_table_cell<W: Write>(out: &W, bytes: &[u8], width: usize) -> Result<(), Error> {
+fn write_table_cell<W: Write<Error = Error>>(out: &W, bytes: &[u8], width: usize) -> Result<(), Error> {
     out.write_all(b" ")?;
     write_padded(out, bytes, width)?;
     out.write_all(b" ")
 }
 
-fn write_table_rule_cell<W: Write>(out: &W, width: usize) -> Result<(), Error> { write_rule(out, width + 2) }
+fn write_table_rule_cell<W: Write<Error = Error>>(out: &W, width: usize) -> Result<(), Error> { write_rule(out, width + 2) }
 
-fn write_rule<W: Write>(out: &W, width: usize) -> Result<(), Error> {
+fn write_rule<W: Write<Error = Error>>(out: &W, width: usize) -> Result<(), Error> {
     for _ in 0..width {
         out.write_all("─".as_bytes())?;
     }
@@ -537,7 +537,7 @@ fn write_rule<W: Write>(out: &W, width: usize) -> Result<(), Error> {
     Ok(())
 }
 
-fn write_indent<W: Write>(out: &W, indent: usize) -> Result<(), Error> {
+fn write_indent<W: Write<Error = Error>>(out: &W, indent: usize) -> Result<(), Error> {
     for _ in 0..indent {
         out.write_all(b" ")?;
     }
@@ -587,36 +587,38 @@ impl BufferedRecordStream {
             ShellValue::StreamIntent { intent, .. } => {
                 self.intent = intent;
                 Ok(BufferedPush::Continue)
-            }
+            },
             ShellValue::RecordSchema { schema_id, fields } => {
                 self.active_schema = Some(schema_id);
                 self.schemas.insert(schema_id, fields);
                 Ok(BufferedPush::Continue)
-            }
+            },
             ShellValue::RecordPresentation { schema_id, presentation, fields } => {
                 self.presentations.insert((schema_id, presentation), fields);
                 Ok(BufferedPush::Continue)
-            }
+            },
             ShellValue::Value(TypedValue::Record { schema_id, fields }) => {
                 self.active_schema = Some(schema_id);
                 self.rows.push(fields);
                 Ok(BufferedPush::Continue)
-            }
+            },
             ShellValue::Value(value) => Ok(BufferedPush::Scalar(value)),
             ShellValue::StreamEnd => Ok(BufferedPush::End),
             ShellValue::Error(message) => Err(Error::application(message)),
         }
     }
 
-    pub fn read_from<R: Read, W: Write>(&mut self, reader: &TypedReader<R>, scalar_out: &W, opts: DisplayOptions) -> Result<(), Error> {
+    pub fn read_from<R: Read<Error = Error>, W: Write<Error = Error>>(
+        &mut self, reader: &TypedReader<R>, scalar_out: &W, opts: DisplayOptions,
+    ) -> Result<(), Error> {
         while let Some(value) = reader.next_value()? {
             match self.push(value)? {
-                BufferedPush::Continue => {}
+                BufferedPush::Continue => {},
                 BufferedPush::Scalar(value) => {
                     let text = value.display_with(opts);
                     scalar_out.write_all(text.as_bytes())?;
                     scalar_out.write_all(b"\n")?;
-                }
+                },
                 BufferedPush::End => break,
             }
         }

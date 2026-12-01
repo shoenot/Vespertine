@@ -1,8 +1,18 @@
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use vstd::Error;
-use vsys::{SysError, sys_futex_wait, sys_futex_wake, sys_yield};
+use core::sync::atomic::{
+    AtomicU32,
+    AtomicUsize,
+    Ordering,
+};
+
 use vrt::thread;
+use vstd::Error;
+use vsys::{
+    SysError,
+    sys_futex_wait,
+    sys_futex_wake,
+    sys_yield,
+};
 
 static RELEASE: AtomicU32 = AtomicU32::new(0);
 static FINISHED: AtomicUsize = AtomicUsize::new(0);
@@ -42,13 +52,15 @@ fn detach_batch() -> Result<(), Error> {
     Ok(())
 }
 
-pub fn thread_tests() -> Result<(), Error> {
-    run(|_| Ok(()))
-}
+pub fn thread_tests() -> Result<(), Error> { run(|_| Ok(())) }
 
-#[cfg(feature = "host-diagnostics")]
 pub fn threads_probe() -> Result<(), Error> {
-    use vstd::{Read, Write, env, socket::Socket};
+    use vstd::socket::Socket;
+    use vstd::{
+        Read,
+        Write,
+        env,
+    };
 
     let sink = Socket::borrow_handle(env::sink());
     let source = Socket::borrow_handle(env::source());
@@ -68,10 +80,7 @@ fn run(mut checkpoint: impl FnMut(u8) -> Result<(), Error>) -> Result<(), Error>
     let release_addr = &RELEASE as *const AtomicU32 as usize;
 
     for size in [0, 16 * 1024 - 1, usize::MAX] {
-        assert!(matches!(
-            thread::spawn_with_stack(size, || {}),
-            Err(SysError::InvalidArgument)
-        ));
+        assert!(matches!(thread::spawn_with_stack(size, || {}), Err(SysError::InvalidArgument)));
     }
 
     let hold = move || {

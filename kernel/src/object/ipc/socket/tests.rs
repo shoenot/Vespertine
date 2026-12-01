@@ -7,9 +7,12 @@ use core::task::{
     Poll,
 };
 
-use vespertine_abi::{AccessRights, Invocation, Signal, WaitOp};
-
-use crate::tests::support::counting_waker;
+use vespertine_abi::{
+    AccessRights,
+    Invocation,
+    Signal,
+    WaitOp,
+};
 
 use super::{
     BUFFER_SIZE,
@@ -18,26 +21,31 @@ use super::{
     SocketWaitFuture,
     SocketWriteFuture,
 };
-use crate::executor::waiter::{AsyncWaiter, TerminationToken, wake_all};
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::obj::KernelObject;
 use crate::cpu::current_core_mut;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    TerminationToken,
+    wake_all,
+};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::KernelObject;
+use crate::tests::support::counting_waker;
 use crate::time::callout::{
     TimerRegistration,
     dispatch_timer,
 };
 
-fn poll<F: Future + Unpin>(future: &mut F, context: &mut Context<'_>) -> Poll<F::Output> {
-    Pin::new(future).poll(context)
-}
+fn poll<F: Future + Unpin>(future: &mut F, context: &mut Context<'_>) -> Poll<F::Output> { Pin::new(future).poll(context) }
 
 fn remove_timer_registrations(registrations: &[Arc<TimerRegistration>]) {
     let mut queue = current_core_mut().callout_queue.lock();
     let mut retained = vec![];
 
     while let Some(callout) = queue.pop() {
-        let keep = !registrations.iter()
-            .any(|target| Arc::ptr_eq(&callout.registration, target));
+        let keep = !registrations.iter().any(|target| Arc::ptr_eq(&callout.registration, target));
 
         if keep {
             retained.push(callout);

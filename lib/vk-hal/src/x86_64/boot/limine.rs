@@ -1,10 +1,4 @@
 use common::once::KernelOnceCell as OnceCell;
-use crate::cpu::CpuLocalPtr;
-use crate::x86_64::boot::{
-    ApplicationProcessor,
-    ApplicationProcessorEntry,
-};
-
 use limine::mp::{
     MpGotoFunction,
     MpInfo,
@@ -23,7 +17,10 @@ use limine::{
     RequestsStartMarker,
 };
 
+use crate::cpu::CpuLocalPtr;
 use crate::x86_64::boot::{
+    ApplicationProcessor,
+    ApplicationProcessorEntry,
     BootFramebuffer,
     BootMemoryKind,
     BootMemoryRegion,
@@ -76,21 +73,11 @@ static _END_MARKER: RequestsEndMarker = RequestsEndMarker::new();
 
 static APPLICATION_PROCESSOR_ENTRY: OnceCell<ApplicationProcessorEntry> = OnceCell::new();
 
-pub fn check() -> bool {
-    BASE_REVISION.is_supported()
-}
+pub fn check() -> bool { BASE_REVISION.is_supported() }
 
-pub fn direct_map_offset() -> usize {
-    HHDM_REQUEST.response()
-        .expect("failed to get direct map offset from bootloader")
-        .offset as usize
-}
+pub fn direct_map_offset() -> usize { HHDM_REQUEST.response().expect("failed to get direct map offset from bootloader").offset as usize }
 
-pub fn acpi_rsdp_addr() -> usize {
-    RSDP_REQUEST.response()
-        .expect("failed to get RSDP address from bootloader")
-        .address as usize
-}
+pub fn acpi_rsdp_addr() -> usize { RSDP_REQUEST.response().expect("failed to get RSDP address from bootloader").address as usize }
 
 extern "C" fn ap_trampoline(mp_info: &MpInfo) -> ! {
     let cpu_local = mp_info.extra_argument() as CpuLocalPtr;
@@ -102,7 +89,9 @@ pub(crate) fn for_each_ap(mut f: impl FnMut(ApplicationProcessor)) {
     let mp_response = MP_REQUEST.response().expect("failed to get MP response from bootloader");
     let bsp_id = mp_response.bsp_lapic_id;
     for core in mp_response.cpus() {
-        if core.lapic_id == bsp_id { continue; }
+        if core.lapic_id == bsp_id {
+            continue;
+        }
         f(ApplicationProcessor { hardware_id: core.lapic_id as usize });
     }
 }
@@ -151,11 +140,6 @@ pub fn for_each_memory_region(mut f: impl FnMut(BootMemoryRegion)) {
     let memmap_response = MEMMAP_REQUEST.response().expect("failed to get memory map from bootloader");
 
     for entry in memmap_response.entries() {
-        f(BootMemoryRegion {
-            base: entry.base,
-            length: entry.length,
-            kind: convert_memory_kind(entry.type_),
-        });
+        f(BootMemoryRegion { base: entry.base, length: entry.length, kind: convert_memory_kind(entry.type_) });
     }
 }
-

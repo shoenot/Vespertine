@@ -4,53 +4,59 @@ extern crate alloc;
 mod cpu;
 mod drivers;
 mod executor;
+mod init;
 mod interrupts;
-mod process;
 mod memory;
 mod object;
 mod panic;
+mod process;
 mod program;
-mod storage;
 mod sched;
 mod security;
-mod syscall;
+mod storage;
 mod sync;
-mod init;
-mod time;
+mod syscall;
 #[cfg(feature = "diagnostics")]
 mod tests;
+mod time;
 mod util;
 
 use alloc::sync::Arc;
-use hal::platform::PlatformInit;
 
 use ::core::sync::atomic::Ordering;
-use crate::cpu::{KernelCoreData, current_core_mut, hal_boot_alloc, init_bootstrap_core};
-use crate::object::system::System;
-use crate::process::KERNEL_PROCESS;
-use crate::time::callout::init_timer_daemon;
 use cpu::ap_entry::BSP_CR3;
 use drivers::logger::LOGGER;
 use hal::interrupts::enable_interrupts;
 use hal::mmu::get_cr3;
+use hal::platform::PlatformInit;
 use memory::{
     BOOTSTRAP_ALLOC,
     PageSize,
 };
 pub use vespertine_common::define_bitflags;
 
-use crate::cpu::init_smp;
-use crate::sched::dispatch::spawn_kernel_thread;
-use crate::sched::priority::ThreadPriority;
+use crate::cpu::{
+    KernelCoreData,
+    current_core_mut,
+    hal_boot_alloc,
+    init_bootstrap_core,
+    init_smp,
+};
 use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci::enumerate_pci_devices;
 use crate::drivers::virtio::blk::init_block_device;
 use crate::drivers::virtio::mmio::init_virtio;
-use crate::memory::{
-    GLOBAL_PMM, PAGER, hal_map_mmio
-};
-use crate::storage::blockdev::AsyncBlockDevice;
 use crate::init::vfs_init::BLOCK_DEVICE;
+use crate::memory::{
+    GLOBAL_PMM,
+    PAGER,
+    hal_map_mmio,
+};
+use crate::process::KERNEL_PROCESS;
+use crate::sched::dispatch::spawn_kernel_thread;
+use crate::sched::priority::ThreadPriority;
+use crate::storage::blockdev::AsyncBlockDevice;
+use crate::time::callout::init_timer_daemon;
 
 pub const KERNEL_NAME: &str = "Vespertine";
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -104,8 +110,7 @@ pub extern "C" fn kmain() -> ! {
 
     {
         let kernel_root_phys = PAGER.lock().root_phys().0;
-        KERNEL_PROCESS.vmm.write().as_mut().expect("kernel address space missing")
-            .refresh_kernel_mappings(kernel_root_phys as usize);
+        KERNEL_PROCESS.vmm.write().as_mut().expect("kernel address space missing").refresh_kernel_mappings(kernel_root_phys as usize);
     }
 
     let blk_dyn: Arc<dyn AsyncBlockDevice> = blk_arc.clone();

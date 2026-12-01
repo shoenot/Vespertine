@@ -1,16 +1,36 @@
-use core::task::Waker;
-use alloc::{boxed::Box, vec::Vec};
-
+use alloc::boxed::Box;
 use alloc::sync::Arc;
-use async_trait::async_trait;
-use vespertine_abi::{AccessRights, HandleID, Invocation, NotificationOp, Signal, WaitOp};
+use alloc::vec::Vec;
+use core::task::Waker;
 
-use crate::object::invoke::InvokeContext;
-use crate::{executor::waiter::{AsyncWaiter, WaiterList}, object::{help::RightsWrapper, invoke::InvocationError, obj::{KernelObject, ObjectWaitFuture}}, sync::IrqTicketLock};
+use async_trait::async_trait;
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+    Invocation,
+    NotificationOp,
+    Signal,
+    WaitOp,
+};
+
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+};
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug, Clone, Copy)]
 enum NotificationState {
-    Empty, 
+    Empty,
     Pending { sender_pid: usize },
     Released,
 }
@@ -22,7 +42,7 @@ struct ReceiverState {
 }
 
 #[derive(Debug)]
-pub struct NotificationReceiver { 
+pub struct NotificationReceiver {
     state: IrqTicketLock<ReceiverState>,
 }
 
@@ -34,12 +54,7 @@ pub struct NotificationClaim {
 
 impl NotificationReceiver {
     pub fn new() -> Self {
-        Self { state: IrqTicketLock::new(
-            ReceiverState {
-                notification: NotificationState::Empty,
-                waiters: WaiterList::new(),
-            }
-        )}
+        Self { state: IrqTicketLock::new(ReceiverState { notification: NotificationState::Empty, waiters: WaiterList::new() }) }
     }
 
     fn take(&self) -> Result<usize, InvocationError> {
@@ -75,21 +90,19 @@ impl NotificationReceiver {
 
 #[async_trait]
 impl KernelObject for NotificationReceiver {
-    fn type_name(&self) -> &'static str {
-        "NotificationReceiver"
-    }
+    fn type_name(&self) -> &'static str { "NotificationReceiver" }
 
     fn current_signals(&self) -> Signal {
         match self.state.lock().notification {
             NotificationState::Empty => Signal(0),
-            NotificationState::Pending { .. } | NotificationState::Released => {
-                Signal::READABLE
-            }
+            NotificationState::Pending { .. } | NotificationState::Released => Signal::READABLE,
         }
     }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> Result<(), InvocationError> {
-        if requested != Signal::READABLE { return Err(InvocationError::UnsupportedOperation) };
+        if requested != Signal::READABLE {
+            return Err(InvocationError::UnsupportedOperation);
+        };
         self.state.lock().waiters.register(waiter, waker);
         Ok(())
     }
@@ -98,9 +111,7 @@ impl KernelObject for NotificationReceiver {
         rights.err_if_no(AccessRights::READ)?;
         match invocation {
             Invocation::Notification(NotificationOp::TakeNotification) => self.take(),
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

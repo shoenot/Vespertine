@@ -34,15 +34,8 @@ use crate::io::{
     Write,
 };
 
-pub const MAX_PACKET_PAYLOAD: usize = 64 * 1024;
-
 pub struct SocketFactory {
     handle: HandleID,
-}
-
-pub struct PacketFrame {
-    pub header: PacketHeader,
-    pub payload: Vec<u8>,
 }
 
 impl SocketFactory {
@@ -127,49 +120,6 @@ impl Socket {
         Ok((header, decoded))
     }
 
-    pub fn send_frame(&self, packet_type: u32, payload: &[u8]) -> Result<(), Error> {
-        let payload_len = u32::try_from(payload.len()).map_err(|_| Error::invalid_argument("packet payload is too large".into()))?;
-
-        if payload.len() > MAX_PACKET_PAYLOAD {
-            return Err(Error::invalid_argument("packet payload exceeds limit".into()));
-        }
-
-        let header =
-            PacketHeader { magic: VESPER_MAGIC, version: 1, packet_flags: PacketFlags::IS_BUFFER, packet_type, payload_len, reserved: 0 };
-
-        let header_bytes = unsafe { slice::from_raw_parts(&header as *const PacketHeader as *const u8, size_of::<PacketHeader>()) };
-
-        self.write_all(header_bytes)?;
-        self.write_all(payload)
-    }
-
-    pub fn recv_frame(&self) -> Result<PacketFrame, Error> {
-        let mut header = PacketHeader::default();
-
-        let header_bytes = unsafe { slice::from_raw_parts_mut(&mut header as *mut PacketHeader as *mut u8, size_of::<PacketHeader>()) };
-
-        self.read_exact(header_bytes)?;
-
-        if header.magic != VESPER_MAGIC {
-            return Err(Error::invalid_argument("invalid packet magic".into()));
-        }
-
-        if header.version != 1 {
-            return Err(Error::invalid_argument("unsupported packet version".into()));
-        }
-
-        let payload_len = header.payload_len as usize;
-        if payload_len > MAX_PACKET_PAYLOAD {
-            return Err(Error::invalid_argument("packet payload exceeds limit".into()));
-        }
-
-        let mut payload = Vec::new();
-        payload.resize(payload_len, 0);
-        self.read_exact(&mut payload)?;
-
-        Ok(PacketFrame { header, payload })
-    }
-
     pub fn read_timeout(&self, buf: &mut [u8], timeout_ds: usize) -> Result<usize, Error> {
         sys_read(self.handle(), buf.as_mut_ptr(), buf.len(), timeout_ds).map_err(Error::from)
     }
@@ -179,39 +129,12 @@ impl Socket {
             match self.read_timeout(buf, timeout_ds) {
                 Ok(0) => {
                     return Err(Error::end_of_stream("unexpected end of stream during timed read".into()));
-                }
+                },
                 Ok(n) => buf = &mut buf[n..],
                 Err(error) => return Err(error),
             }
         }
         Ok(())
-    }
-
-    pub fn recv_frame_timeout(&self, timeout_ds: usize) -> Result<PacketFrame, Error> {
-        let mut header = PacketHeader::default();
-
-        let header_bytes = unsafe { slice::from_raw_parts_mut(&mut header as *mut PacketHeader as *mut u8, size_of::<PacketHeader>()) };
-
-        self.read_exact_timeout(header_bytes, timeout_ds)?;
-
-        if header.magic != VESPER_MAGIC {
-            return Err(Error::invalid_argument("invalid packet magic".into()));
-        }
-
-        if header.version != 1 {
-            return Err(Error::invalid_argument("unsupported packet version".into()));
-        }
-
-        let payload_len = header.payload_len as usize;
-        if payload_len > MAX_PACKET_PAYLOAD {
-            return Err(Error::invalid_argument("packet payload exceeds limit".into()));
-        }
-
-        let mut payload = Vec::new();
-        payload.resize(payload_len, 0);
-        self.read_exact_timeout(&mut payload, timeout_ds)?;
-
-        Ok(PacketFrame { header, payload })
     }
 
     pub fn close(mut self) {
@@ -222,10 +145,14 @@ impl Socket {
 }
 
 impl Read for Socket {
+    type Error = Error;
+
     fn read(&self, buf: &mut [u8]) -> Result<usize, Error> { sys_read(self.handle(), buf.as_mut_ptr(), buf.len(), 0).map_err(Error::from) }
 }
 
 impl Write for Socket {
+    type Error = Error;
+
     fn write(&self, buf: &[u8]) -> Result<usize, Error> { sys_write(self.handle(), buf.as_ptr(), buf.len(), 0).map_err(Error::from) }
 }
 

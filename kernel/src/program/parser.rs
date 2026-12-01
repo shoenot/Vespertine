@@ -70,23 +70,23 @@ impl Elf64_Ehdr {
 
     pub fn validate(&self) -> Result<(), LoaderError> {
         match self.e_ident[4] {
-            2 => {}
+            2 => {},
             _ => return Err(LoaderError::Not64BitElf),
         }
 
         match self.e_ident[5] {
-            1 => {}
+            1 => {},
             _ => return Err(LoaderError::NotAWashingMachine),
         }
 
         match self.e_ident[7] {
-            0 => {}
+            0 => {},
             _ => return Err(LoaderError::UnsupportedABI(self.e_ident[7])),
         }
 
         // explicitly matching arm and risc-v because i might support them later
         match self.e_machine {
-            0x3E => {}
+            0x3E => {},
             0xB7 => return Err(LoaderError::UnsupportedArch(self.e_machine)),
             0xF3 => return Err(LoaderError::UnsupportedArch(self.e_machine)),
             _ => return Err(LoaderError::UnsupportedArch(self.e_machine)),

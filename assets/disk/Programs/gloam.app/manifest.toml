@@ -4,9 +4,6 @@ id = "os.vespertine.gloam"
 
 [entrypoints.main]
 binary = "gloam"
-input = "terminal"
-modes = ["terminal"]
-default = "terminal"
 
 [permissions]
 filesystem = "read-only"

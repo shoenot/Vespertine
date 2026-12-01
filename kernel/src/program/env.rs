@@ -1,5 +1,6 @@
 use core::ptr::{
-    self, copy_nonoverlapping,
+    self,
+    copy_nonoverlapping,
 };
 
 use vespertine_abi::{
@@ -9,10 +10,8 @@ use vespertine_abi::{
 };
 use vespertine_common::slab::PAGE_SIZE_4K;
 
+use crate::memory::vmo::AnonymousVmo;
 use crate::object::invoke::InvocationError;
-use crate::memory::vmo::{
-    AnonymousVmo
-};
 
 const AUX_ENTRY_COUNT: usize = 8;
 
@@ -26,18 +25,8 @@ struct AuxEntry {
 
 impl ProcessEnvironment {
     pub fn inject(
-        stack_vmo: &AnonymousVmo,
-        stack_vaddr: usize,
-        stack_size: usize,
-        capabilities: &[CapabilityGrant],
-        args_buffer: &[u8],
-        argc: usize,
-        env_buffer: &[u8],
-        mut initpkg: ProcessInitPackage,
-        entry_point: usize,
-        phdr_addr: usize,
-        phnum: usize,
-        base_addr: usize,
+        stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
+        env_buffer: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize, phnum: usize, base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
         let envc = env_buffer.iter().filter(|&&byte| byte == 0).count();
         let strings_size = args_buffer.len() + env_buffer.len();
@@ -46,12 +35,10 @@ impl ProcessEnvironment {
 
         // argc, argv pointers, NULL, envp pointers, NULL, auxv
         let sysv_words = 1 + (argc + 1) + (envc + 1);
-        let sysv_size = sysv_words * size_of::<usize>()
-            + AUX_ENTRY_COUNT * size_of::<AuxEntry>();
+        let sysv_size = sysv_words * size_of::<usize>() + AUX_ENTRY_COUNT * size_of::<AuxEntry>();
 
         // reserve padding for the three aligned sections after the stack header
-        let payload_size =
-            sysv_size + 16 + initpkg_size + 16 + capabilities_size + 16 + strings_size;
+        let payload_size = sysv_size + 16 + initpkg_size + 16 + capabilities_size + 16 + strings_size;
         if payload_size > PAGE_SIZE_4K {
             return Err(InvocationError::OutOfMemory);
         }
@@ -62,14 +49,11 @@ impl ProcessEnvironment {
         let strings_offset = (capabilities_offset + capabilities_size + 15) & !0xF;
 
         let top_page_offset = stack_size - PAGE_SIZE_4K;
-        let frame = stack_vmo
-            .get_page(top_page_offset)
-            .map_err(|_| InvocationError::OutOfMemory)?;
+        let frame = stack_vmo.get_page(top_page_offset).map_err(|_| InvocationError::OutOfMemory)?;
         let direct_map_addr = frame.virt();
 
         let strings_ptr = (direct_map_addr + strings_offset) as *mut u8;
-        let capabilities_ptr =
-            (direct_map_addr + capabilities_offset) as *mut CapabilityGrant;
+        let capabilities_ptr = (direct_map_addr + capabilities_offset) as *mut CapabilityGrant;
         let pkg_ptr = (direct_map_addr + pkg_offset) as *mut ProcessInitPackage;
         let mut sysv_ptr = (direct_map_addr + sysv_offset) as *mut usize;
 
@@ -81,11 +65,7 @@ impl ProcessEnvironment {
 
         unsafe {
             copy_nonoverlapping(args_buffer.as_ptr(), strings_ptr, args_buffer.len());
-            copy_nonoverlapping(
-                env_buffer.as_ptr(),
-                strings_ptr.add(args_buffer.len()),
-                env_buffer.len(),
-            );
+            copy_nonoverlapping(env_buffer.as_ptr(), strings_ptr.add(args_buffer.len()), env_buffer.len());
             copy_nonoverlapping(capabilities.as_ptr(), capabilities_ptr, capabilities.len());
 
             ptr::write(sysv_ptr, argc);
@@ -111,10 +91,7 @@ impl ProcessEnvironment {
             ptr::write(aux_ptr.add(3), AuxEntry { a_type: 6, a_val: PAGE_SIZE_4K }); // AT_PAGESZ
             ptr::write(aux_ptr.add(4), AuxEntry { a_type: 7, a_val: base_addr }); // AT_BASE
             ptr::write(aux_ptr.add(5), AuxEntry { a_type: 9, a_val: entry_point }); // AT_ENTRY
-            ptr::write(
-                aux_ptr.add(6),
-                AuxEntry { a_type: AT_VESPERTINE_INITPKG, a_val: pkg_vaddr },
-            );
+            ptr::write(aux_ptr.add(6), AuxEntry { a_type: AT_VESPERTINE_INITPKG, a_val: pkg_vaddr });
             ptr::write(aux_ptr.add(7), AuxEntry { a_type: 0, a_val: 0 }); // AT_NULL
 
             initpkg.capabilities_ptr = capabilities_vaddr as *const CapabilityGrant;

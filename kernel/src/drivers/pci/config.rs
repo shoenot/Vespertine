@@ -1,5 +1,4 @@
 use hal::interrupts::compose_msi_message;
-
 use hal::io::{
     inl,
     outl,
@@ -81,10 +80,7 @@ pub fn pci_setup_msix_entry(bus: u8, slot: u8, func: u8, vector: u8, target_core
         PCIDevice,
         get_bar,
     };
-    use crate::memory::{
-        DIRECT_MAP_OFFSET,
-        PAGER,
-    };
+    use crate::memory::DIRECT_MAP_OFFSET;
 
     let (cap_off, bir, table_offset, entries) = pci_find_msix_cap(bus, slot, func).ok_or(())?;
     if entry_idx >= entries {

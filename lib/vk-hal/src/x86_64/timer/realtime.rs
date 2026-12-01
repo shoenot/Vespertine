@@ -11,9 +11,7 @@ use crate::x86_64::io::read_cmos;
 use crate::x86_64::platform::century_register;
 
 #[inline(always)]
-fn get_update_flag() -> bool {
-    unsafe { (read_cmos(0x0A) & 0x80) != 0 }
-}
+fn get_update_flag() -> bool { unsafe { (read_cmos(0x0A) & 0x80) != 0 } }
 
 pub fn read_rtc() -> DateTime {
     let century_reg = century_register();
@@ -81,12 +79,5 @@ pub fn read_rtc() -> DateTime {
 
     let full_year = year + (century * 100);
 
-    DateTime {
-        year: full_year,
-        month,
-        day,
-        hour,
-        minute,
-        second,
-    }
+    DateTime { year: full_year, month, day, hour, minute, second }
 }

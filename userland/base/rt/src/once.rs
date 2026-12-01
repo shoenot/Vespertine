@@ -64,23 +64,23 @@ impl<T> OnceCell<T> {
                             self.state.store(INITIALIZED, Ordering::Release);
                             Self::wake_waiters(&self.state);
                             return Ok(unsafe { (*self.value.get()).assume_init_ref() });
-                        }
+                        },
 
                         Err(error) => {
                             self.state.store(UNINITIALIZED, Ordering::Release);
                             Self::wake_waiters(&self.state);
                             return Err(error);
-                        }
+                        },
                     }
-                }
+                },
 
                 Err(INITIALIZED) => {
                     return Ok(unsafe { (*self.value.get()).assume_init_ref() });
-                }
+                },
 
                 Err(INITIALIZING) => {
                     Self::wait_while_initializing(&self.state);
-                }
+                },
 
                 Err(_) => unreachable!(),
             }

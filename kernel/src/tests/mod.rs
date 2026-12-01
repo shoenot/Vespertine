@@ -14,7 +14,10 @@ mod thread_lifetime;
 
 #[cfg(feature = "host-diagnostics")]
 pub(crate) use guest_smoke::run as run_guest_smoke;
-pub(crate) use shootdown::{run_ap as run_ap_shootdown, run_bsp as run_bsp_shootdown};
+pub(crate) use shootdown::{
+    run_ap as run_ap_shootdown,
+    run_bsp as run_bsp_shootdown,
+};
 pub(crate) use thread_lifetime::{
     note_deferred as note_thread_reap_deferred,
     note_freed as note_thread_reaped,

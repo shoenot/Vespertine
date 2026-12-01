@@ -41,9 +41,7 @@ impl HandleTable {
         self.entries.remove(&id).ok_or(InvocationError::InvalidHandle)
     }
 
-    pub fn close(&mut self, id: HandleID) -> Result<(), InvocationError> {
-        self.remove(id).map(drop)
-    }
+    pub fn close(&mut self, id: HandleID) -> Result<(), InvocationError> { self.remove(id).map(drop) }
 
     pub fn resolve_entry(&self, id: HandleID, required: AccessRights) -> Result<&HandleEntry, InvocationError> {
         let entry = self.entries.get(&id).ok_or(InvocationError::InvalidHandle)?;

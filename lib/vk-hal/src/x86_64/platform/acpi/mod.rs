@@ -5,7 +5,6 @@ pub mod rsdp;
 pub mod sdt;
 
 extern crate alloc;
-use alloc::vec::Vec;
 
 use crate::x86_64::platform::{
     InterruptOverride,
@@ -24,21 +23,12 @@ pub fn load_platform_info(rsdp_addr: usize, direct_map_offset: usize) -> Platfor
         ioapics: madt
             .io_apics
             .iter()
-            .map(|entry| IoApicInfo {
-                id: entry.id,
-                address: entry.addr as usize,
-                gsi_base: entry.gsi_base,
-            })
+            .map(|entry| IoApicInfo { id: entry.id, address: entry.addr as usize, gsi_base: entry.gsi_base })
             .collect(),
         interrupt_overrides: madt
             .overrides
             .iter()
-            .map(|entry| InterruptOverride {
-                bus: entry.bus,
-                source: entry.source,
-                gsi: entry.gsi,
-                flags: entry.flags,
-            })
+            .map(|entry| InterruptOverride { bus: entry.bus, source: entry.source, gsi: entry.gsi, flags: entry.flags })
             .collect(),
     }
 }

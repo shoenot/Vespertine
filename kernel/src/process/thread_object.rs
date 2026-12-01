@@ -1,23 +1,37 @@
+use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::task::Waker;
 
-use alloc::boxed::Box;
-
-use alloc::sync::Arc;
 use async_trait::async_trait;
-use hal::ipi::send_reschedule_ipi;
 use vespertine_abi::{
-    AccessRights, Invocation, Signal, ThreadOp, WaitOp
+    AccessRights,
+    Invocation,
+    Signal,
+    ThreadOp,
+    WaitOp,
 };
 
-use crate::cpu::{current_core_id, current_core_mut};
-use crate::executor::waiter::{AsyncWaiter, WaiterList, wake_all};
-use crate::klogln;
+use crate::cpu::current_core_mut;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::obj::{KernelObject, ObjectWaitFuture};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
 use crate::sched::dispatch::request_thread_termination;
+use crate::sched::{
+    Thread,
+    ThreadPin,
+};
 use crate::sync::IrqTicketLock;
-use crate::sched::{Thread, ThreadPin, ThreadState};
 
 #[derive(Debug)]
 struct LiveTcb(*mut Thread);
@@ -50,9 +64,7 @@ impl ThreadObject {
         object
     }
 
-    pub fn detach(&self) {
-        *self.live.lock() = None;
-    }
+    pub fn detach(&self) { *self.live.lock() = None; }
 
     fn request_kill(&self) {
         let pin = {
@@ -108,16 +120,12 @@ impl KernelObject for ThreadObject {
 
     fn type_name(&self) -> &'static str { "Thread" }
 
-    fn current_signals(&self) -> Signal {
-        if self.completion.lock().exit_code.is_some() {
-            Signal::TERMINATED
-        } else {
-            Signal(0)
-        }
-    }
+    fn current_signals(&self) -> Signal { if self.completion.lock().exit_code.is_some() { Signal::TERMINATED } else { Signal(0) } }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> Result<(), InvocationError> {
-        if requested != Signal::TERMINATED { return Err(InvocationError::UnsupportedOperation) };
+        if requested != Signal::TERMINATED {
+            return Err(InvocationError::UnsupportedOperation);
+        };
 
         let mut completion = self.completion.lock();
         if completion.exit_code.is_none() {

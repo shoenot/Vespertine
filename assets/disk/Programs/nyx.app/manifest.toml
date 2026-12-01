@@ -1,12 +1,10 @@
 [application]
 name = "nyx"
 id = "core.vespertine.nyx"
+version = "0.1.1"
 
 [entrypoints.main]
 binary = "nyx"
-input = "any"
-modes = ["typed"]
-default = "typed"
 
 [permissions]
 filesystem = "mutable"

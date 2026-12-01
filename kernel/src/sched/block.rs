@@ -1,12 +1,20 @@
 use alloc::sync::Arc;
-use hal::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
 use core::sync::atomic::{
     AtomicBool,
     Ordering,
 };
 
-use crate::sched::{Thread, ThreadPin};
-use crate::sched::dispatch::{wake_registered_thread, wake_thread};
+use hal::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
+};
+
+use crate::sched::dispatch::wake_registered_thread;
+use crate::sched::{
+    Thread,
+    ThreadPin,
+};
 use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
@@ -29,13 +37,9 @@ pub struct WakeTarget {
 impl WakeTarget {
     // install this target on the given tcb before publishing the tcb
     // the reaper must detach the target before freeing the tcb
-    pub unsafe fn new(thread: *mut Thread) -> Arc<Self> {
-        Arc::new(Self { live: IrqTicketLock::new(Some(WakeTcb(thread))) })
-    }
+    pub unsafe fn new(thread: *mut Thread) -> Arc<Self> { Arc::new(Self { live: IrqTicketLock::new(Some(WakeTcb(thread))) }) }
 
-    pub fn detach(&self) {
-        *self.live.lock() = None;
-    }
+    pub fn detach(&self) { *self.live.lock() = None; }
 
     fn try_pin(&self) -> Option<ThreadPin> {
         let live = self.live.lock();
@@ -57,13 +61,17 @@ impl ThreadWakeRegistration {
 
         let accepted = self.wake_irqs_off();
 
-        if int_state { enable_interrupts() };
+        if int_state {
+            enable_interrupts()
+        };
 
         accepted
     }
 
     fn wake_irqs_off(&self) -> bool {
-        if !self.active.swap(false, Ordering::AcqRel) { return false };
+        if !self.active.swap(false, Ordering::AcqRel) {
+            return false;
+        };
 
         let Some(pin) = self.target.try_pin() else { return false };
 

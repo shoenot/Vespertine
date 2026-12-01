@@ -5,25 +5,21 @@ use vespertine_common::datetime::datetime_to_epoch;
 use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::sleep_async_ns;
 use crate::executor::syscall_bridge::block_on;
-use crate::sync::KernelOnceCell;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::priority::ThreadPriority;
+use crate::sync::KernelOnceCell;
 
 static BOOT_RTC_TIMESTAMP: KernelOnceCell<i64> = KernelOnceCell::new();
 static BOOT_TIMESTAMP: KernelOnceCell<i64> = KernelOnceCell::new();
 
-pub fn get_rtc_unix_timestamp() -> i64 {
-    datetime_to_epoch(hal::timer::read_rtc())
-}
+pub fn get_rtc_unix_timestamp() -> i64 { datetime_to_epoch(hal::timer::read_rtc()) }
 
 pub fn init_realtime() {
     BOOT_RTC_TIMESTAMP.get_or_init(|| get_rtc_unix_timestamp());
     BOOT_TIMESTAMP.get_or_init(|| get_time() as i64);
 }
 
-pub fn get_boot_time() -> i64 { 
-    *BOOT_RTC_TIMESTAMP
-}
+pub fn get_boot_time() -> i64 { *BOOT_RTC_TIMESTAMP }
 
 pub fn get_uptime_ns() -> i64 {
     let elapsed_ticks = (get_time() as i64 - *BOOT_TIMESTAMP).max(0) as u128;
@@ -46,22 +42,14 @@ pub fn get_realtime() -> (i64, i64) {
     (total_seconds, nanos)
 }
 
-pub fn arm_sleep_ns(ns: usize) {
-    hal::timer::arm_relative_ns(ns);
-}
+pub fn arm_sleep_ns(ns: usize) { hal::timer::arm_relative_ns(ns); }
 
-pub fn arm_sleep_ticks(ticks: usize) {
-    hal::timer::arm_relative_ticks(ticks);
-}
+pub fn arm_sleep_ticks(ticks: usize) { hal::timer::arm_relative_ticks(ticks); }
 
-pub fn ns_to_ticks(ns: usize) -> usize {
-    hal::timer::ns_to_ticks(ns)
-}
+pub fn ns_to_ticks(ns: usize) -> usize { hal::timer::ns_to_ticks(ns) }
 
 // time since timer started, in nanoseconds
-pub fn get_time() -> usize {
-    hal::timer::read_counter()
-}
+pub fn get_time() -> usize { hal::timer::read_counter() }
 
 // compares the current quantum and the next callout and sets timer to the earlier of the two.
 pub fn update_hardware_timer() {
@@ -69,7 +57,8 @@ pub fn update_hardware_timer() {
     let current_time = get_time();
 
     let mut next_event = unsafe {
-        if !core_data.scheduler.current_thread.is_null() && (*core_data.scheduler.current_thread).effective_priority != ThreadPriority::IDLE {
+        if !core_data.scheduler.current_thread.is_null() && (*core_data.scheduler.current_thread).effective_priority != ThreadPriority::IDLE
+        {
             (*core_data.scheduler.current_thread).quantum_expiry
         } else {
             usize::MAX

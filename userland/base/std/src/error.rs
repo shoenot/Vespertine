@@ -1,9 +1,10 @@
 use core::fmt::Display;
 
+use vespertine_io::IoError;
 use vsys::SysError;
 extern crate alloc;
-use alloc::string::String;
 use alloc::format;
+use alloc::string::String;
 
 use crate::fs::PathError;
 
@@ -75,13 +76,21 @@ impl From<PathError> for Error {
     }
 }
 
-impl Display for Error {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { 
-        if self.message.is_empty() {
-            write!(f, "{:?}", self.kind)
-        } else {
-            f.write_str(&self.message)
+impl From<IoError> for Error {
+    fn from(error: IoError) -> Self {
+        match error {
+            IoError::InvalidUtf8 { valid_up_to } => Self::invalid_encoding(format!("invalid UTF-8 at byte {valid_up_to}")),
+            IoError::UnexpectedEof { expected, received } => {
+                Self::end_of_stream(format!("truncated read: received {received} of {expected} bytes"))
+            },
+            IoError::WriteZero { expected, written } => Self::write_zero(format!("write stopped after {written} of {expected} bytes")),
         }
+    }
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.message.is_empty() { write!(f, "{:?}", self.kind) } else { f.write_str(&self.message) }
     }
 }
 
@@ -135,4 +144,13 @@ error_constructors! {
     unknown => Unknown,
     no_space => NoSpace,
     io => Io,
+}
+
+impl From<vpacket::Error> for Error {
+    fn from(error: vpacket::Error) -> Self {
+        match error.kind {
+            vpacket::ErrorKind::InvalidArgument => Self::invalid_argument(error.message),
+            vpacket::ErrorKind::InvalidEncoding => Self::invalid_encoding(error.message),
+        }
+    }
 }

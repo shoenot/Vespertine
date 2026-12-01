@@ -3,7 +3,6 @@ use vespertine_abi::{
     HandleID,
     Invocation,
 };
-
 use vsys::sys_invoke;
 
 pub fn read_line(buf: &mut [u8]) -> usize {
@@ -22,7 +21,7 @@ pub fn read_line(buf: &mut [u8]) -> usize {
                         return total;
                     };
                 }
-            }
+            },
             _ => return total,
         }
     }

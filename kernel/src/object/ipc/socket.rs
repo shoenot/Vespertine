@@ -38,7 +38,10 @@ use crate::executor::waiter::{
     wake_all,
 };
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
@@ -179,7 +182,9 @@ struct SocketReadFuture<'a> {
 }
 
 impl<'a> SocketReadFuture<'a> {
-    fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, requested_min: usize, timeout_ds: usize, ctx: InvokeContext<'a>) -> Self {
+    fn new(
+        endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, requested_min: usize, timeout_ds: usize, ctx: InvokeContext<'a>,
+    ) -> Self {
         let timeout_ms = timeout_ds.saturating_mul(100);
         let timer = if requested_min == 0 && timeout_ms > 0 { Some(Box::pin(sleep_async(timeout_ms))) } else { None };
         Self { endpoint, ctx, buffer_ptr, len, requested_min, timeout_ms, timer, last_available: 0, waiter: AsyncWaiter::new() }
@@ -202,14 +207,14 @@ impl Future for SocketReadFuture<'_> {
         let closed = this.endpoint.read_bus.is_closed.load(Ordering::Acquire);
         let nonblocking = this.endpoint.is_nb.load(Ordering::Acquire);
 
-        if available == 0 && closed { return Poll::Ready(Ok(0)); }
-        if available == 0 && nonblocking { return Poll::Ready(Err(InvocationError::WouldBlock)); }
+        if available == 0 && closed {
+            return Poll::Ready(Ok(0));
+        }
+        if available == 0 && nonblocking {
+            return Poll::Ready(Err(InvocationError::WouldBlock));
+        }
 
-        let enough_data = if nonblocking || closed || this.requested_min == 0 {
-            available > 0
-        } else {
-            available >= this.requested_min
-        };
+        let enough_data = if nonblocking || closed || this.requested_min == 0 { available > 0 } else { available >= this.requested_min };
         let immediate_empty_read = this.requested_min == 0 && this.timeout_ms == 0;
 
         if enough_data || immediate_empty_read {
@@ -402,33 +407,33 @@ impl KernelObject for SocketEndpoint {
                 let requested_min = min(self.read_bus.read_min.load(Ordering::Acquire), len);
                 let timeout_ds = self.read_bus.read_timeout_ds.load(Ordering::Acquire);
                 ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, requested_min, timeout_ds, ctx)).await
-            }
+            },
             Invocation::File(FileOp::Write { buffer_ptr, len, .. }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 if len == 0 {
                     return Ok(0);
                 }
                 ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len, ctx)).await
-            }
+            },
             Invocation::Socket(SocketOp::SetNB { nb }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.is_nb.store(nb, Ordering::Release);
                 self.read_bus.notify_readers();
                 self.write_bus.notify_writers();
                 Ok(0)
-            }
+            },
             Invocation::Socket(SocketOp::SetReadPolicy { min, timeout_ds }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.write_bus.read_min.store(min, Ordering::Release);
                 self.write_bus.read_timeout_ds.store(timeout_ds, Ordering::Release);
                 self.write_bus.notify_readers();
                 Ok(0)
-            }
+            },
             Invocation::Wait(WaitOp::One(signal)) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             Invocation::Wait(WaitOp::Many { items_ptr: _, count: _ }) => {
                 // invoke through ProcessControlBlock::invoke, not here manually
                 Err(InvocationError::UnsupportedOperation)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
@@ -513,7 +518,9 @@ impl SocketEndpoint {
     }
 
     pub(crate) async fn read_internal(&self, dst: &mut [u8]) -> Result<usize, InvocationError> {
-        if dst.is_empty() { return Ok(0) };
+        if dst.is_empty() {
+            return Ok(0);
+        };
         loop {
             {
                 let mut inner = self.read_bus.inner.lock();
@@ -526,7 +533,7 @@ impl SocketEndpoint {
                 }
 
                 if self.read_bus.is_closed.load(Ordering::Acquire) {
-                    return Ok(0)
+                    return Ok(0);
                 }
             }
 
@@ -535,26 +542,30 @@ impl SocketEndpoint {
     }
 
     pub(crate) async fn write_record(&self, data: &[u8], ctx: InvokeContext<'_>) -> Result<(), InvocationError> {
-        if data.len() > BUFFER_SIZE - 1 { return Err(InvocationError::InvalidArgument) };
+        if data.len() > BUFFER_SIZE - 1 {
+            return Err(InvocationError::InvalidArgument);
+        };
 
         let waiter = AsyncWaiter::new();
-        let result = ctx.wait(core::future::poll_fn(|cx| {
-            let mut inner = self.write_bus.inner.lock();
+        let result = ctx
+            .wait(core::future::poll_fn(|cx| {
+                let mut inner = self.write_bus.inner.lock();
 
-            if inner.reader_closed || self.write_bus.is_closed.load(Ordering::Acquire) {
-                return Poll::Ready(Err(InvocationError::UnsupportedOperation));
-            }
-            if inner.buffer.available_space() < data.len() {
-                inner.write_waiters.register(&waiter, cx.waker());
-                return Poll::Pending;
-            }
+                if inner.reader_closed || self.write_bus.is_closed.load(Ordering::Acquire) {
+                    return Poll::Ready(Err(InvocationError::UnsupportedOperation));
+                }
+                if inner.buffer.available_space() < data.len() {
+                    inner.write_waiters.register(&waiter, cx.waker());
+                    return Poll::Pending;
+                }
 
-            let written = inner.buffer.push_slice(data);
-            debug_assert_eq!(written, data.len());
-            drop(inner);
-            self.write_bus.notify_readable();
-            Poll::Ready(Ok(()))
-        })).await;
+                let written = inner.buffer.push_slice(data);
+                debug_assert_eq!(written, data.len());
+                drop(inner);
+                self.write_bus.notify_readable();
+                Poll::Ready(Ok(()))
+            }))
+            .await;
 
         waiter.deactivate();
         result
@@ -600,7 +611,9 @@ pub struct SocketFactory {}
 impl KernelObject for SocketFactory {
     fn type_name(&self) -> &'static str { "SocketFactory" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Socket(SocketOp::Create { .. }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
@@ -613,7 +626,7 @@ impl KernelObject for SocketFactory {
 
                 // Pack both handles into return value: low 32 = h1, high 32 = h2
                 Ok((h1.0 & 0xFFFFFFFF) | ((h2.0 & 0xFFFFFFFF) << 32))
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

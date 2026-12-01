@@ -4,9 +4,6 @@ id = "os.vespertine.dusk"
 
 [entrypoints.main]
 binary = "dusk"
-input = "terminal"
-modes = ["terminal"]
-default = "terminal"
 
 [permissions]
 filesystem = "full"

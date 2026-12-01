@@ -22,7 +22,7 @@ pub struct GrantSet {
 
 impl GrantSet {
     pub fn extend(&mut self, other: &GrantSet) {
-        self.namespace_rights .extend(other.namespace_rights.iter().cloned());
+        self.namespace_rights.extend(other.namespace_rights.iter().cloned());
         self.cwd_rights.extend(other.cwd_rights.iter().cloned());
         self.capabilities.extend(other.capabilities.iter().cloned());
     }

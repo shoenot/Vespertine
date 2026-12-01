@@ -35,14 +35,14 @@ impl<T> KernelOnceCell<T> {
                     unsafe { (*self.value.get()).write(f()) };
                     self.state.store(READY, Ordering::Release);
                     return unsafe { (*self.value.get()).assume_init_ref() };
-                }
+                },
                 Err(s) => {
                     if s == READY {
                         // someone else initiated it in the middle
                         return unsafe { (*self.value.get()).assume_init_ref() };
                     }
                     spin_loop();
-                }
+                },
             }
         }
     }

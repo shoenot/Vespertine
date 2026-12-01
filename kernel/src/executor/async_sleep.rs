@@ -1,9 +1,14 @@
 use alloc::sync::Arc;
-use hal::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
 use core::pin::Pin;
 use core::task::{
     Context,
     Poll,
+};
+
+use hal::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
 };
 
 use crate::cpu::current_core_mut;
@@ -39,32 +44,25 @@ impl Future for AsyncSleep {
 
             // AsyncSleep callouts are armed on the polling CPU.
             // Futures using AsyncSleep must not migrate between executors.
-            let callout = Callout { 
-                wake_time: self.target_ticks, 
-                registration: Arc::clone(&self.registration),
-            };
+            let callout = Callout { wake_time: self.target_ticks, registration: Arc::clone(&self.registration) };
 
             let interrupts_enabled = interrupts_enabled();
             disable_interrupts();
             current_core_mut().callout_queue.lock().push(callout);
             update_hardware_timer();
-            if interrupts_enabled { enable_interrupts() };
+            if interrupts_enabled {
+                enable_interrupts()
+            };
         }
 
         Poll::Pending
     }
 }
 
-pub fn sleep_async(ms: usize) -> AsyncSleep {
-    sleep_async_ns(ms.saturating_mul(1_000_000))
-}
+pub fn sleep_async(ms: usize) -> AsyncSleep { sleep_async_ns(ms.saturating_mul(1_000_000)) }
 
 pub fn sleep_async_ns(ns: usize) -> AsyncSleep {
-    AsyncSleep {
-        target_ticks: get_time().saturating_add(ns_to_ticks(ns)),
-        armed: false,
-        registration: TimerRegistration::new(),
-    }
+    AsyncSleep { target_ticks: get_time().saturating_add(ns_to_ticks(ns)), armed: false, registration: TimerRegistration::new() }
 }
 
 impl Drop for AsyncSleep {

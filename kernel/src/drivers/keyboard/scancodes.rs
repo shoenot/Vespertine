@@ -1,4 +1,7 @@
-use vespertine_abi::key::{KeyCode, Modifiers};
+use vespertine_abi::key::{
+    KeyCode,
+    Modifiers,
+};
 
 use crate::drivers::keyboard::keymaps::Keymap_US;
 
@@ -49,9 +52,7 @@ pub fn set_keymap(map: &'static dyn Keymap) {
     }
 }
 
-pub fn active_keymap() -> &'static dyn Keymap {
-    unsafe { ACTIVE_KEYMAP }
-}
+pub fn active_keymap() -> &'static dyn Keymap { unsafe { ACTIVE_KEYMAP } }
 
 pub fn scancode_to_keycode(scancode: usize, is_extended: bool) -> KeyCode {
     if is_extended {

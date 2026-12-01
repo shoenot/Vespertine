@@ -8,17 +8,22 @@ use core::sync::atomic::{
 };
 
 use super::priority::ThreadPriority;
-use crate::executor::waiter::{TerminationToken, wake_all};
+use crate::executor::waiter::{
+    TerminationToken,
+    wake_all,
+};
 use crate::memory::vmm::ManagedUserStack;
 use crate::process::thread_object::ThreadObject;
 use crate::process::{
     Process,
     ProcessControlBlock,
 };
-use crate::sync::IrqTicketLock;
-use crate::sched::block::{ThreadWakeRegistration, WakeTarget};
+use crate::sched::block::{
+    ThreadWakeRegistration,
+    WakeTarget,
+};
 use crate::sched::scheduler::get_new_tid;
-use crate::sched::wait::WaitQueue;
+use crate::sync::IrqTicketLock;
 
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,17 +153,14 @@ impl Thread {
 
     pub fn cancel_requested(&self) -> bool { self.termination.is_requested() }
 
-    pub fn request_cancel(&self) {
-        wake_all(self.termination.request_and_take_wakers());
-    }
+    pub fn request_cancel(&self) { wake_all(self.termination.request_and_take_wakers()); }
 
     pub fn park_registration(&self, registration: Arc<ThreadWakeRegistration>) {
         let mut park = self.block_state.lock();
         debug_assert!(park.is_none());
 
         *park = Some(registration);
-        self.transition(ThreadState::Running, ThreadState::Blocked)
-            .expect("invocation parked a thread that was not running");
+        self.transition(ThreadState::Running, ThreadState::Blocked).expect("invocation parked a thread that was not running");
     }
 }
 
@@ -176,16 +178,14 @@ impl ThreadPin {
         unsafe {
             (*thread)
                 .reap_pins
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| { count.checked_add(1) })
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| count.checked_add(1))
                 .expect("thread pin count overflow");
         }
 
         Self(thread)
     }
 
-    pub fn as_ptr(&self) -> *mut Thread {
-        self.0
-    }
+    pub fn as_ptr(&self) -> *mut Thread { self.0 }
 }
 
 impl Drop for ThreadPin {

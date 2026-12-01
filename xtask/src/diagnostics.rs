@@ -110,10 +110,10 @@ fn boot(
                         keyboard_sent |= sent;
                         thread::sleep(Duration::from_millis(50));
                         continue;
-                    }
+                    },
                     Err(e) => e,
                 }
-            }
+            },
             Ok(None) => format!("QEMU timed out after {}s", BOOT_TIMEOUT.as_secs()),
             Err(e) => format!("checking QEMU status: {e}"),
         };

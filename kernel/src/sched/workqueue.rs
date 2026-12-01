@@ -7,11 +7,11 @@ use core::sync::atomic::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::{
-    Semaphore,
-    IrqTicketLock,
-};
 use crate::impl_queue_methods;
+use crate::sync::{
+    IrqTicketLock,
+    Semaphore,
+};
 
 // deferred work func signature
 type WorkFunction = fn(*mut u8);

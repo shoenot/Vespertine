@@ -16,12 +16,17 @@ use vespertine_abi::{
 
 use crate::executor::waiter::AsyncWaiter;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::process::Process;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::ipc::socket::SocketEndpoint;
 use crate::object::obj::KernelObject;
+use crate::process::{
+    Process,
+    current_process,
+};
 use crate::sync::Mutex;
-use crate::process::current_process;
 
 const MAX_SESSION_OFFERS: usize = 64;
 
@@ -220,7 +225,9 @@ pub struct PortalFactory;
 impl KernelObject for PortalFactory {
     fn type_name(&self) -> &'static str { "PortalFactory" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         calling_rights.err_if_no(AccessRights::CREATE)?;
         let Invocation::Portal(PortalOp::Create { capability, max_rights }) = invocation else {
             return Err(InvocationError::UnsupportedOperation);
@@ -239,7 +246,9 @@ impl KernelObject for PortalFactory {
     }
 }
 
-async fn write_accept_message(socket: &SocketEndpoint, session: HandleID, caller_process: HandleID, ctx: InvokeContext<'_>) -> Result<(), InvocationError> {
+async fn write_accept_message(
+    socket: &SocketEndpoint, session: HandleID, caller_process: HandleID, ctx: InvokeContext<'_>,
+) -> Result<(), InvocationError> {
     let mut bytes = [0u8; 8];
 
     bytes[0..4].copy_from_slice(&(session.0 as u32).to_le_bytes());
@@ -257,15 +266,15 @@ impl KernelObject for PortalSession {
             Invocation::Portal(PortalOp::Offer { handle, max_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer(handle, max_rights)
-            }
+            },
             Invocation::Portal(PortalOp::Accept { offer_id, requested_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.accept(offer_id, requested_rights)
-            }
+            },
             Invocation::Portal(PortalOp::Revoke { offer_id }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.revoke(offer_id)
-            }
+            },
             Invocation::Portal(PortalOp::Create { .. }) => Err(InvocationError::UnsupportedOperation),
             other => self.endpoint.invoke(other, calling_rights, ctx).await,
         }
@@ -282,6 +291,4 @@ impl KernelObject for PortalSession {
 mod tests;
 
 #[cfg(feature = "diagnostics")]
-pub(crate) fn run_diagnostic_tests() {
-    tests::run();
-}
+pub(crate) fn run_diagnostic_tests() { tests::run(); }

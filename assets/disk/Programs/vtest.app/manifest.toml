@@ -4,9 +4,6 @@ id = "core.vespertine.vtest"
 
 [entrypoints.main]
 binary = "vtest"
-input = "any"
-modes = ["typed"]
-default = "typed"
 
 [permissions]
 filesystem = "mutable"

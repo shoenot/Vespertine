@@ -1,41 +1,57 @@
 use alloc::sync::Arc;
 
-use vespertine_abi::{AccessRights, CapabilityID, HandleID};
 use vespertine_abi::tag::{
-    CAP_CLOCK, CAP_LOGGER, CAP_PORTAL_FACTORY, CAP_PROCMAN, CAP_SOCKFAC, CAP_SYSINFO,
+    CAP_CLOCK,
+    CAP_PORTAL_FACTORY,
+    CAP_PROCMAN,
+    CAP_SOCKFAC,
+    CAP_SYSINFO,
+};
+use vespertine_abi::{
+    AccessRights,
+    CapabilityID,
+    HandleID,
 };
 
+use crate::drivers::video::init_framebuffer;
+use crate::klogln;
 use crate::object::broker::Broker;
 use crate::object::clock::Clock;
 use crate::object::fs::directory::*;
 use crate::object::invoke::InvocationError;
+use crate::object::ipc::portal::PortalFactory;
+use crate::object::ipc::socket::SocketFactory;
 use crate::object::memman::MemoryManager;
 use crate::object::mount::mount;
 use crate::object::namespace::{
     kernel_namespace_authority,
     resolve_kernel_object,
 };
-use crate::object::ipc::portal::PortalFactory;
 use crate::object::obj::KernelObject;
 use crate::object::system::System;
-use crate::process::procman::ProcessManager;
-use crate::object::ipc::socket::SocketFactory;
 use crate::object::vfs::{
-    kernel_register_obj, kernel_root_location, link_kernel_object, mount_kernel_object,
+    kernel_register_obj,
+    kernel_root_location,
+    link_kernel_object,
+    mount_kernel_object,
+};
+use crate::process::procman::ProcessManager;
+use crate::storage::blockdev::AsyncBlockDevice;
+use crate::storage::fs::{
+    FilesystemStats,
+    mount_ext2_rootfs,
 };
 use crate::sync::KernelOnceCell;
-use crate::drivers::video::init_framebuffer;
-use crate::klogln;
-use crate::storage::blockdev::AsyncBlockDevice;
-use crate::storage::fs::mount_ext2_rootfs;
 
 pub static BLOCK_DEVICE: KernelOnceCell<Arc<dyn AsyncBlockDevice>> = KernelOnceCell::new();
+pub static ROOTFS_STATS: KernelOnceCell<Arc<dyn FilesystemStats>> = KernelOnceCell::new();
 
 pub async fn init_vfs() {
     let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
     let block_root = mount_ext2_rootfs(blockdev.clone()).await;
     let root_location = kernel_root_location();
     let bootstrap_root = root_location.directory();
+    ROOTFS_STATS.get_or_init(|| block_root.fs.clone());
 
     mount(bootstrap_root, block_root).expect("[FATAL] Failed to mount disk root");
 
@@ -66,7 +82,8 @@ pub async fn init_vfs() {
     clock_broker.publish(CAP_CLOCK, clock, AccessRights::READ | AccessRights::WRITE);
     link_kernel_object(srv_dir.clone(), "Clock", Arc::new(clock_broker)).await.expect("Failed to mount Clock");
 
-    init_service(Arc::new(System {}), "System", CAP_SYSINFO, AccessRights::READ, AccessRights::READ).await
+    init_service(Arc::new(System {}), "System", CAP_SYSINFO, AccessRights::READ, AccessRights::READ)
+        .await
         .expect("Failed to mount System service");
 
     let socket_fac = Arc::new(SocketFactory {});
@@ -82,13 +99,8 @@ pub async fn init_vfs() {
     link_kernel_object(dev_dir, "Framebuffer", fb_obj).await.expect("Failed to mount Framebuffer");
 }
 
-
 pub async fn init_service(
-    service: Arc<dyn KernelObject>, 
-    name: &'static str, 
-    capability: CapabilityID,
-    public_rights: AccessRights,
-    private_rights: AccessRights,
+    service: Arc<dyn KernelObject>, name: &'static str, capability: CapabilityID, public_rights: AccessRights, private_rights: AccessRights,
 ) -> Result<HandleID, InvocationError> {
     let authority = kernel_namespace_authority();
     let services = resolve_kernel_object(&authority, kernel_root_location(), "/System/Services").await?;
@@ -97,7 +109,7 @@ pub async fn init_service(
     service_broker.publish(capability, service.clone(), public_rights);
     link_kernel_object(services, name, Arc::new(service_broker)).await?;
 
-    Ok(kernel_register_obj(service, private_rights)) 
+    Ok(kernel_register_obj(service, private_rights))
 }
 
 pub async fn init_device(device: Arc<dyn KernelObject>, name: &'static str, rights: AccessRights) -> Result<HandleID, InvocationError> {

@@ -1,26 +1,39 @@
+use alloc::boxed::Box;
 use core::ptr;
 
-use alloc::boxed::Box;
-
 use async_trait::async_trait;
-use vespertine_abi::protocol::{SYSINFO_SNAPSHOT_SIZE, SysInfoSnapshot};
+use vespertine_abi::protocol::{
+    SYSINFO_SNAPSHOT_SIZE,
+    SysInfoSnapshot,
+};
 use vespertine_abi::{
-    AccessRights, InfoOp, Invocation
+    AccessRights,
+    InfoOp,
+    Invocation,
 };
 
-use crate::time::get_uptime_ns;
-use crate::{KERNEL_ARCHITECTURE, KERNEL_COMMIT, KERNEL_NAME, KERNEL_VERSION, cpu};
+use crate::init::vfs_init::ROOTFS_STATS;
+use crate::memory::mem_stats;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::obj::KernelObject;
+use crate::time::get_uptime_ns;
+use crate::{
+    KERNEL_ARCHITECTURE,
+    KERNEL_COMMIT,
+    KERNEL_NAME,
+    KERNEL_VERSION,
+    cpu,
+};
 
 #[derive(Debug)]
 pub struct System {}
 
 impl System {
-    pub const fn start() -> Self {
-        Self {}
-    }
+    pub const fn start() -> Self { Self {} }
 }
 
 fn encode_string<const N: usize>(value: &str) -> Option<([u8; N], u32)> {
@@ -37,10 +50,11 @@ impl KernelObject for System {
 
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len }) => {
+            Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len: _ }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
                 let (kernel_version, kernel_version_len) = encode_string::<64>(KERNEL_VERSION).unwrap();
-                let (kernel_commit, kernel_commit_len) = if let Some(c) = KERNEL_COMMIT { encode_string::<64>(c).unwrap() } else { ([0; 64], 0) };
+                let (kernel_commit, kernel_commit_len) =
+                    if let Some(c) = KERNEL_COMMIT { encode_string::<64>(c).unwrap() } else { ([0; 64], 0) };
                 let (kernel_name, kernel_name_len) = encode_string::<32>(KERNEL_NAME).unwrap();
                 let (architecture, architecture_len) = encode_string::<16>(KERNEL_ARCHITECTURE).unwrap();
 
@@ -48,6 +62,12 @@ impl KernelObject for System {
                 let end = brand.iter().position(|&byte| byte == 0).unwrap_or(brand.len());
                 let model = str::from_utf8(&brand[..end]).unwrap_or("").trim();
                 let (cpu_model, cpu_model_len) = encode_string::<128>(model).unwrap();
+
+                let memory = mem_stats();
+                let managed_memory_bytes = (memory.total_frames * 4096) as u64;
+                let free_memory_bytes = (memory.free_frames * 4096) as u64;
+
+                let root_disk_stats = ROOTFS_STATS.get().expect("root fs stats not initialized").disk_usage();
 
                 let info = SysInfoSnapshot {
                     abi_version: 1,
@@ -61,8 +81,10 @@ impl KernelObject for System {
                     cpu_model_len,
 
                     uptime_ns: get_uptime_ns() as u64,
-                    managed_memory_bytes: 0,
-                    free_memory_bytes: 0,
+                    managed_memory_bytes,
+                    free_memory_bytes,
+                    total_root_bytes: root_disk_stats.total_bytes,
+                    used_root_bytes: root_disk_stats.used_bytes,
 
                     kernel_name,
                     kernel_version,

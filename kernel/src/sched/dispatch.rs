@@ -1,6 +1,8 @@
-use alloc::alloc::{alloc, dealloc};
+use alloc::alloc::{
+    alloc,
+    dealloc,
+};
 use alloc::sync::Arc;
-use hal::interrupts::{disable_interrupts, interrupts_enabled};
 use core::alloc::Layout;
 use core::ptr::write_volatile;
 use core::sync::atomic::{
@@ -8,16 +10,28 @@ use core::sync::atomic::{
     Ordering,
 };
 
-use hal::ipi::send_reschedule_ipi;
 use hal::context::init_thread_stack;
+use hal::interrupts::{
+    disable_interrupts,
+    interrupts_enabled,
+};
+use hal::ipi::send_reschedule_ipi;
+
 use crate::cpu::{
-    NUM_CORES, current_core_id, current_core_mut, get_core_data_for, try_get_core_data_for
+    NUM_CORES,
+    current_core_id,
+    current_core_mut,
+    get_core_data_for,
+    try_get_core_data_for,
 };
 use crate::process::Process;
 use crate::sched::block::ThreadWakeRegistration;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::{
-    Thread, ThreadError, ThreadPin, ThreadState
+    Thread,
+    ThreadError,
+    ThreadPin,
+    ThreadState,
 };
 
 pub fn spawn_kernel_thread(entry_point: usize, arg: usize, priority: ThreadPriority, proc: Process) -> *mut Thread {
@@ -56,18 +70,11 @@ pub fn spawn_kernel_thread(entry_point: usize, arg: usize, priority: ThreadPrior
     tcb_ptr
 }
 
-pub fn spawn_user_thread(
-    entry_point: usize, 
-    user_stack_top: usize, 
-    arg: usize, 
-    priority: ThreadPriority, 
-    proc: Process) -> *mut Thread {
-    let tcb_ptr = create_user_tcb(entry_point, user_stack_top, arg, priority, proc)
-        .expect("Unable to spawn user thread");
+pub fn spawn_user_thread(entry_point: usize, user_stack_top: usize, arg: usize, priority: ThreadPriority, proc: Process) -> *mut Thread {
+    let tcb_ptr = create_user_tcb(entry_point, user_stack_top, arg, priority, proc).expect("Unable to spawn user thread");
 
     unsafe { enqueue_new_user_thread(tcb_ptr) };
     tcb_ptr
-
 }
 
 pub unsafe fn enqueue_new_user_thread(tcb_ptr: *mut Thread) {
@@ -76,8 +83,8 @@ pub unsafe fn enqueue_new_user_thread(tcb_ptr: *mut Thread) {
 
     for logical_id in 0..*NUM_CORES {
         if let Some(target_data) = try_get_core_data_for(logical_id) {
-            let load = target_data.scheduler.queue_length.load(Ordering::Acquire) 
-                + target_data.scheduler.mailbox.lock().queue_length.load(Ordering::Acquire);
+            let load = target_data.scheduler.queue_length.load(Ordering::Acquire) +
+                target_data.scheduler.mailbox.lock().queue_length.load(Ordering::Acquire);
             if load < min_load {
                 min_load = load;
                 best_core = logical_id;
@@ -91,7 +98,9 @@ pub unsafe fn enqueue_new_user_thread(tcb_ptr: *mut Thread) {
     let target = get_core_data_for(best_core);
     target.scheduler.mailbox.lock().push(tcb_ptr);
 
-    if best_core != this_core { send_reschedule_ipi(best_core) };
+    if best_core != this_core {
+        send_reschedule_ipi(best_core)
+    };
 }
 
 pub fn create_user_thread_suspended(
@@ -137,7 +146,9 @@ pub fn create_user_tcb(
     let stack_layout = Layout::from_size_align(stack_size, 4096)?;
 
     let tcb_ptr = unsafe { alloc(tcb_layout) }.cast::<Thread>();
-    if tcb_ptr.is_null() { return Err(ThreadError::AllocationFailed) };
+    if tcb_ptr.is_null() {
+        return Err(ThreadError::AllocationFailed);
+    };
 
     let stack = unsafe { alloc(stack_layout) };
     if stack.is_null() {
@@ -162,7 +173,7 @@ pub fn create_user_tcb(
                 dealloc(tcb_ptr.cast::<u8>(), tcb_layout);
             }
             return Err(error.into());
-        }
+        },
     };
 
     // init TCB
@@ -214,24 +225,32 @@ pub fn try_wake_thread(ptr: *mut Thread) -> bool {
     let Some(thread) = (unsafe { ptr.as_ref() }) else { return false };
     let park = thread.block_state.lock();
 
-    if park.is_some() || thread.transition(ThreadState::Blocked, ThreadState::Ready).is_err() { return false };
+    if park.is_some() || thread.transition(ThreadState::Blocked, ThreadState::Ready).is_err() {
+        return false;
+    };
 
     unsafe { (*ptr).effective_priority = (*ptr).base_priority.boosted(2) };
     true
 }
 
 pub fn cancel_block_if_awoken(thread: &Thread, awoken: &AtomicBool) -> bool {
-    if !awoken.swap(false, Ordering::AcqRel) { return false };
+    if !awoken.swap(false, Ordering::AcqRel) {
+        return false;
+    };
 
     let park = thread.block_state.lock();
     park.is_none() && thread.transition(ThreadState::Blocked, ThreadState::Running).is_ok()
 }
 
 pub(crate) fn resume_registered_if_awoken(thread: &Thread, expected: &Arc<ThreadWakeRegistration>, awoken: &AtomicBool) -> bool {
-    if !awoken.swap(false, Ordering::AcqRel) { return false };
+    if !awoken.swap(false, Ordering::AcqRel) {
+        return false;
+    };
 
     let mut park = thread.block_state.lock();
-    if !park.as_ref().is_some_and(|installed| Arc::ptr_eq(installed, expected)) || thread.transition(ThreadState::Blocked, ThreadState::Running).is_err() {
+    if !park.as_ref().is_some_and(|installed| Arc::ptr_eq(installed, expected)) ||
+        thread.transition(ThreadState::Blocked, ThreadState::Running).is_err()
+    {
         return false;
     }
 
@@ -245,7 +264,9 @@ pub(crate) fn wake_registered_thread(pin: &ThreadPin, expected: &ThreadWakeRegis
 
     {
         let mut park = thread.block_state.lock();
-        if !park.as_deref().is_some_and(|installed| core::ptr::eq(installed, expected)) || thread.transition(ThreadState::Blocked, ThreadState::Ready).is_err() {
+        if !park.as_deref().is_some_and(|installed| core::ptr::eq(installed, expected)) ||
+            thread.transition(ThreadState::Blocked, ThreadState::Ready).is_err()
+        {
             return false;
         }
 
@@ -282,7 +303,7 @@ pub(crate) fn request_thread_termination(pin: &ThreadPin) {
 
 pub fn run_user_kernel_entry(run: impl FnOnce()) {
     let tcb = current_core_mut().scheduler.get_current_thread();
-    let thread = unsafe { &* tcb };
+    let thread = unsafe { &*tcb };
 
     debug_assert!(!interrupts_enabled());
     debug_assert!(!thread.user_kernel_active.load(Ordering::Relaxed));

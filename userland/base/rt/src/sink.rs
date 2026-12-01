@@ -5,9 +5,9 @@ use vespertine_abi::{
     HandleID,
     Invocation,
 };
+use vsys::sys_invoke;
 
 use crate::get_init_pkg;
-use vsys::sys_invoke;
 
 pub struct SinkWriter {
     buf: [u8; 1024],

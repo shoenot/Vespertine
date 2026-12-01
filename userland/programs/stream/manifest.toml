@@ -4,9 +4,6 @@ id = "core.vespertine.stream"
 
 [entrypoints.main]
 binary = "stream"
-input = "any"
-modes = ["typed"]
-default = "typed"
 
 [permissions]
 filesystem = "mutable"

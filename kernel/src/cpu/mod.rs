@@ -16,18 +16,19 @@ use hal::cpu::{
     init_bootstrap_cpu_local,
 };
 use hal::smp::start_application_cores;
+
 use crate::cpu::ap_entry::ap_entry;
-use crate::sync::{
-    KernelOnceCell,
-    IrqTicketLock,
-};
-use crate::sched::Thread;
-use crate::sched::scheduler::SchedulerState;
-use crate::sched::workqueue::WorkQueue;
-use crate::time::callout::Callout;
 use crate::klogln;
 use crate::memory::BOOTSTRAP_ALLOC;
 use crate::memory::magazine::Magazine;
+use crate::sched::Thread;
+use crate::sched::scheduler::SchedulerState;
+use crate::sched::workqueue::WorkQueue;
+use crate::sync::{
+    IrqTicketLock,
+    KernelOnceCell,
+};
+use crate::time::callout::Callout;
 
 pub const NO_STEAL_REQUEST: usize = usize::MAX;
 
@@ -62,9 +63,7 @@ impl KernelCoreData {
     }
 }
 
-pub fn hal_boot_alloc(size: usize, align: usize) -> usize {
-    BOOTSTRAP_ALLOC.lock().alloc(size, align) as usize
-}
+pub fn hal_boot_alloc(size: usize, align: usize) -> usize { BOOTSTRAP_ALLOC.lock().alloc(size, align) as usize }
 
 pub const MAX_CORES: usize = 256;
 pub static NUM_CORES: KernelOnceCell<usize> = KernelOnceCell::new();
@@ -96,12 +95,7 @@ fn register_kernel_core_from_hal(logical_id: usize, kernel_core: hal::cpu::Kerne
 pub fn init_smp() {
     register_core_data(0, current_kernel_core() as *mut KernelCoreData);
 
-    let core_count = start_application_cores(
-        allocate_kernel_core_for_hal,
-        register_kernel_core_from_hal,
-        ap_entry,
-        hal_boot_alloc,
-    );
+    let core_count = start_application_cores(allocate_kernel_core_for_hal, register_kernel_core_from_hal, ap_entry, hal_boot_alloc);
 
     klogln!(Info, "CPU", "{core_count} CPUs online");
 
@@ -148,9 +142,7 @@ pub fn current_core_mut() -> &'static mut KernelCoreData {
     unsafe { &mut *ptr }
 }
 
-pub fn current_core_id() -> usize {
-    current_core().logical_id
-}
+pub fn current_core_id() -> usize { current_core().logical_id }
 
 pub fn init_bootstrap_core() {
     let kernel_data = allocate_kernel_core_data(0);

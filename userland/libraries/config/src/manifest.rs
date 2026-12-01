@@ -21,6 +21,9 @@ pub struct AppMetadata {
     pub name: String,
     pub id: String,
 
+    #[serde(default)]
+    pub version: Option<String>,
+
     #[serde(default, rename = "launch-adapter")]
     pub launch_adapter: Option<String>,
 }
@@ -28,11 +31,6 @@ pub struct AppMetadata {
 #[derive(Debug, Clone, Deserialize)]
 pub struct EntrypointMetadata {
     pub binary: String,
-    pub input: String,
-    pub modes: Vec<String>,
-
-    #[serde(default = "default_io_mode")]
-    pub default: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -49,8 +47,6 @@ impl Default for PermissionMetadata {
 }
 
 fn default_filesystem_access() -> String { String::from("read-only") }
-
-fn default_io_mode() -> String { String::from("text") }
 
 fn validate_component(value: &str, desc: &str) -> Result<(), ConfigError> {
     if value.is_empty() || value == "." || value == ".." || value.contains('/') || value.as_bytes().contains(&0) {

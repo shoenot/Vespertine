@@ -1,12 +1,15 @@
-use vespertine_abi::typed::ValueType;
 use vcli::args::{
     Command,
     Opt,
 };
+use vespertine_abi::typed::ValueType;
 use vstd::HandleWriter;
 use vstd::prelude::*;
 
-use crate::{Input, input_from_path};
+use crate::{
+    Input,
+    input_from_path,
+};
 
 static READ_OPTIONS: &[Opt] = &[
     Opt::flag("number", Some('n'), Some("number")),
@@ -43,9 +46,8 @@ impl LineOutput {
     }
 
     fn line(&mut self, number: usize, input: &Input<'_>, source_line: usize, bytes: &[u8]) -> Result<(), Error> {
-        let text = str::from_utf8(bytes).map_err(|_| {
-            Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name()))
-        })?;
+        let text = str::from_utf8(bytes)
+            .map_err(|_| Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name())))?;
 
         match self {
             Self::Plain(out) => out.value(&TypedValue::String(String::from(text))),

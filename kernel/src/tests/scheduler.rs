@@ -10,10 +10,14 @@ use hal::interrupts::{
     enable_interrupts,
     interrupts_enabled,
 };
-
 use hal::ipi::send_reschedule_ipi;
+
 use crate::cpu::{
-    NO_STEAL_REQUEST, NUM_CORES, current_core_id, current_core_mut, get_core_data_for
+    NO_STEAL_REQUEST,
+    NUM_CORES,
+    current_core_id,
+    current_core_mut,
+    get_core_data_for,
 };
 use crate::sched::ThreadState;
 use crate::sched::dispatch::{
@@ -329,6 +333,7 @@ fn test_stolen_thread_wakeup_routes_to_assigned_cpu() {
 
 fn test_registered_wake_before_park() {
     use alloc::sync::Arc;
+
     use crate::sched::block::ThreadWakeRegistration;
     use crate::sched::dispatch::resume_registered_if_awoken;
 
@@ -342,7 +347,9 @@ fn test_registered_wake_before_park() {
     target.park_registration(Arc::clone(&registration));
     assert!(resume_registered_if_awoken(target, &registration, &awoken));
     assert_eq!(target.state(), ThreadState::Running);
-    if restore { enable_interrupts(); }
+    if restore {
+        enable_interrupts();
+    }
 }
 
 static REGISTERED_TARGET_RUNS: AtomicUsize = AtomicUsize::new(0);
@@ -354,11 +361,12 @@ extern "C" fn registered_target(_arg: usize) -> ! {
 
 fn test_active_invocation_retains_inner_park() {
     use alloc::sync::Arc;
+
     use crate::sched::block::ThreadWakeRegistration;
 
     REGISTERED_TARGET_RUNS.store(0, Ordering::Release);
-    let ptr = create_tcb(registered_target as *const () as usize, 0,
-        ThreadPriority::HIGH, KERNEL_PROCESS.clone()).expect("create park target");
+    let ptr =
+        create_tcb(registered_target as *const () as usize, 0, ThreadPriority::HIGH, KERNEL_PROCESS.clone()).expect("create park target");
     // The target has never been enqueued. Its first dispatch represents
     // resumption of the protected invocation after its inner wait completes.
     let (outer, inner) = unsafe {
@@ -377,8 +385,7 @@ fn test_active_invocation_retains_inner_park() {
         assert_eq!(target.state(), ThreadState::Blocked);
         assert!(inner.is_active());
         assert!(!try_wake_thread(ptr));
-        assert!(target.block_state.lock().as_ref()
-            .is_some_and(|installed| Arc::ptr_eq(installed, &inner)));
+        assert!(target.block_state.lock().as_ref().is_some_and(|installed| Arc::ptr_eq(installed, &inner)));
         (outer, inner)
     };
 
@@ -386,7 +393,9 @@ fn test_active_invocation_retains_inner_park() {
     assert!(inner.wake());
     assert!(!inner.wake());
     for _ in 0..SMP_TEST_WAIT_ITERATIONS {
-        if REGISTERED_TARGET_RUNS.load(Ordering::Acquire) != 0 { break; }
+        if REGISTERED_TARGET_RUNS.load(Ordering::Acquire) != 0 {
+            break;
+        }
         test_yield();
     }
     assert_eq!(REGISTERED_TARGET_RUNS.load(Ordering::Acquire), 1);
@@ -402,15 +411,9 @@ extern "C" fn kill_at_user_return(_arg: usize) -> ! {
 }
 
 fn test_thread_kill_retires_at_user_return() {
-    let ptr = create_tcb(
-        kill_at_user_return as *const () as usize,
-        0,
-        ThreadPriority::HIGH,
-        KERNEL_PROCESS.clone(),
-    ).expect("create user-return test thread");
-    let pin = KERNEL_PROCESS.pinned_thread_snapshot().into_iter()
-        .find(|pin| pin.as_ptr() == ptr)
-        .expect("pin user-return test thread");
+    let ptr = create_tcb(kill_at_user_return as *const () as usize, 0, ThreadPriority::HIGH, KERNEL_PROCESS.clone())
+        .expect("create user-return test thread");
+    let pin = KERNEL_PROCESS.pinned_thread_snapshot().into_iter().find(|pin| pin.as_ptr() == ptr).expect("pin user-return test thread");
 
     crate::sched::dispatch::enqueue_ready_thread(ptr);
     for _ in 0..SMP_TEST_WAIT_ITERATIONS {

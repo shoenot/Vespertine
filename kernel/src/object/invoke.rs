@@ -1,41 +1,48 @@
-use core::{fmt, ptr};
 use core::str::Utf8Error;
+use core::{
+    fmt,
+    ptr,
+};
 
-use hal::usercopy::{copy_from_user, copy_to_user, valid_user_range};
+use hal::usercopy::{
+    copy_from_user,
+    copy_to_user,
+    valid_user_range,
+};
 
-use crate::executor::waiter::{Terminating, TerminationToken, interruptible_wait};
+use crate::executor::waiter::{
+    Terminating,
+    TerminationToken,
+    interruptible_wait,
+};
 use crate::memory::vmm::VmError;
 use crate::sched::ThreadError;
 
 pub(crate) mod output;
 
-#[derive(Clone, Copy)] 
+#[derive(Clone, Copy)]
 pub struct InvokeContext<'a> {
     termination: Option<&'a TerminationToken>,
-    user_pointers: bool, 
+    user_pointers: bool,
 }
 
 impl<'a> InvokeContext<'a> {
-    pub fn for_thread(token: &'a TerminationToken) -> Self {
-        Self { termination: Some(token), user_pointers: true }
-    }
+    pub fn for_thread(token: &'a TerminationToken) -> Self { Self { termination: Some(token), user_pointers: true } }
 
-    pub fn kernel() -> Self {
-        Self { termination: None, user_pointers: false }
-    }
+    pub fn kernel() -> Self { Self { termination: None, user_pointers: false } }
 
-    pub async fn wait<T, F>(self, future: F) 
-        -> Result<T, InvocationError> where F: Future<Output = Result<T, InvocationError>> {
-            match self.termination {
-                Some(token) => interruptible_wait(token, future).await?,
-                None => future.await,
-            }
+    pub async fn wait<T, F>(self, future: F) -> Result<T, InvocationError>
+    where
+        F: Future<Output = Result<T, InvocationError>>,
+    {
+        match self.termination {
+            Some(token) => interruptible_wait(token, future).await?,
+            None => future.await,
+        }
     }
 
     /// Preserve cancellation when a nested invocation uses kernel-owned buffers.
-    pub(crate) fn with_kernel_buffers(self) -> Self {
-        Self { user_pointers: false, ..self }
-    }
+    pub(crate) fn with_kernel_buffers(self) -> Self { Self { user_pointers: false, ..self } }
 
     pub(crate) fn validate_buffer(self, addr: usize, len: usize) -> Result<(), InvocationError> {
         if self.user_pointers && !valid_user_range(addr, len) {
@@ -46,7 +53,9 @@ impl<'a> InvokeContext<'a> {
 
     /// For kernel callers, the source must be readable and disjoint from dst.
     pub unsafe fn read_buffer(self, src: usize, dst: &mut [u8]) -> Result<(), InvocationError> {
-        if dst.is_empty() { return Ok(()) };
+        if dst.is_empty() {
+            return Ok(());
+        };
         self.validate_buffer(src, dst.len())?;
         if self.user_pointers {
             if !copy_from_user(dst.as_mut_ptr(), src as *const u8, dst.len()) {
@@ -62,7 +71,9 @@ impl<'a> InvokeContext<'a> {
 
     /// For kernel callers, the destination must be writable and disjoint from src.
     pub unsafe fn write_buffer(self, dst: usize, src: &[u8]) -> Result<(), InvocationError> {
-        if src.is_empty() { return Ok(()) };
+        if src.is_empty() {
+            return Ok(());
+        };
         self.validate_buffer(dst, src.len())?;
         if self.user_pointers {
             if !copy_to_user(dst as *mut u8, src.as_ptr(), src.len()) {
@@ -76,7 +87,6 @@ impl<'a> InvokeContext<'a> {
         Ok(())
     }
 }
-
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum InvocationError {
@@ -148,7 +158,5 @@ impl From<ThreadError> for InvocationError {
 }
 
 impl From<Terminating> for InvocationError {
-    fn from(_value: Terminating) -> Self {
-        Self::Terminating
-    }
+    fn from(_value: Terminating) -> Self { Self::Terminating }
 }

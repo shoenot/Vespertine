@@ -1,10 +1,6 @@
 extern crate alloc;
 use alloc::collections::BTreeMap;
 
-use vespertine_abi::app::hesper::{
-    AppIoMode,
-    AppIoModes,
-};
 use vconfig::ConfigError;
 use vconfig::manifest::{
     AppManifest,
@@ -17,10 +13,6 @@ use vconfig::registry::{
     InstallationMetadata,
     parse_registry_file,
     parse_registry_index,
-};
-use vstd::hesper::{
-    decode_io_mode_string,
-    decode_io_modes_strings,
 };
 use vstd::prelude::*;
 use vstd::typed::convert_iso_datetime;
@@ -57,9 +49,7 @@ fn config_error(error: ConfigError) -> Error {
 }
 
 fn read_text(path: &str) -> Result<String, Error> {
-    File::open(&Path::new(path))?
-        .read_to_string()
-        .map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
+    File::open(&Path::new(path))?.read_to_string().map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
 }
 
 fn validate_component(value: &str, desc: &str) -> Result<(), Error> {
@@ -83,24 +73,9 @@ fn validate_app_id(id: &str) -> Result<(), Error> {
 }
 
 fn load_manifest(bundle: &str) -> Result<AppManifest, Error> {
-    let manifest_path = format!("{}/manifest.toml", bundle);
+    let manifest_path = format!("{bundle}/manifest.toml");
     let text = read_text(&manifest_path)?;
-    let manifest = parse_manifest(&text, &manifest_path).map_err(config_error)?;
-
-    for (name, entrypoint) in &manifest.entrypoints {
-        let modes = decode_io_modes_strings(&entrypoint.modes)?;
-        let default_mode = decode_io_mode_string(&entrypoint.default)?;
-
-        if default_mode == AppIoMode::Any {
-            return Err(Error::invalid_argument(format!("entrypoint {} default mode cannot be any", name).into()));
-        }
-
-        if !modes.contains_mode(default_mode) {
-            return Err(Error::invalid_argument(format!("entrypoint {} default mode is not supported", name).into()));
-        }
-    }
-
-    Ok(manifest)
+    parse_manifest(&text, &manifest_path).map_err(config_error)
 }
 
 fn select_entrypoint(manifest: &AppManifest, name: &str) -> Result<EntrypointMetadata, Error> {
@@ -147,22 +122,6 @@ fn validate_record(path: &str, app: &ApplicationRecord) -> Result<(), Error> {
     }
 
     Ok(())
-}
-
-fn app_io(entrypoint: &EntrypointMetadata) -> Result<(AppIoMode, AppIoModes, AppIoMode), Error> {
-    let input = decode_io_mode_string(&entrypoint.input)?;
-    let modes = decode_io_modes_strings(&entrypoint.modes)?;
-    let default_mode = decode_io_mode_string(&entrypoint.default)?;
-
-    if default_mode == AppIoMode::Any {
-        return Err(Error::invalid_argument("application default mode cannot be any".into()));
-    }
-
-    if !modes.contains_mode(default_mode) {
-        return Err(Error::invalid_argument("application default mode is not supported".into()));
-    }
-
-    Ok((input, modes, default_mode))
 }
 
 impl AppRegistry {
@@ -274,9 +233,7 @@ impl AppRegistry {
         Ok(entries)
     }
 
-    pub fn count(&self) -> usize {
-        self.apps.len()
-    }
+    pub fn count(&self) -> usize { self.apps.len() }
 
     fn resolve_target_metadata(&self, target: LaunchTarget) -> Result<ResolvedApplication, Error> {
         let app_record = self.apps.get(&target.app_id).ok_or_else(|| Error::not_found("application not found".into()))?;
@@ -287,20 +244,18 @@ impl AppRegistry {
         }
 
         let entrypoint = select_entrypoint(&manifest, &target.entrypoint)?;
-        let (input, modes, default_mode) = app_io(&entrypoint)?;
         let inst = &app_record.installation;
         let installed_ts = convert_iso_datetime(inst.installed_ts.clone());
         let updated_ts = convert_iso_datetime(inst.updated_ts.clone());
+        let version = if let Some(v) = manifest.application.version { v } else { "".into() };
 
         Ok(ResolvedApplication {
             command: target.command,
             app_id: target.app_id,
+            version,
             bundle: target.bundle,
             entrypoint: target.entrypoint,
             binary: entrypoint.binary,
-            input,
-            modes,
-            default_mode,
             display_name: manifest.application.name,
             installed_ts,
             updated_ts,

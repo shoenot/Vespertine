@@ -34,9 +34,7 @@ pub struct ShellRuntime {
 }
 
 impl ShellRuntime {
-    pub fn new(foreground: Foreground) -> Self { 
-        Self { context: ShellContext::new(foreground), prompt: PROMPT_STRING.into() } 
-    }
+    pub fn new(foreground: Foreground) -> Self { Self { context: ShellContext::new(foreground), prompt: PROMPT_STRING.into() } }
 
     pub fn eval(&mut self, line: String) -> Result<ShellResult, ShellError> {
         let mut tokenizer = Tokenizer;
@@ -54,9 +52,7 @@ impl ShellRuntime {
     }
 
     pub(crate) fn prompt(&self) -> String {
-        let cwd: String = self.context.cwd().to_string().chars()
-            .map(|ch| if ch.is_control() { '�' } else { ch })
-            .collect();
+        let cwd: String = self.context.cwd().to_string().chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect();
         let status = self.context.status();
 
         format!("\x1b[34m{cwd}\x1b[0m \x1b[35m{status}\n>> \x1b[0m")
@@ -66,23 +62,23 @@ impl ShellRuntime {
         match cmd {
             CommandNode::Run { exec, args } => {
                 return launch_command(exec.as_str(), &args, &self.context);
-            }
+            },
             CommandNode::ChangeDir { path } => {
                 let display = path.to_string();
                 match self.context.change_dir(path) {
                     Ok(_) => ShellResult::None,
                     Err(error) => ShellResult::ChangeDirFail(display, error),
                 }
-            }
+            },
             CommandNode::ClearScreen => match term::clear_term_screen() {
                 Ok(_) => ShellResult::None,
                 Err(error) => ShellResult::InternalError(error),
             },
             CommandNode::GetMetadata { app } => match get_app_metadata(app.as_str()) {
                 Ok(md) => {
-                    println!("id: {}; input: {}; modes: {}; default: {};", md.app_id, md.input as u8, md.modes.0, md.default_mode as u8);
+                    println!("{} ({})", md.display_name, md.app_id);
                     ShellResult::None
-                }
+                },
                 Err(error) => ShellResult::InternalError(error),
             },
             CommandNode::Autopsy => {

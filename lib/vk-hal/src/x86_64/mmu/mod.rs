@@ -2,12 +2,11 @@ pub mod pager;
 
 use core::arch::asm;
 
-use common::{define_bitflags, once::KernelOnceCell};
+use common::define_bitflags;
+use common::once::KernelOnceCell;
 
 pub static DIRECT_MAP_OFFSET: KernelOnceCell<usize> = KernelOnceCell::new();
-pub fn init_direct_map_offset(offset: usize) {
-    DIRECT_MAP_OFFSET.get_or_init(|| offset);
-}
+pub fn init_direct_map_offset(offset: usize) { DIRECT_MAP_OFFSET.get_or_init(|| offset); }
 
 #[inline(always)]
 pub fn get_cr3() -> u64 {
@@ -88,9 +87,7 @@ impl PageSize {
         }
     }
 
-    pub const fn is_base(&self) -> bool {
-        matches!(self, Self::Size4K)
-    }
+    pub const fn is_base(&self) -> bool { matches!(self, Self::Size4K) }
 }
 
 pub trait FrameAllocator {
@@ -102,7 +99,7 @@ define_bitflags! {
     pub struct PageFlags(u64) {
         PRESENT         = 1 << 0;
         WRITABLE        = 1 << 1;
-        USER_ACCESSIBLE = 1 << 2; 
+        USER_ACCESSIBLE = 1 << 2;
         WRITE_THROUGH   = 1 << 3;
         NO_CACHE        = 1 << 4;
         ACCESSED        = 1 << 5;
@@ -114,4 +111,3 @@ define_bitflags! {
         NO_EXECUTE      = 1 << 63;
     }
 }
-

@@ -9,12 +9,15 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::vmo::VmoObject;
-use crate::object::obj::KernelObject;
-use crate::sync::IrqTicketLock;
 use crate::drivers::video::FramebufferInfo;
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::KernelObject;
+use crate::object::vmo::VmoObject;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct FramebufferDevice {
@@ -52,7 +55,7 @@ impl KernelObject for FramebufferDevice {
                 }
 
                 Ok(read_len)
-            }
+            },
             Invocation::File(FileOp::Seek { offset, whence }) => {
                 let info_size = size_of::<FramebufferInfo>() as i64;
                 let mut cursor = self.offset.lock();
@@ -69,7 +72,7 @@ impl KernelObject for FramebufferDevice {
 
                 *cursor = new_pos as usize;
                 Ok(*cursor)
-            }
+            },
             // forward vmo ops straight to the framebuffer vmo
             Invocation::Vmo(op) => self.vmo.invoke(Invocation::Vmo(op), calling_rights, ctx).await,
             _ => Err(InvocationError::UnsupportedOperation),

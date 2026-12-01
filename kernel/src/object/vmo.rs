@@ -1,21 +1,34 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use hal::mmu::PageSize;
 use core::any::Any;
 
 use async_trait::async_trait;
+use hal::mmu::PageSize;
 use vespertine_abi::op::VmoOp;
 use vespertine_abi::{
     AccessRights,
     Invocation,
 };
 
-use crate::memory::vmm::{CachePolicy, MapBehavior, VmOptions, VmPermissions, VmaBacking, VmaChargeKind};
+use crate::memory::vmm::{
+    CachePolicy,
+    MapBehavior,
+    VmOptions,
+    VmPermissions,
+    VmaBacking,
+    VmaChargeKind,
+};
+use crate::memory::vmo::{
+    AnonymousVmo,
+    PagedBackingStore,
+};
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::obj::KernelObject;
 use crate::process::current_process;
-use crate::memory::vmo::{AnonymousVmo, PagedBackingStore};
 
 #[derive(Debug)]
 pub struct VmoObject {
@@ -28,11 +41,13 @@ impl VmoObject {
 
 #[async_trait]
 impl KernelObject for VmoObject {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         if let Invocation::Vmo(vmo_op) = invocation {
             match vmo_op {
                 VmoOp::GetPage { offset } => self.vmo.request_page(offset).map_err(|_| InvocationError::InvalidArgument),
-                VmoOp::Resize { new_size } => { Err(InvocationError::UnsupportedOperation) },
+                VmoOp::Resize { new_size: _ } => Err(InvocationError::UnsupportedOperation),
                 VmoOp::Clone { offset, len } => {
                     calling_rights.err_if_no(AccessRights::READ)?;
 
@@ -64,13 +79,7 @@ impl KernelObject for VmoObject {
                         (CachePolicy::Normal, VmaChargeKind::Private)
                     };
 
-                    let opts = VmOptions {
-                        permissions,
-                        max_permissions,
-                        cache,
-                        page_size: PageSize::Size4K,
-                        charge,
-                    };
+                    let opts = VmOptions { permissions, max_permissions, cache, page_size: PageSize::Size4K, charge };
 
                     let proc = current_process().ok_or(InvocationError::UnsupportedOperation)?;
                     let mut slot = proc.vmm.write();

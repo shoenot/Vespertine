@@ -2,15 +2,15 @@ extern crate alloc;
 
 use alloc::collections::BTreeMap;
 
-use vespertine_abi::{
-    SYSTEM_USER,
-    UserID,
-};
 use vconfig::ConfigError;
 use vconfig::accounts::{
     UserRecord,
     parse_account_file,
     parse_account_index,
+};
+use vespertine_abi::{
+    SYSTEM_USER,
+    UserID,
 };
 use vstd::auth::AccountInfo;
 use vstd::prelude::*;
@@ -45,9 +45,7 @@ fn config_error(error: ConfigError) -> Error {
 }
 
 fn read_text(path: &str) -> Result<String, Error> {
-    File::open(&Path::new(path))?
-        .read_to_string()
-        .map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
+    File::open(&Path::new(path))?.read_to_string().map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
 }
 
 fn validate_name(name: &str) -> Result<(), Error> {
@@ -70,9 +68,10 @@ fn validate_record(record: &UserRecord) -> Result<(), Error> {
             return Err(Error::invalid_argument("system account root must be /System".into()));
         }
     } else {
-        let directory = record.user_root.strip_prefix("/Users/").ok_or_else(|| {
-            Error::invalid_argument("user root directory must be under /Users".into())
-        })?;
+        let directory = record
+            .user_root
+            .strip_prefix("/Users/")
+            .ok_or_else(|| Error::invalid_argument("user root directory must be under /Users".into()))?;
         validate_name(directory).map_err(|error| error.context("invalid account root directory"))?;
     }
 

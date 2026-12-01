@@ -1,7 +1,10 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::{Ext2Directory, Ext2FileSystem};
+use super::{
+    Ext2Directory,
+    Ext2FileSystem,
+};
 use crate::object::invoke::InvokeContext;
 use crate::sync::RwLock;
 
@@ -17,23 +20,33 @@ pub(super) async fn run(root: &Ext2Directory, total_sectors: u64) {
 
 async fn test_ext2_owned_cache(root: &Ext2Directory) {
     use alloc::vec;
-    use vespertine_abi::{AccessRights, FileOp, Invocation};
 
-    use crate::memory::{PAGE_SIZE_4K as PAGE, PhysBuffer};
-    use crate::object::obj::{KernelDirectory, KernelObject};
+    use vespertine_abi::{
+        AccessRights,
+        FileOp,
+        Invocation,
+    };
+
+    use crate::memory::{
+        PAGE_SIZE_4K as PAGE,
+        PhysBuffer,
+    };
+    use crate::object::obj::{
+        KernelDirectory,
+        KernelObject,
+    };
     use crate::storage::fs::VfsNode;
 
     async fn read_exact(file: &dyn KernelObject, output: &mut [u8]) {
         let len = output.len();
-        let bytes = file.invoke(
-            Invocation::File(FileOp::Read {
-                offset: 0,
-                buffer_ptr: output.as_mut_ptr() as usize,
-                len,
-            }),
-            AccessRights::READ,
-            InvokeContext::kernel(),
-        ).await.expect("read Ext2 test fixture");
+        let bytes = file
+            .invoke(
+                Invocation::File(FileOp::Read { offset: 0, buffer_ptr: output.as_mut_ptr() as usize, len }),
+                AccessRights::READ,
+                InvokeContext::kernel(),
+            )
+            .await
+            .expect("read Ext2 test fixture");
 
         assert_eq!(bytes, len, "short read from Ext2 test fixture");
     }
@@ -45,13 +58,10 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
 
     let description = root.lookup_child(NAME).await.expect("open Ext2 test fixture");
     let root_inode = *root.inode_data.read();
-    let inode = root.fs.lookup_in_dir(&root_inode, NAME)
-        .await.expect("look up fixture inode")
-        .expect("fixture inode missing");
+    let inode = root.fs.lookup_in_dir(&root_inode, NAME).await.expect("look up fixture inode").expect("fixture inode missing");
     let file = {
         let active = root.fs.active_files.lock();
-        active.get(&inode).and_then(|weak| weak.upgrade())
-            .expect("fixture missing from active files")
+        active.get(&inode).and_then(|weak| weak.upgrade()).expect("fixture missing from active files")
     };
 
     let truncate = |size| Invocation::File(FileOp::Truncate { size });
@@ -59,15 +69,8 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
 
     let data = vec![PATTERN; PAGE + 37];
     let end = GAP + data.len();
-    let write = Invocation::File(FileOp::Write {
-        offset: GAP,
-        buffer_ptr: data.as_ptr() as usize,
-        len: data.len(),
-    });
-    assert_eq!(
-        description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(),
-        data.len(),
-    );
+    let write = Invocation::File(FileOp::Write { offset: GAP, buffer_ptr: data.as_ptr() as usize, len: data.len() });
+    assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), data.len(),);
 
     let mut expected = vec![0; end];
     expected[GAP..].copy_from_slice(&data);
@@ -83,13 +86,10 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
         let _guard = file.file_vmo.io_lock.lock().await;
         let disk_page = PhysBuffer::new().expect("allocate disk-read buffer");
         let len = end - PAGE;
-        let bytes = file.read_at_phys(PAGE, disk_page.phys(), len)
-            .await.expect("read partial page from disk");
+        let bytes = file.read_at_phys(PAGE, disk_page.phys(), len).await.expect("read partial page from disk");
         assert_eq!(bytes, len);
 
-        let disk_bytes = unsafe {
-            core::slice::from_raw_parts(disk_page.virt() as *const u8, len)
-        };
+        let disk_bytes = unsafe { core::slice::from_raw_parts(disk_page.virt() as *const u8, len) };
         assert_eq!(disk_bytes, &expected[PAGE..], "partial-page writeback failed");
     }
 
@@ -128,7 +128,13 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
 
 async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     use alloc::vec;
-    use vespertine_abi::{AccessRights, FileOp, Invocation, UserID};
+
+    use vespertine_abi::{
+        AccessRights,
+        FileOp,
+        Invocation,
+        UserID,
+    };
 
     use crate::memory::vmo::PagedBackingStore;
     use crate::object::invoke::InvocationError;
@@ -142,12 +148,8 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
         let parent = *root.inode_data.read();
         fs.lookup_in_dir(&parent, name).await.unwrap()
     };
-    let free_blocks = || {
-        fs.bgdt.lock().iter().map(|group| u32::from(group.free_blocks_count)).sum::<u32>()
-    };
-    let free_inodes = || {
-        fs.bgdt.lock().iter().map(|group| u32::from(group.free_inodes_count)).sum::<u32>()
-    };
+    let free_blocks = || fs.bgdt.lock().iter().map(|group| u32::from(group.free_blocks_count)).sum::<u32>();
+    let free_inodes = || fs.bgdt.lock().iter().map(|group| u32::from(group.free_inodes_count)).sum::<u32>();
 
     for name in [NAME, REPLACEMENT] {
         if inode_for(name).await.is_some() {
@@ -164,9 +166,7 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     let old_size = 15 * block_size + 37;
     let keep = 12 * block_size + 137;
     let payload = vec![0x75; old_size];
-    let write = Invocation::File(FileOp::Write {
-        offset: 0, buffer_ptr: payload.as_ptr() as usize, len: old_size,
-    });
+    let write = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: payload.as_ptr() as usize, len: old_size });
     assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), old_size);
     file.flush_dirty_pages().await.unwrap();
 
@@ -186,9 +186,7 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     let description = root.lookup_child(NAME).await.unwrap();
     let file = fs.active_files.lock().get(&inode).unwrap().upgrade().unwrap();
     let mut output = vec![0xff; old_size];
-    let read = Invocation::File(FileOp::Read {
-        offset: 0, buffer_ptr: output.as_mut_ptr() as usize, len: old_size,
-    });
+    let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: output.as_mut_ptr() as usize, len: old_size });
     assert_eq!(description.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), old_size);
     assert_eq!(&output[..keep], &payload[..keep]);
     assert!(output[keep..].iter().all(|&byte| byte == 0), "cold regrowth exposed old bytes");
@@ -198,15 +196,11 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     root.unlink_child(NAME).await.unwrap();
     assert!(matches!(root.lookup_child(NAME).await, Err(InvocationError::PathNotFound)));
     let mut byte = 0u8;
-    let read = Invocation::File(FileOp::Read {
-        offset: 0, buffer_ptr: &mut byte as *mut u8 as usize, len: 1,
-    });
+    let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: &mut byte as *mut u8 as usize, len: 1 });
     assert_eq!(description.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), 1);
     assert_eq!(byte, payload[0]);
     let replacement_byte = 0x35u8;
-    let write = Invocation::File(FileOp::Write {
-        offset: keep, buffer_ptr: &replacement_byte as *const u8 as usize, len: 1,
-    });
+    let write = Invocation::File(FileOp::Write { offset: keep, buffer_ptr: &replacement_byte as *const u8 as usize, len: 1 });
     assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), 1);
 
     let replacement = root.create_child_file(REPLACEMENT, UserID(0)).await.unwrap();
@@ -232,11 +226,23 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
 async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     use alloc::vec;
     use core::sync::atomic::Ordering::SeqCst;
-    use vespertine_abi::{AccessRights, FileOp, Invocation, UserID};
 
-    use crate::drivers::virtio::blk::{DIAGNOSTIC_FAIL_FLUSH, DIAGNOSTIC_FLUSH_COUNT};
+    use vespertine_abi::{
+        AccessRights,
+        FileOp,
+        Invocation,
+        UserID,
+    };
+
+    use crate::drivers::virtio::blk::{
+        DIAGNOSTIC_FAIL_FLUSH,
+        DIAGNOSTIC_FLUSH_COUNT,
+    };
     use crate::memory::PAGE_SIZE_4K;
-    use crate::object::invoke::{InvocationError, InvokeContext};
+    use crate::object::invoke::{
+        InvocationError,
+        InvokeContext,
+    };
     use crate::object::obj::KernelDirectory;
 
     const NAME: &str = ".ext2-sync-test";
@@ -248,15 +254,9 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     }
 
     let file = root.create_child_file(NAME, UserID(0)).await.unwrap();
-    let payload: Vec<u8> = (0..PAGE_SIZE_4K + 73)
-        .map(|i| ((i * 31) ^ (i >> 8)) as u8)
-        .collect();
+    let payload: Vec<u8> = (0..PAGE_SIZE_4K + 73).map(|i| ((i * 31) ^ (i >> 8)) as u8).collect();
 
-    let write = Invocation::File(FileOp::Write {
-        offset: 0,
-        buffer_ptr: payload.as_ptr() as usize,
-        len: payload.len(),
-    });
+    let write = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: payload.as_ptr() as usize, len: payload.len() });
     assert_eq!(file.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), payload.len());
 
     let sync = || Invocation::File(FileOp::Sync);
@@ -266,11 +266,14 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     // Before the daemon starts, simulate an allocator with no free blocks.
     let counts: Vec<u16> = {
         let mut groups = root.fs.bgdt.lock();
-        groups.iter_mut().map(|group| {
-            let saved = group.free_blocks_count;
-            group.free_blocks_count = 0;
-            saved
-        }).collect()
+        groups
+            .iter_mut()
+            .map(|group| {
+                let saved = group.free_blocks_count;
+                group.free_blocks_count = 0;
+                saved
+            })
+            .collect()
     };
     let no_space = file.invoke(sync(), AccessRights::WRITE, InvokeContext::kernel()).await;
     {
@@ -291,21 +294,11 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     assert_eq!(DIAGNOSTIC_FLUSH_COUNT.load(SeqCst), completed + 1);
 
     // Read with independent inode, metadata, and file caches.
-    let cold_fs = Arc::new(
-        Ext2FileSystem::mount(root.fs.partition.clone(), total_sectors).await.unwrap(),
-    );
-    let cold_root = Ext2Directory {
-        inode_num: 2,
-        inode_data: RwLock::new(cold_fs.read_inode(2).await.unwrap()),
-        fs: cold_fs,
-    };
+    let cold_fs = Arc::new(Ext2FileSystem::mount(root.fs.partition.clone(), total_sectors).await.unwrap());
+    let cold_root = Ext2Directory { inode_num: 2, inode_data: RwLock::new(cold_fs.read_inode(2).await.unwrap()), fs: cold_fs };
     let cold_file = cold_root.lookup_child(NAME).await.unwrap();
     let mut actual = vec![0; payload.len() + 1];
-    let read = Invocation::File(FileOp::Read {
-        offset: 0,
-        buffer_ptr: actual.as_mut_ptr() as usize,
-        len: actual.len(),
-    });
+    let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: actual.as_mut_ptr() as usize, len: actual.len() });
     assert_eq!(cold_file.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), payload.len());
     assert_eq!(&actual[..payload.len()], &payload);
 

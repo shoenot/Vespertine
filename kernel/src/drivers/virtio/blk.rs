@@ -1,6 +1,5 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use hal::boot::direct_map_offset;
 use core::pin::Pin;
 use core::ptr::{
     addr_of,
@@ -27,11 +26,22 @@ use hal::interrupts::{
     interrupts_enabled,
 };
 
-use crate::cpu::{current_core, current_core_id};
-use crate::cpu::current_core_mut;
+use crate::cpu::{
+    current_core_id,
+    current_core_mut,
+};
+use crate::drivers::virtio::mmio::{
+    VirtioBlockDriver,
+    init_virtio,
+};
 use crate::executor::EXECUTOR_THREAD_PTR;
 use crate::executor::waiter::AsyncWaiter;
-use crate::sync::IrqTicketLock;
+use crate::interrupts::alloc::MsiHandle;
+use crate::memory::{
+    ALLOCATOR,
+    DIRECT_MAP_OFFSET,
+    PhysBuffer,
+};
 use crate::sched::dispatch::{
     cancel_block_if_awoken,
     wake_thread,
@@ -40,18 +50,13 @@ use crate::sched::{
     Thread,
     ThreadState,
 };
-use crate::time;
-use crate::drivers::virtio::mmio::{
-    VirtioBlockDriver,
-    init_virtio,
-};
-use crate::interrupts::alloc::MsiHandle;
-use crate::memory::{
-    ALLOCATOR, DIRECT_MAP_OFFSET, PageSize, PhysBuffer,
-};
 use crate::storage::blockdev::{
-    AsyncBlockDevice, BlockFlushError, DmaBuffer
+    AsyncBlockDevice,
+    BlockFlushError,
+    DmaBuffer,
 };
+use crate::sync::IrqTicketLock;
+use crate::time;
 use crate::util::bitwise::{
     set_bit,
     unset_bit,
@@ -393,7 +398,7 @@ fn alloc_request_descs<const N: usize>(vq: &mut Virtqueue) -> Result<[u16; N], (
                     vq.free_desc(desc);
                 }
                 return Err(());
-            }
+            },
         }
     }
 
@@ -405,9 +410,7 @@ fn take_request(vq: &Virtqueue, desc_id: usize) -> Option<Arc<BlockRequest>> {
     if desc_id < requests.len() { requests[desc_id].take() } else { None }
 }
 
-fn store_request(vq: &Virtqueue, request: &Arc<BlockRequest>) { 
-    vq.requests.lock()[request.head as usize] = Some(request.clone()); 
-}
+fn store_request(vq: &Virtqueue, request: &Arc<BlockRequest>) { vq.requests.lock()[request.head as usize] = Some(request.clone()); }
 
 fn publish_available(vq: &Virtqueue, idx: u16, doorbell_ptr: *mut u16, before_publish: impl FnOnce(&Virtqueue)) {
     before_publish(vq);
@@ -422,8 +425,7 @@ fn publish_available(vq: &Virtqueue, idx: u16, doorbell_ptr: *mut u16, before_pu
 }
 
 #[cfg(feature = "diagnostics")]
-pub(crate) static DIAGNOSTIC_FLUSH_COUNT: core::sync::atomic::AtomicUsize =
-    core::sync::atomic::AtomicUsize::new(0);
+pub(crate) static DIAGNOSTIC_FLUSH_COUNT: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(feature = "diagnostics")]
 pub(crate) static DIAGNOSTIC_FAIL_FLUSH: AtomicBool = AtomicBool::new(false);
@@ -476,10 +478,11 @@ impl AsyncBlockDevice for VirtioBlockDevice {
     }
 
     fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> {
-        if !self.flush_supported { return Err(BlockFlushError::Unsupported); }
+        if !self.flush_supported {
+            return Err(BlockFlushError::Unsupported);
+        }
 
-        self.submit_request(VIRTIO_BLK_T_FLUSH, 0, None, None)
-            .map_err(|_| BlockFlushError::Io)
+        self.submit_request(VIRTIO_BLK_T_FLUSH, 0, None, None).map_err(|_| BlockFlushError::Io)
     }
 }
 
@@ -491,13 +494,13 @@ impl VirtioBlockDevice {
         use core::ptr::write_volatile;
 
         use crate::KERNEL_PROCESS;
-        use crate::sched::dispatch::spawn_kernel_thread;
-        use crate::sched::priority::ThreadPriority;
         use crate::drivers::pci::pci_has_msix;
         use crate::interrupts::alloc::{
             msi_allocate,
             msi_register,
         };
+        use crate::sched::dispatch::spawn_kernel_thread;
+        use crate::sched::priority::ThreadPriority;
 
         let VirtioBlockDriver { bus, slot, func, .. } = self.driver;
         if !pci_has_msix(bus, slot, func) {
@@ -556,7 +559,7 @@ impl VirtioBlockDevice {
                         write_volatile(addr_of_mut!((*cfg).queue_msix_vector), i as u16);
                         write_volatile(addr_of_mut!((*cfg).queue_enable), 1);
                     }
-                }
+                },
                 Err(_) => {
                     crate::klogln!(Error, "VirtIO", "Could not register MSI-X for block queue {i} on CPU {i}");
                     unsafe {
@@ -564,7 +567,7 @@ impl VirtioBlockDevice {
                         write_volatile(addr_of_mut!((*cfg).queue_select), i as u16);
                         write_volatile(addr_of_mut!((*cfg).queue_enable), 1);
                     }
-                }
+                },
             }
         }
 
@@ -579,7 +582,8 @@ impl VirtioBlockDevice {
 
         let flush = if self.flush_supported { "supported" } else { "unsupported" };
         crate::klogln!(
-            Info, "VirtIO",
+            Info,
+            "VirtIO",
             "Block device {bus:02x}:{slot:02x}.{func}, MSI-X queues {registered_queues}/{num_queues}, flush {flush}"
         );
         Ok(())
@@ -593,22 +597,19 @@ impl VirtioBlockDevice {
             self.submit_request(VIRTIO_BLK_T_OUT, sector, Some(dma), None)
         } else {
             let dma = DmaBuffer::new(len)?;
-            let completion = BlockCompletion::CopyToPhys {
-                dst_phys: buf_phys as usize,
-            };
+            let completion = BlockCompletion::CopyToPhys { dst_phys: buf_phys as usize };
             self.submit_request(VIRTIO_BLK_T_IN, sector, Some(dma), Some(completion))
         }
     }
 
-    fn submit_request(&self, req_type: u32, sector: u64, dma: Option<Arc<DmaBuffer>>, completion: Option<BlockCompletion>) -> Result<BlockTransferFuture, ()> {
+    fn submit_request(
+        &self, req_type: u32, sector: u64, dma: Option<Arc<DmaBuffer>>, completion: Option<BlockCompletion>,
+    ) -> Result<BlockTransferFuture, ()> {
         let drv = &self.driver;
         let vq_state = &self.queues[current_core_id() % self.queues.len()];
         let header = PhysBuffer::new().ok_or(())?;
         let request = unsafe {
-            write_volatile(
-                header.virt() as *mut VirtioBlkReqHeader,
-                VirtioBlkReqHeader { req_type, reserved: 0, sector },
-            );
+            write_volatile(header.virt() as *mut VirtioBlkReqHeader, VirtioBlkReqHeader { req_type, reserved: 0, sector });
             write_volatile((header.virt() + 512) as *mut u8, 0xff);
 
             let mut vq = vq_state.vq.lock();
@@ -621,26 +622,25 @@ impl VirtioBlockDevice {
             };
 
             let next = data.as_ref().map_or(status_desc, |(desc, _)| *desc);
-            write_volatile(vq.desc.add(head as usize), VqDescriptor {
-                addr: header.phys() as u64,
-                len: size_of::<VirtioBlkReqHeader>() as u32,
-                flags: 1,
-                next,
-            });
+            write_volatile(
+                vq.desc.add(head as usize),
+                VqDescriptor { addr: header.phys() as u64, len: size_of::<VirtioBlkReqHeader>() as u32, flags: 1, next },
+            );
             if let Some((desc, dma)) = &data {
-                write_volatile(vq.desc.add(*desc as usize), VqDescriptor {
-                    addr: dma.phys() as u64,
-                    len: dma.len() as u32,
-                    flags: if req_type == VIRTIO_BLK_T_IN { 3 } else { 1 },
-                    next: status_desc,
-                });
+                write_volatile(
+                    vq.desc.add(*desc as usize),
+                    VqDescriptor {
+                        addr: dma.phys() as u64,
+                        len: dma.len() as u32,
+                        flags: if req_type == VIRTIO_BLK_T_IN { 3 } else { 1 },
+                        next: status_desc,
+                    },
+                );
             }
-            write_volatile(vq.desc.add(status_desc as usize), VqDescriptor {
-                addr: (header.phys() + 512) as u64,
-                len: 1,
-                flags: 2,
-                next: 0xffff,
-            });
+            write_volatile(
+                vq.desc.add(status_desc as usize),
+                VqDescriptor { addr: (header.phys() + 512) as u64, len: 1, flags: 2, next: 0xffff },
+            );
 
             let idx = read_volatile(vq.available.idx);
             let slot = idx as usize % vq.queue_size as usize;
@@ -687,7 +687,7 @@ impl Future for BlockTransferFuture {
                     dma.copy_to_phys(dst_phys);
                 }
                 Poll::Ready(Ok(()))
-            }
+            },
             other => other,
         }
     }
@@ -711,7 +711,7 @@ fn poll_block_request(request: &Arc<BlockRequest>, cx: &mut Context<'_>, after_r
                 RESULT_PENDING => Poll::Pending,
                 _ => panic!("invalid block request result"),
             }
-        }
+        },
         _ => panic!("invalid block request result"),
     }
 }

@@ -66,7 +66,7 @@ pub struct TypedWriter<W> {
     sink: W,
 }
 
-impl<W: Write> TypedWriter<W> {
+impl<W: Write<Error = Error>> TypedWriter<W> {
     pub fn new(sink: W) -> Self { Self { sink } }
 
     pub fn stream_end(&self) -> Result<(), Error> {
@@ -211,39 +211,39 @@ fn encode_value(value: &TypedValue, out: &mut Vec<u8>) -> Result<(), Error> {
         TypedValue::String(s) => {
             payload.extend_from_slice(s.as_bytes());
             ValueType::String
-        }
+        },
         TypedValue::Integer(v) => {
             push_struct(&mut payload, v);
             ValueType::Integer
-        }
+        },
         TypedValue::Float(v) => {
             push_struct(&mut payload, v);
             ValueType::Float
-        }
+        },
         TypedValue::Bool(v) => {
             payload.push(if *v { 1 } else { 0 });
             ValueType::Bool
-        }
+        },
         TypedValue::Date(v) => {
             push_struct(&mut payload, v);
             ValueType::Date
-        }
+        },
         TypedValue::Time(v) => {
             push_struct(&mut payload, v);
             ValueType::Time
-        }
+        },
         TypedValue::DateTime(v) => {
             push_struct(&mut payload, v);
             ValueType::DateTime
-        }
+        },
         TypedValue::FileSize(v) => {
             push_struct(&mut payload, v);
             ValueType::FileSize
-        }
+        },
         TypedValue::User(v) => {
             push_struct(&mut payload, v);
             ValueType::User
-        }
+        },
         TypedValue::List { element_type, items } => {
             for item in items {
                 encode_value(item, &mut payload)?;
@@ -255,7 +255,7 @@ fn encode_value(value: &TypedValue, out: &mut Vec<u8>) -> Result<(), Error> {
             wrapped.extend_from_slice(&payload);
             payload = wrapped;
             ValueType::List
-        }
+        },
         TypedValue::Record { schema_id, fields } => {
             for field in fields {
                 encode_value(field, &mut payload)?;
@@ -267,7 +267,7 @@ fn encode_value(value: &TypedValue, out: &mut Vec<u8>) -> Result<(), Error> {
             wrapped.extend_from_slice(&payload);
             payload = wrapped;
             ValueType::Record
-        }
+        },
     };
 
     let header = ValueHeader { value_type: ty.as_u16(), flags: 0, payload_len: payload.len() as u32 };
@@ -281,17 +281,14 @@ pub struct TypedReader<R> {
     source: R,
 }
 
-impl<R: Read> TypedReader<R> {
+impl<R: Read<Error = Error>> TypedReader<R> {
     pub fn new(source: R) -> Self { Self { source } }
 
     pub fn next_value(&self) -> Result<Option<ShellValue>, Error> {
         let mut header = PacketHeader::default();
 
-        let bytes = unsafe {
-            slice::from_raw_parts_mut((&mut header as *mut PacketHeader).cast::<u8>(), size_of::<PacketHeader>())
-        };
-        let has_header = self.source.read_exact_or_eof(bytes)
-            .map_err(|error| error.context("reading typed packet header"))?;
+        let bytes = unsafe { slice::from_raw_parts_mut((&mut header as *mut PacketHeader).cast::<u8>(), size_of::<PacketHeader>()) };
+        let has_header = self.source.read_exact_or_eof(bytes).map_err(|error| error.context("reading typed packet header"))?;
         if !has_header {
             return Ok(None);
         }
@@ -300,8 +297,7 @@ impl<R: Read> TypedReader<R> {
             return Err(Error::invalid_argument("invalid typed packet magic".into()));
         }
 
-        self.read_packet(&header)
-            .map_err(|error| error.context(format_args!("reading typed packet type {}", header.packet_type)))
+        self.read_packet(&header).map_err(|error| error.context(format_args!("reading typed packet type {}", header.packet_type)))
     }
 
     fn read_packet(&self, header: &PacketHeader) -> Result<Option<ShellValue>, Error> {
@@ -317,18 +313,18 @@ impl<R: Read> TypedReader<R> {
                     return Err(Error::invalid_argument("trailing typed value bytes".into()));
                 }
                 Ok(Some(ShellValue::Value(value)))
-            }
+            },
             x if x == PacketType::StreamEnd as u32 => {
                 if header.payload_len != 0 {
                     return Err(Error::invalid_argument("stream_end packet had payload".into()));
                 }
                 Ok(Some(ShellValue::StreamEnd))
-            }
+            },
             x if x == PacketType::StreamIntent as u32 => Ok(Some(self.read_stream_intent()?)),
             x if x == PacketType::ShellError as u32 => {
                 let message = self.read_string(header.payload_len)?;
                 Ok(Some(ShellValue::Error(message)))
-            }
+            },
             _ => Err(Error::invalid_argument(format!("unknown typed packet type: {}", header.packet_type).into())),
         }
     }
@@ -427,7 +423,7 @@ fn decode_value(buf: &[u8]) -> Result<(TypedValue, usize), Error> {
                 return Err(Error::invalid_argument("bool payload size mismatch".into()));
             }
             TypedValue::Bool(payload[0] != 0)
-        }
+        },
         ValueType::Date => read_copy::<DateValue>(payload).map(TypedValue::Date)?,
         ValueType::Time => read_copy::<TimeValue>(payload).map(TypedValue::Time)?,
         ValueType::DateTime => read_copy::<DateTimeValue>(payload).map(TypedValue::DateTime)?,

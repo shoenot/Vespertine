@@ -7,15 +7,13 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::{
-    MutexGuard,
-    IrqTicketLock,
-};
+use crate::sched::ThreadState;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::scheduler::ScheduleReason;
 use crate::sched::wait::WaitQueue;
-use crate::sched::{
-    ThreadState,
+use crate::sync::{
+    IrqTicketLock,
+    MutexGuard,
 };
 
 struct CondVar {
@@ -30,9 +28,7 @@ impl CondVar {
         disable_interrupts();
         let mut queue = self.wait_queue.lock();
         let current_thread = current_core_mut().scheduler.get_current_thread();
-        unsafe {
-            (*current_thread).transition(ThreadState::Running, ThreadState::Blocked).expect("condvar waiter was not running")
-        };
+        unsafe { (*current_thread).transition(ThreadState::Running, ThreadState::Blocked).expect("condvar waiter was not running") };
         queue.push(current_thread);
 
         let mutex = guard.mutex;

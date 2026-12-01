@@ -41,7 +41,7 @@ impl SDTArray {
                     }
                     SDTArray { header, sdt_addresses }
                 }
-            }
+            },
             AcpiRoot::XSDT(addr) => {
                 let header_ptr = addr as *const ACPISDTHeader;
                 unsafe {
@@ -56,7 +56,7 @@ impl SDTArray {
                     }
                     SDTArray { header, sdt_addresses }
                 }
-            }
+            },
         }
     }
 

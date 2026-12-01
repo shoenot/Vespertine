@@ -1,14 +1,18 @@
 use core::slice::from_raw_parts_mut;
 use core::sync::atomic::{
+    AtomicPtr,
     AtomicU16,
+    AtomicUsize,
     Ordering,
 };
 
 use hal::mmu::PageSize;
 
-pub use crate::memory::DIRECT_MAP_OFFSET;
-pub use crate::memory::PAGE_SIZE_4K;
 use crate::memory::init_pmm::*;
+pub use crate::memory::{
+    DIRECT_MAP_OFFSET,
+    PAGE_SIZE_4K,
+};
 
 static ORDER_MAX: usize = 11;
 
@@ -18,6 +22,10 @@ pub const PF_PAGE_TABLE: u16 = 1 << 2;
 pub const PF_VMO: u16 = 1 << 3;
 pub const PF_PINNED: u16 = 1 << 4;
 pub const PF_BUDDY_HEAD: u16 = 1 << 5;
+pub const PF_CACHED: u16 = 1 << 6;
+
+static PFNDB_PTR: AtomicPtr<PageFrame> = AtomicPtr::new(core::ptr::null_mut());
+static PFNDB_LEN: AtomicUsize = AtomicUsize::new(0);
 
 #[repr(C)]
 struct FreeBlock {
@@ -32,12 +40,16 @@ pub struct PageFrame {
 
 pub struct Allocator {
     freelist: [usize; ORDER_MAX + 1],
-    pub pfndb: &'static mut [PageFrame],
+    pub managed_frames: usize,
+    pub buddy_free_frames: usize,
+    pub pfndb: &'static [PageFrame],
     pub pfndb_phys_addr: usize,
 }
 
 impl Allocator {
-    pub const fn new() -> Self { Self { freelist: [0; ORDER_MAX + 1], pfndb: &mut [], pfndb_phys_addr: 0 } }
+    pub const fn new() -> Self {
+        Self { freelist: [0; ORDER_MAX + 1], managed_frames: 0, buddy_free_frames: 0, pfndb: &[], pfndb_phys_addr: 0 }
+    }
 
     pub fn init(&mut self) {
         let mut init_allocator = BitmapPMM::init();
@@ -56,7 +68,10 @@ impl Allocator {
             frame.buddy_order = AtomicU16::new(0);
         }
 
-        self.pfndb = pfndb_slice;
+        let shared: &'static [PageFrame] = pfndb_slice;
+        self.pfndb = shared;
+        PFNDB_LEN.store(shared.len(), Ordering::Relaxed);
+        PFNDB_PTR.store(shared.as_ptr() as *mut PageFrame, Ordering::Release);
         self.freelist = [0; ORDER_MAX + 1];
         self.pfndb_phys_addr = meta_phys;
 
@@ -95,6 +110,7 @@ impl Allocator {
                 }
             }
         }
+        self.managed_frames = self.buddy_free_frames;
     }
 
     pub fn alloc(&mut self, size: PageSize) -> Option<usize> {
@@ -143,6 +159,8 @@ impl Allocator {
 
         self.pfndb[block_pfn].flags.store(PF_KERNEL, Ordering::Relaxed);
 
+        self.buddy_free_frames -= 1 << target_order;
+
         Some(block_addr)
     }
 
@@ -185,15 +203,19 @@ impl Allocator {
     }
 
     pub fn free_order(&mut self, mut block_addr: usize, mut order: usize) {
+        let freed_frames = 1usize << order;
         let buddy_pfn = block_addr / PAGE_SIZE_4K;
         let flags = self.pfndb[buddy_pfn].flags.load(Ordering::Acquire);
-        if flags & PF_FREE != 0 {
+        if flags & (PF_FREE | PF_CACHED) != 0 {
             panic!("PMM DOUBLE-FREE DETECTED AT ADDR: {:#X}", block_addr);
         }
         while order < ORDER_MAX {
             let block_size = PAGE_SIZE_4K << order;
             let buddy_addr = block_addr ^ block_size;
             let buddy_pfn = buddy_addr / PAGE_SIZE_4K;
+            if buddy_pfn >= self.pfndb.len() {
+                break;
+            };
             let flags = self.pfndb[buddy_pfn].flags.load(Ordering::Acquire);
             let buddy_order = self.pfndb[buddy_pfn].buddy_order.load(Ordering::Relaxed);
             let is_free_and_head = (flags & (PF_FREE | PF_BUDDY_HEAD)) == (PF_FREE | PF_BUDDY_HEAD);
@@ -222,6 +244,7 @@ impl Allocator {
             }
         }
         self.freelist[order] = block_addr;
+        self.buddy_free_frames += freed_frames;
     }
 
     fn merge_block(&mut self, block_addr: usize, buddy_addr: usize, order: usize) -> usize {
@@ -249,4 +272,12 @@ impl Allocator {
         // return left addr
         if block_addr < buddy_addr { block_addr } else { buddy_addr }
     }
+}
+
+pub fn frame_meta(addr: usize) -> &'static PageFrame {
+    let pfn = addr / PAGE_SIZE_4K;
+    let base = PFNDB_PTR.load(Ordering::Acquire);
+    let len = PFNDB_LEN.load(Ordering::Relaxed);
+    assert!(!base.is_null() && pfn < len, "frame_meta: bad address {:#X}", addr);
+    unsafe { &*base.add(pfn) }
 }

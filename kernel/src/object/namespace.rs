@@ -22,13 +22,17 @@ use vespertine_common::path::{
 };
 
 use crate::object::fs::directory::Filename;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::mount::follow_mount;
 use crate::object::obj::KernelObject;
-use crate::security::permissions::{
-    FilePermissions, filesystem_rights,
-};
 use crate::process::current_process;
+use crate::security::permissions::{
+    FilePermissions,
+    filesystem_rights,
+};
 
 static NEXT_LOCATION_ID: AtomicUsize = AtomicUsize::new(1);
 
@@ -109,12 +113,12 @@ impl DirLocation {
                 Component::Root => {
                     ancestry.truncate(1);
                     resolved = Resolved::Directory(ancestry[0].clone());
-                }
+                },
                 Component::Current => {
                     if !matches!(resolved, Resolved::Directory(_)) {
                         return Err(InvocationError::InvalidArgument);
                     }
-                }
+                },
                 Component::Parent => {
                     if !matches!(resolved, Resolved::Directory(_)) {
                         // "file/.." is invalid e.g.
@@ -125,7 +129,7 @@ impl DirLocation {
                     }
 
                     resolved = Resolved::Directory(ancestry.last().ok_or(InvocationError::InvalidArgument)?.clone());
-                }
+                },
                 Component::Normal(name) => {
                     if !matches!(resolved, Resolved::Directory(_)) {
                         return Err(InvocationError::InvalidArgument);
@@ -153,7 +157,7 @@ impl DirLocation {
                     } else {
                         resolved = Resolved::Object(child);
                     }
-                }
+                },
             }
         }
 
@@ -173,7 +177,9 @@ impl DirLocation {
         register_result(object, requested_rights)
     }
 
-    async fn lookup(&self, name_ptr: usize, name_len: usize, capability_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn lookup(
+        &self, name_ptr: usize, name_len: usize, capability_rights: AccessRights, ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         let filename = unsafe { Filename::from_buffer(ctx, name_ptr, name_len)? };
         let name = filename.name.as_ref();
 
@@ -200,7 +206,7 @@ impl DirLocation {
                     if child.object_type() == ObjectType::Directory { wrap_child_directory(child, self.arc_clone()) } else { child };
 
                 register_result(result, child_effective_rights)
-            }
+            },
         }
     }
 
@@ -234,7 +240,7 @@ impl KernelObject for DirLocation {
             Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights: requested_rights }) => {
                 let path = copy_path(path_ptr, path_len, ctx)?;
                 self.resolve(start, &path, requested_rights, rights).await
-            }
+            },
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => self.lookup(name, name_len, rights, ctx).await,
             Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => self.create_dir(name, name_len, ctx).await,
             other => self.directory().invoke(other, rights, ctx).await,
@@ -307,13 +313,13 @@ pub async fn resolve_kernel_object(
             Component::Root => {
                 ancestry.truncate(1);
                 resolved = KernelResolved::Directory(ancestry[0].clone());
-            }
+            },
 
             Component::Current => {
                 if !matches!(resolved, KernelResolved::Directory(_)) {
                     return Err(InvocationError::InvalidArgument);
                 }
-            }
+            },
 
             Component::Parent => {
                 if !matches!(resolved, KernelResolved::Directory(_)) {
@@ -325,7 +331,7 @@ pub async fn resolve_kernel_object(
                 }
 
                 resolved = KernelResolved::Directory(ancestry.last().ok_or(InvocationError::InvalidArgument)?.clone());
-            }
+            },
 
             Component::Normal(name) => {
                 if !matches!(resolved, KernelResolved::Directory(_)) {
@@ -346,7 +352,7 @@ pub async fn resolve_kernel_object(
                 } else {
                     resolved = KernelResolved::Object(child);
                 }
-            }
+            },
         }
     }
 

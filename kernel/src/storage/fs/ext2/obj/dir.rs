@@ -2,17 +2,14 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::{ptr, slice, str};
-use core::ptr::copy_nonoverlapping;
+use core::{
+    ptr,
+    slice,
+    str,
+};
 
 use async_trait::async_trait;
-use vespertine_abi::protocol::{
-    AbiDirEntry,
-    DirEntryType,
-    PacketFlags,
-    PacketHeader,
-    VESPER_MAGIC,
-};
+use vespertine_abi::protocol::DirEntryType;
 use vespertine_abi::{
     AccessRights,
     DirectoryOp,
@@ -25,32 +22,39 @@ use vespertine_abi::{
 
 use super::file::Ext2File;
 use crate::klogln;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::encode_file_stat;
+use crate::memory::PhysBuffer;
 use crate::object::fs::directory::{
     FILENAME_LEN_MAX,
     Filename,
+    start_directory_list,
     validate_child_name,
+};
+use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
 };
 use crate::object::obj::{
     KernelDirectory,
     KernelObject,
 };
-use crate::object::vfs::{FileDescription, write_all_to_object};
+use crate::object::vfs::FileDescription;
+use crate::process::current_process;
 use crate::security::permissions::{
     FilePermissions,
-    filesystem_rights
+    filesystem_rights,
 };
-use crate::sync::RwLock;
-use crate::process::current_process;
-use crate::time::get_realtime;
-use crate::memory::PhysBuffer;
-use crate::storage::fs::ext2::{Ext2Error, Ext2FileSystem};
 use crate::storage::fs::ext2::permissions::directory_permissions;
 use crate::storage::fs::ext2::structs::{
     DiskDirHeader,
     DiskInode,
 };
+use crate::storage::fs::ext2::{
+    Ext2Error,
+    Ext2FileSystem,
+};
+use crate::sync::RwLock;
+use crate::time::get_realtime;
 
 #[derive(Debug)]
 pub struct Ext2Directory {
@@ -67,7 +71,9 @@ impl KernelObject for Ext2Directory {
 
     fn as_directory(&self) -> Option<&dyn KernelDirectory> { Some(self) }
 
-    async fn invoke(&self, invocation: Invocation, _calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, _calling_rights: AccessRights, ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
@@ -77,7 +83,7 @@ impl KernelObject for Ext2Directory {
                 let handle = proc.handles.write().insert(object, AccessRights::all());
 
                 Ok(handle.0)
-            }
+            },
             Invocation::File(FileOp::Stat { stat_ptr }) => {
                 let inode = *self.inode_data.read();
 
@@ -103,82 +109,30 @@ impl KernelObject for Ext2Directory {
                 unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
 
                 Ok(0)
-            }
-            Invocation::Directory(DirectoryOp::List { offset: _, sink }) => {
-                let entries = self.list_entries().await?;
-
-                // resolve sink socket
-                let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let sink_obj = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
-
-                crate::executor::Executor::new().spawn(async move {
-                    let mut iter = entries.iter().peekable();
-                    while let Some((name_str, file_type)) = iter.next() {
-                        let mut entry = AbiDirEntry {
-                            entry_type: match *file_type {
-                                2 => DirEntryType::Directory as u8,
-                                1 => DirEntryType::File as u8,
-                                _ => DirEntryType::Object as u8,
-                            },
-                            name_len: core::cmp::min(name_str.len(), 254) as u8,
-                            name: [0u8; 254],
-                        };
-                        let len = entry.name_len as usize;
-                        entry.name[..len].copy_from_slice(&name_str.as_bytes()[..len]);
-
-                        let mut flags = PacketFlags::IS_STREAM;
-                        if iter.peek().is_some() {
-                            flags = flags.insert(PacketFlags::HAS_NEXT);
-                        }
-
-                        let header = PacketHeader {
-                            magic: VESPER_MAGIC,
-                            version: 1,
-                            packet_flags: flags,
-                            packet_type: 1,
-                            payload_len: core::mem::size_of::<AbiDirEntry>() as u32,
-                            reserved: 0,
-                        };
-
-                        let mut buffer = [0u8; core::mem::size_of::<PacketHeader>() + core::mem::size_of::<AbiDirEntry>()];
-                        let header_size = core::mem::size_of::<PacketHeader>();
-                        let entry_size = core::mem::size_of::<AbiDirEntry>();
-                        unsafe {
-                            let header_ptr = &header as *const _ as *const u8;
-                            let entry_ptr = &entry as *const _ as *const u8;
-                            copy_nonoverlapping(header_ptr, buffer.as_mut_ptr(), header_size);
-                            copy_nonoverlapping(entry_ptr, buffer.as_mut_ptr().add(header_size), entry_size);
-                        }
-
-                        if write_all_to_object(sink_obj.as_ref(), AccessRights::WRITE, &buffer).await.is_err() {
-                            break;
-                        }
-                    }
-                });
-
-                Ok(0)
-            }
-
+            },
+            Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
+                start_directory_list(sink, request_id, self.list_entries(offset).await?)
+            },
             Invocation::Directory(DirectoryOp::Link { .. }) => Err(InvocationError::UnsupportedOperation),
 
             Invocation::Directory(DirectoryOp::Unlink { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 KernelDirectory::unlink_child(self, &filename.name).await?;
                 Ok(0)
-            }
+            },
             Invocation::Directory(DirectoryOp::CreateFile { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let owner = current_process().ok_or(InvocationError::InvalidHandle)?.credentials.user();
                 let object = KernelDirectory::create_child_file(self, &filename.name, owner).await?;
                 register_created_object(object)
-            }
+            },
 
             Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let owner = current_process().ok_or(InvocationError::InvalidHandle)?.credentials.user();
                 let object = KernelDirectory::create_child_dir(self, &filename.name, owner).await?;
                 register_created_object(object)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
@@ -198,8 +152,7 @@ impl KernelDirectory for Ext2Directory {
 
         let _namespace = self.fs.namespace_lock.lock().await;
         let parent = *self.inode_data.read();
-        let child_inode_id = self.fs.lookup_in_dir(&parent, name).await?
-            .ok_or(InvocationError::PathNotFound)?;
+        let child_inode_id = self.fs.lookup_in_dir(&parent, name).await?.ok_or(InvocationError::PathNotFound)?;
 
         if let Some(file) = Ext2File::active(&self.fs, child_inode_id) {
             return Ok(Arc::new(FileDescription::new(file)));
@@ -242,8 +195,7 @@ impl KernelDirectory for Ext2Directory {
 
         let _namespace = self.fs.namespace_lock.lock().await;
         let parent = *self.inode_data.read();
-        let inode_num = self.fs.lookup_in_dir(&parent, name).await?
-            .ok_or(InvocationError::PathNotFound)?;
+        let inode_num = self.fs.lookup_in_dir(&parent, name).await?.ok_or(InvocationError::PathNotFound)?;
 
         let file = if let Some(file) = Ext2File::active(&self.fs, inode_num) {
             file
@@ -351,7 +303,7 @@ impl KernelDirectory for Ext2Directory {
                     klogln!("[EXT2] could not release inode {} after block allocation failed: {:?}", new_inode_num, cleanup_error);
                 }
                 return Err(error.into());
-            }
+            },
         };
 
         let bytes = unsafe { slice::from_raw_parts_mut(buffer.virt() as *mut u8, block_size) };
@@ -422,35 +374,41 @@ impl Ext2Directory {
         bytes[HEADER_SIZE..HEADER_SIZE + name.len()].copy_from_slice(name);
     }
 
-    async fn list_entries(&self) -> Result<Vec<(String, u8)>, Ext2Error> {
+    async fn list_entries(&self, mut offset: usize) -> Result<Vec<(String, DirEntryType)>, Ext2Error> {
         let _namespace = self.fs.namespace_lock.lock().await;
         let inode = *self.inode_data.read();
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
         let mut entries = Vec::new();
-        self.fs.walk_directory::<()>(&inode, &buffer, |record| {
-            if record.header.inode != 0 {
-                if let Ok(name) = str::from_utf8(record.name) {
-                    if !matches!(name, "" | "." | "..") {
-                        entries.try_reserve(1).map_err(|_| Ext2Error::OutOfMemory)?;
-                        let mut owned = String::new();
-                        owned.try_reserve_exact(name.len()).map_err(|_| Ext2Error::OutOfMemory)?;
-                        owned.push_str(name);
-                        entries.push((owned, record.header.file_type));
+        self.fs
+            .walk_directory::<()>(&inode, &buffer, |record| {
+                if record.header.inode != 0 {
+                    if let Ok(name) = str::from_utf8(record.name) {
+                        if !matches!(name, "" | "." | "..") {
+                            if offset != 0 {
+                                offset -= 1;
+                                return Ok(None);
+                            }
+                            entries.try_reserve(1).map_err(|_| Ext2Error::OutOfMemory)?;
+                            let mut owned = String::new();
+                            owned.try_reserve_exact(name.len()).map_err(|_| Ext2Error::OutOfMemory)?;
+                            owned.push_str(name);
+                            let kind = match record.header.file_type {
+                                1 => DirEntryType::File,
+                                2 => DirEntryType::Directory,
+                                _ => DirEntryType::Object,
+                            };
+                            entries.push((owned, kind));
+                        }
                     }
                 }
-            }
-            Ok(None)
-        }).await?;
+                Ok(None)
+            })
+            .await?;
         Ok(entries)
     }
 
     async fn publish_child(
-        &self,
-        parent: &DiskInode,
-        name: &str,
-        inode_num: u32,
-        mut inode: DiskInode,
-        contents: Option<(u32, &PhysBuffer)>,
+        &self, parent: &DiskInode, name: &str, inode_num: u32, mut inode: DiskInode, contents: Option<(u32, &PhysBuffer)>,
     ) -> Result<(), InvocationError> {
         let file_type = if contents.is_some() { 2 } else { 1 };
         let result = async {
@@ -459,7 +417,8 @@ impl Ext2Directory {
             }
             self.fs.write_inode(inode_num, &inode).await?;
             self.add_dir_entry(parent, name, inode_num, file_type).await
-        }.await;
+        }
+        .await;
 
         if result.is_err() {
             inode.links_count = 0;
@@ -468,24 +427,21 @@ impl Ext2Directory {
         result
     }
 
-    async fn add_dir_entry(
-        &self, parent: &DiskInode, name: &str, child_inode_num: u32, file_type: u8,
-    ) -> Result<(), InvocationError> {
+    async fn add_dir_entry(&self, parent: &DiskInode, name: &str, child_inode_num: u32, file_type: u8) -> Result<(), InvocationError> {
         const HEADER_SIZE: usize = size_of::<DiskDirHeader>();
         let name = name.as_bytes();
         let needed = (HEADER_SIZE + name.len()).next_multiple_of(4);
         let block_size = self.fs.metadata_block_size()? as usize;
         let buffer = PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?;
 
-        let slot = self.fs.walk_directory(parent, &buffer, |record| {
-            let used = if record.header.inode == 0 {
-                0
-            } else {
-                (HEADER_SIZE + record.name.len()).next_multiple_of(4)
-            };
-            let length = record.header.record_length as usize;
-            Ok((length - used >= needed).then_some((record.offset, used, length)))
-        }).await?;
+        let slot = self
+            .fs
+            .walk_directory(parent, &buffer, |record| {
+                let used = if record.header.inode == 0 { 0 } else { (HEADER_SIZE + record.name.len()).next_multiple_of(4) };
+                let length = record.header.record_length as usize;
+                Ok((length - used >= needed).then_some((record.offset, used, length)))
+            })
+            .await?;
 
         let bytes = unsafe { slice::from_raw_parts_mut(buffer.virt() as *mut u8, block_size) };
         if let Some((block, (offset, used, length))) = slot {
@@ -495,9 +451,11 @@ impl Ext2Directory {
             }
             self.write_record(&mut bytes[offset + used..offset + length], child_inode_num, file_type, name);
             if file_type == 2 {
-                self.fs.write_inode_with_blocks(self.inode_num, parent, &[block], |_, cached| {
-                    cached.copy_from_slice(bytes);
-                }).await?;
+                self.fs
+                    .write_inode_with_blocks(self.inode_num, parent, &[block], |_, cached| {
+                        cached.copy_from_slice(bytes);
+                    })
+                    .await?;
                 *self.inode_data.write() = *parent;
             } else {
                 self.fs.write_metadata_block(block, &buffer).await?;
@@ -515,11 +473,17 @@ impl Ext2Directory {
         let inode = *self.inode_data.read();
         self.fs.check_directory_writable(&inode)?;
         let buffer = PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?;
-        let (block, (offset, previous, length)) = self.fs.walk_directory(&inode, &buffer, |record| {
-            Ok((record.header.inode != 0 && record.name == name.as_bytes()).then_some((
-                record.offset, record.previous_offset, record.header.record_length,
-            )))
-        }).await?.ok_or(InvocationError::PathNotFound)?;
+        let (block, (offset, previous, length)) = self
+            .fs
+            .walk_directory(&inode, &buffer, |record| {
+                Ok((record.header.inode != 0 && record.name == name.as_bytes()).then_some((
+                    record.offset,
+                    record.previous_offset,
+                    record.header.record_length,
+                )))
+            })
+            .await?
+            .ok_or(InvocationError::PathNotFound)?;
 
         unsafe {
             let base = buffer.virt() as *mut u8;

@@ -1,10 +1,27 @@
-use alloc::{sync::Arc, vec::Vec};
-use vespertine_abi::{Signal, app::termios::{ISIG, Termios}};
-use vrt::{mutex::Mutex, println, thread};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+
+use vespertine_abi::Signal;
+use vespertine_abi::app::termios::{
+    ISIG,
+    Termios,
+};
+use vrt::mutex::Mutex;
+use vrt::{
+    println,
+    thread,
+};
+use vstd::notifications::Notifications;
+use vstd::term::{
+    enable_signals,
+    get_terminfo,
+    set_terminfo,
+};
+use vstd::{
+    Error,
+    Process,
+};
 use vsys::sys_wait;
-use vstd::{Error, Process, notifications::Notifications, term::{enable_signals, get_terminfo, set_terminfo}};
-
-
 
 #[derive(Clone)]
 pub struct Foreground {
@@ -14,17 +31,15 @@ pub struct Foreground {
 
 impl Foreground {
     pub fn start() -> Result<Self, Error> {
-        let foreground = Self {
-            inbox: Arc::new(Notifications::claim()?),
-            targets: Arc::new(Mutex::new(Vec::new())),
-        };
+        let foreground = Self { inbox: Arc::new(Notifications::claim()?), targets: Arc::new(Mutex::new(Vec::new())) };
 
         let worker = foreground.clone();
         thread::spawn(move || {
             if let Err(e) = worker.forward_interrupts() {
                 println!("dusk: interrupt worker stopped: {e}");
             }
-        })?.detach();
+        })?
+        .detach();
 
         Ok(foreground)
     }
@@ -35,7 +50,9 @@ impl Foreground {
 
             let targets = {
                 let targets = self.targets.lock();
-                if self.inbox.try_take()?.is_none() { continue };
+                if self.inbox.try_take()?.is_none() {
+                    continue;
+                };
                 targets.clone()
             };
 

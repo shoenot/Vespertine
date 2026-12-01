@@ -1,21 +1,33 @@
-use vespertine_abi::{AccessRights, HandleID, Invocation, Signal, WaitItem, WaitOp};
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+    Invocation,
+    Signal,
+    WaitItem,
+    WaitOp,
+};
 use vrt::thread;
-use vstd::{Error, Read, Write, clock::Time, env, socket::Socket};
-use vsys::{SysError, sys_invoke, sys_write_bytes};
+use vstd::clock::Time;
+use vstd::socket::Socket;
+use vstd::{
+    Error,
+    Read,
+    Write,
+    env,
+};
+use vsys::{
+    SysError,
+    sys_invoke,
+    sys_write_bytes,
+};
 
 const MS: usize = 1_000_000;
 const READABLE: Signal = Signal::READABLE;
 
-fn readable(handle: HandleID) -> WaitItem {
-    WaitItem { handle, signal: READABLE, pending: Signal(0) }
-}
+fn readable(handle: HandleID) -> WaitItem { WaitItem { handle, signal: READABLE, pending: Signal(0) } }
 
 fn wait(items: &mut [WaitItem], timeout_ns: usize) -> Result<usize, SysError> {
-    let op = Invocation::Wait(WaitOp::ManyTimed {
-        items_ptr: items.as_mut_ptr() as usize,
-        count: items.len(),
-        timeout_ns,
-    });
+    let op = Invocation::Wait(WaitOp::ManyTimed { items_ptr: items.as_mut_ptr() as usize, count: items.len(), timeout_ns });
     sys_invoke(env::self_handle(), &op)
 }
 
@@ -67,17 +79,11 @@ pub fn timed_wait_test() -> Result<(), Error> {
 
 fn write_only_readiness() -> Result<(), Error> {
     let (reader, writer) = Socket::new_pair()?;
-    let restricted = vstd::proc::push_handle(
-        env::self_handle(), writer.handle(), AccessRights::WRITE,
-    )?;
+    let restricted = vstd::proc::push_handle(env::self_handle(), writer.handle(), AccessRights::WRITE)?;
     let writer = Socket::from_handle(restricted);
     writer.set_nonblocking(true)?;
 
-    let mut items = [WaitItem {
-        handle: writer.handle(),
-        signal: Signal::WRITABLE | Signal::PEER_CLOSED,
-        pending: Signal(0),
-    }];
+    let mut items = [WaitItem { handle: writer.handle(), signal: Signal::WRITABLE | Signal::PEER_CLOSED, pending: Signal(0) }];
 
     assert_eq!(wait(&mut items, 0)?, 1);
     assert_eq!(items[0].pending, Signal::WRITABLE);
@@ -89,7 +95,7 @@ fn write_only_readiness() -> Result<(), Error> {
     let chunk = [0u8; 1024];
     loop {
         match sys_write_bytes(writer.handle(), &chunk) {
-            Ok(1..) => {}
+            Ok(1..) => {},
             Err(SysError::WouldBlock) => break,
             result => panic!("unexpected result while filling socket: {result:?}"),
         }
@@ -104,9 +110,6 @@ fn write_only_readiness() -> Result<(), Error> {
     drop(reader);
     assert_eq!(wait(&mut items, 0)?, 1);
     assert_eq!(items[0].pending, Signal::PEER_CLOSED);
-    assert_eq!(
-        sys_write_bytes(writer.handle(), b"x"),
-        Err(SysError::UnsupportedOperation),
-    );
+    assert_eq!(sys_write_bytes(writer.handle(), b"x"), Err(SysError::UnsupportedOperation),);
     Ok(())
 }

@@ -1,15 +1,27 @@
-use alloc::collections::{BTreeMap, VecDeque};
+use alloc::collections::{
+    BTreeMap,
+    VecDeque,
+};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
 
+use super::Ext2FileSystem;
+use super::structs::{
+    DiskGroupDesc,
+    DiskInode,
+    DiskSuperblock,
+};
 use crate::executor::async_mutex::AsyncMutex;
 use crate::memory::PhysBuffer;
-use crate::storage::blockdev::{AsyncBlockDevice, BlockCache};
-use crate::sync::{Mutex, IrqTicketLock};
-
-use super::Ext2FileSystem;
-use super::structs::{DiskGroupDesc, DiskInode, DiskSuperblock};
+use crate::storage::blockdev::{
+    AsyncBlockDevice,
+    BlockCache,
+};
+use crate::sync::{
+    IrqTicketLock,
+    Mutex,
+};
 
 const SECTOR_SIZE: u32 = 512;
 const FIRST_DYNAMIC_INODE: u32 = 11;
@@ -66,9 +78,7 @@ impl MountGeometry {
         }
 
         let blocks_count = sb.blocks_count;
-        if blocks_count <= first_data_block
-            || u64::from(blocks_count) * u64::from(block_size / SECTOR_SIZE) > partition_sectors
-        {
+        if blocks_count <= first_data_block || u64::from(blocks_count) * u64::from(block_size / SECTOR_SIZE) > partition_sectors {
             return Err(InvalidSuperblock("block count outside the partition"));
         }
         let blocks_per_group = sb.blocks_per_group;
@@ -109,15 +119,10 @@ impl MountGeometry {
 
         let groups = (blocks_count - first_data_block).div_ceil(blocks_per_group);
         let inodes_count = sb.inodes_count;
-        if groups.checked_mul(inodes_per_group) != Some(inodes_count)
-            || first_inode < FIRST_DYNAMIC_INODE
-            || first_inode > inodes_count
-        {
+        if groups.checked_mul(inodes_per_group) != Some(inodes_count) || first_inode < FIRST_DYNAMIC_INODE || first_inode > inodes_count {
             return Err(InvalidSuperblock("invalid inode count or first usable inode"));
         }
-        if sb.free_blocks_count > blocks_count - first_data_block
-            || sb.r_blocks_count > blocks_count
-            || sb.free_inodes_count > inodes_count
+        if sb.free_blocks_count > blocks_count - first_data_block || sb.r_blocks_count > blocks_count || sb.free_inodes_count > inodes_count
         {
             return Err(InvalidSuperblock("invalid allocation counts"));
         }
@@ -125,22 +130,25 @@ impl MountGeometry {
         let descriptors_per_block = block_size / size_of::<DiskGroupDesc>() as u32;
         let descriptor_blocks = groups.div_ceil(descriptors_per_block);
         let inode_table_blocks = inodes_per_group / inodes_per_block;
-        let reserved_gdt_blocks = if compat & COMPAT_RESIZE_INODE != 0 {
-            u32::from(sb.reserved_gdt_blocks)
-        } else {
-            0
-        };
+        let reserved_gdt_blocks = if compat & COMPAT_RESIZE_INODE != 0 { u32::from(sb.reserved_gdt_blocks) } else { 0 };
         let group_zero_size = blocks_per_group.min(blocks_count - first_data_block);
-        if u64::from(descriptor_blocks) + u64::from(inode_table_blocks) + u64::from(reserved_gdt_blocks) + 3
-            > u64::from(group_zero_size)
-        {
+        if u64::from(descriptor_blocks) + u64::from(inode_table_blocks) + u64::from(reserved_gdt_blocks) + 3 > u64::from(group_zero_size) {
             return Err(InvalidSuperblock("metadata does not fit in the first group"));
         }
 
         Ok(Self {
-            block_size, blocks_count, blocks_per_group, first_data_block,
-            inodes_count, inodes_per_group, inode_size, first_inode, groups,
-            descriptor_blocks, inode_table_blocks, reserved_gdt_blocks,
+            block_size,
+            blocks_count,
+            blocks_per_group,
+            first_data_block,
+            inodes_count,
+            inodes_per_group,
+            inode_size,
+            first_inode,
+            groups,
+            descriptor_blocks,
+            inode_table_blocks,
+            reserved_gdt_blocks,
             sparse_super: ro_compat & RO_COMPAT_SPARSE_SUPER != 0,
             directory_file_types: incompat & INCOMPAT_FILETYPE != 0,
         })
@@ -151,25 +159,25 @@ impl MountGeometry {
         let start = self.first_data_block + group * self.blocks_per_group;
         let count = self.blocks_per_group.min(self.blocks_count - start);
         let end = start + count;
-        let has_superblock = !self.sparse_super || group <= 1
-            || [3, 5, 7].into_iter().any(|base| is_power_of(group, base));
+        let has_superblock = !self.sparse_super || group <= 1 || [3, 5, 7].into_iter().any(|base| is_power_of(group, base));
         let reserved = if has_superblock { 1 + self.descriptor_blocks + self.reserved_gdt_blocks } else { 0 };
         let first = start.checked_add(reserved).ok_or(Ext2MountError::InvalidGroupDescriptor(group))?;
 
         let block_bitmap = descriptor.block_bitmap;
         let inode_bitmap = descriptor.inode_bitmap;
         let inode_table = descriptor.inode_table;
-        let table_end = inode_table.checked_add(self.inode_table_blocks)
-            .ok_or(Ext2MountError::InvalidGroupDescriptor(group))?;
+        let table_end = inode_table.checked_add(self.inode_table_blocks).ok_or(Ext2MountError::InvalidGroupDescriptor(group))?;
         let table = inode_table..table_end;
-        if !(first..end).contains(&block_bitmap)
-            || !(first..end).contains(&inode_bitmap)
-            || inode_table < first || table_end > end
-            || block_bitmap == inode_bitmap
-            || table.contains(&block_bitmap) || table.contains(&inode_bitmap)
-            || u32::from(descriptor.free_blocks_count) > count
-            || u32::from(descriptor.free_inodes_count) > self.inodes_per_group
-            || u32::from(descriptor.used_dirs_count) > self.inodes_per_group - u32::from(descriptor.free_inodes_count)
+        if !(first..end).contains(&block_bitmap) ||
+            !(first..end).contains(&inode_bitmap) ||
+            inode_table < first ||
+            table_end > end ||
+            block_bitmap == inode_bitmap ||
+            table.contains(&block_bitmap) ||
+            table.contains(&inode_bitmap) ||
+            u32::from(descriptor.free_blocks_count) > count ||
+            u32::from(descriptor.free_inodes_count) > self.inodes_per_group ||
+            u32::from(descriptor.used_dirs_count) > self.inodes_per_group - u32::from(descriptor.free_inodes_count)
         {
             return Err(error);
         }
@@ -185,17 +193,17 @@ fn is_power_of(mut group: u32, base: u32) -> bool {
 }
 
 impl Ext2FileSystem {
-    pub(super) async fn mount(
-        partition: Arc<dyn AsyncBlockDevice>,
-        partition_sectors: u64,
-    ) -> Result<Self, Ext2MountError> {
+    pub(super) async fn mount(partition: Arc<dyn AsyncBlockDevice>, partition_sectors: u64) -> Result<Self, Ext2MountError> {
         if partition.sector_size() != SECTOR_SIZE as usize || partition_sectors < 4 {
             return Err(Ext2MountError::InvalidSuperblock("unsupported partition geometry"));
         }
 
         let buffer = PhysBuffer::new().ok_or(Ext2MountError::OutOfMemory)?;
-        partition.read_sectors(2, 2, buffer.phys() as u64).map_err(|_| Ext2MountError::BlockRead)?
-            .await.map_err(|_| Ext2MountError::BlockRead)?;
+        partition
+            .read_sectors(2, 2, buffer.phys() as u64)
+            .map_err(|_| Ext2MountError::BlockRead)?
+            .await
+            .map_err(|_| Ext2MountError::BlockRead)?;
         let geometry = {
             let sb = unsafe { &*(buffer.virt() as *const DiskSuperblock) };
             MountGeometry::validate(sb, partition_sectors)?
@@ -210,9 +218,11 @@ impl Ext2FileSystem {
         // Read only the blocks containing descriptors, reusing the same physical buffer.
         for block in descriptor_start..descriptor_start + geometry.descriptor_blocks {
             let sector = u64::from(block) * u64::from(sectors_per_block);
-            partition.read_sectors(sector, sectors_per_block, buffer.phys() as u64)
+            partition
+                .read_sectors(sector, sectors_per_block, buffer.phys() as u64)
                 .map_err(|_| Ext2MountError::BlockRead)?
-                .await.map_err(|_| Ext2MountError::BlockRead)?;
+                .await
+                .map_err(|_| Ext2MountError::BlockRead)?;
 
             let count = (geometry.groups as usize - descriptors.len()).min(descriptors_per_block);
             for index in 0..count {

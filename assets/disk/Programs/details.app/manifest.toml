@@ -4,7 +4,3 @@ id = "core.vespertine.details"
 
 [entrypoints.main]
 binary = "details"
-input = "typed"
-modes = ["typed"]
-default = "typed"
-

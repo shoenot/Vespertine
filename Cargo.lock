@@ -147,6 +147,7 @@ dependencies = [
  "simple-psf",
  "vespertine-abi",
  "vespertine-common",
+ "vespertine-packet",
  "vk-hal",
 ]
 
@@ -156,6 +157,8 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
+ "vespertine-io",
+ "vespertine-packet",
  "vespertine-sys",
 ]
 
@@ -509,6 +512,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "vespertine-io"
+version = "0.1.0"
+
+[[package]]
 name = "vespertine-liner"
 version = "0.1.0"
 dependencies = [
@@ -517,6 +524,14 @@ dependencies = [
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
+]
+
+[[package]]
+name = "vespertine-packet"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-io",
 ]
 
 [[package]]
@@ -534,6 +549,8 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
+ "vespertine-io",
+ "vespertine-packet",
  "vespertine-rt",
  "vespertine-sys",
 ]

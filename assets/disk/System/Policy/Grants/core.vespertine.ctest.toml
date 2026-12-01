@@ -1,0 +1,6 @@
+[application]
+id = "core.vespertine.ctest"
+bundle = "ctest"
+
+[grants]
+capabilities = ["runtime-libc"]

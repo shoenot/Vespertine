@@ -1,14 +1,31 @@
-use core::{future::poll_fn, sync::atomic::{AtomicBool, Ordering}, task::{Poll, Waker}};
+use alloc::collections::btree_map::BTreeMap;
+use alloc::collections::vec_deque::VecDeque;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::future::poll_fn;
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+use core::task::{
+    Poll,
+    Waker,
+};
 
-use alloc::{collections::{btree_map::BTreeMap, vec_deque::VecDeque}, sync::Arc, vec::Vec};
-use hal::usercopy::{copy_from_user, load_user_u32_nofault};
+use hal::usercopy::{
+    copy_from_user,
+    load_user_u32_nofault,
+};
 
-use crate::{executor::waiter::wake_all, memory::vmm::USER_SPACE_LIMIT, object::invoke::InvocationError, sync::IrqTicketLock};
+use crate::executor::waiter::wake_all;
+use crate::memory::vmm::USER_SPACE_LIMIT;
+use crate::object::invoke::InvocationError;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 struct Entry {
     selected: Arc<AtomicBool>,
-    waker: Waker, 
+    waker: Waker,
 }
 
 #[derive(Debug)]
@@ -18,46 +35,43 @@ pub struct FutexTable {
 
 struct Wait<'a> {
     table: &'a FutexTable,
-    addr: usize, 
+    addr: usize,
     selected: Arc<AtomicBool>,
     queued: bool,
 }
 
 impl FutexTable {
-    pub fn new() -> Self {
-        Self { queues: IrqTicketLock::new(BTreeMap::new()) }
-    }
+    pub fn new() -> Self { Self { queues: IrqTicketLock::new(BTreeMap::new()) } }
 
     pub async fn wait(&self, addr: usize, expected: u32) -> Result<(), InvocationError> {
         validate_addr(addr)?;
 
-        let mut wait = Wait {
-            table: self,
-            addr,
-            selected: Arc::new(AtomicBool::new(false)),
-            queued: false,
-        };
+        let mut wait = Wait { table: self, addr, selected: Arc::new(AtomicBool::new(false)), queued: false };
 
         poll_fn(|cx| {
             if wait.queued {
                 let mut queues = self.queues.lock();
 
-                if wait.selected.load(Ordering::Acquire) { return Poll::Ready(Ok(())) };
+                if wait.selected.load(Ordering::Acquire) {
+                    return Poll::Ready(Ok(()));
+                };
 
-                let entry = queues.get_mut(&addr).unwrap().iter_mut()
+                let entry = queues
+                    .get_mut(&addr)
+                    .unwrap()
+                    .iter_mut()
                     .find(|entry| Arc::ptr_eq(&entry.selected, &wait.selected))
                     .expect("unselected futex waiter missing from its queue");
                 entry.waker.clone_from(cx.waker());
-                return Poll::Pending
+                return Poll::Pending;
             }
 
             let mut queues = self.queues.lock();
             if let Some(value) = load_user_u32_nofault(addr) {
-                if value != expected { return Poll::Ready(Ok(())) };
-                queues.entry(addr).or_default().push_back(Entry { 
-                    selected: Arc::clone(&wait.selected), 
-                    waker: cx.waker().clone(), 
-                });
+                if value != expected {
+                    return Poll::Ready(Ok(()));
+                };
+                queues.entry(addr).or_default().push_back(Entry { selected: Arc::clone(&wait.selected), waker: cx.waker().clone() });
                 wait.queued = true;
                 return Poll::Pending;
             }
@@ -72,7 +86,8 @@ impl FutexTable {
 
             cx.waker().wake_by_ref();
             Poll::Pending
-        }).await
+        })
+        .await
     }
 
     pub fn wake(&self, addr: usize, count: usize) -> Result<(), InvocationError> {
@@ -103,7 +118,9 @@ impl FutexTable {
 
 impl Drop for Wait<'_> {
     fn drop(&mut self) {
-        if !self.queued || self.selected.load(Ordering::Acquire) { return };
+        if !self.queued || self.selected.load(Ordering::Acquire) {
+            return;
+        };
 
         let mut queues = self.table.queues.lock();
         if let Some(queue) = queues.get_mut(&self.addr) {

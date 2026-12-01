@@ -3,11 +3,6 @@ use alloc::collections::btree_map::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use alloc::vec;
-use hal::cpu::set_user_thread_pointer;
-use hal::usercopy::USER_SPACE_LIMIT;
-use hal::context::user_thread_entry_stack_pointer;
-use vespertine_common::slab::PAGE_SIZE_4K;
 use core::future::Future;
 use core::pin::Pin;
 use core::sync::atomic::{
@@ -21,51 +16,83 @@ use core::task::{
 };
 
 use async_trait::async_trait;
+use hal::context::user_thread_entry_stack_pointer;
+use hal::cpu::set_user_thread_pointer;
+use hal::usercopy::USER_SPACE_LIMIT;
 use vespertine_abi::op::ProcOp;
 use vespertine_abi::{
-    AccessRights, HandleID, Invocation, ProcInfo, ProcSignal, ProcState, ProcTermReason, Signal, WaitItem, WaitOp,
+    AccessRights,
+    HandleID,
+    Invocation,
+    ProcInfo,
+    ProcSignal,
+    ProcState,
+    ProcTermReason,
+    Signal,
+    WaitItem,
+    WaitOp,
 };
-use crate::executor::async_sleep::{AsyncSleep, sleep_async_ns};
-use crate::memory::vmo::{AnonymousVmo, PagedBackingStore};
-use crate::object::mempool::MemPool;
-use crate::process::notifications::{NotificationClaim, NotificationReceiver};
-use crate::sync::IrqTicketLock;
+use vespertine_common::slab::PAGE_SIZE_4K;
 
+use super::current_process;
+use crate::cpu::current_core_mut;
+use crate::executor::async_sleep::{
+    AsyncSleep,
+    sleep_async_ns,
+};
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,
     wake_all,
 };
-use crate::cpu::current_core_mut;
-use crate::object::handle::HandleTable;
-use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::invoke::output::encode_proc_info;
-use crate::process::thread_object::ThreadObject;
-use crate::object::obj::{
-    KernelObject,
-    ObjectWaitFuture,
-    matching_signals,
-};
-use crate::security::credentials::Credentials;
-use crate::sync::RwLock;
-use crate::sched::dispatch::{
-    create_user_tcb, enqueue_new_user_thread, request_thread_termination, reschedule_thread_core, spawn_user_thread, start_thread
-};
-use crate::sched::priority::ThreadPriority;
-use crate::sched::wait::WaitQueue;
-use crate::sched::{
-    Thread, ThreadPin, ThreadState,
-};
-use crate::syscall::futex::FutexTable;
-use super::current_process;
 use crate::memory::vmm::{
-    ManagedUserStack, VirtMemManager, VmAccounting, VmError, VmOptions, VmPermissions, VmaBacking
+    VirtMemManager,
+    VmAccounting,
+    VmError,
+    VmPermissions,
+};
+use crate::memory::vmo::{
+    AnonymousVmo,
+    PagedBackingStore,
 };
 use crate::memory::{
     ALLOCATOR,
     kernel_heap_allocated,
 };
+use crate::object::handle::HandleTable;
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::output::encode_proc_info;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::mempool::MemPool;
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+    matching_signals,
+};
+use crate::process::notifications::{
+    NotificationClaim,
+    NotificationReceiver,
+};
+use crate::process::thread_object::ThreadObject;
+use crate::sched::dispatch::{
+    create_user_tcb,
+    enqueue_new_user_thread,
+    request_thread_termination,
+};
+use crate::sched::priority::ThreadPriority;
+use crate::sched::{
+    Thread,
+    ThreadPin,
+};
+use crate::security::credentials::Credentials;
+use crate::sync::{
+    IrqTicketLock,
+    RwLock,
+};
+use crate::syscall::futex::FutexTable;
 
 pub const DEFAULT_PROCESS_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 pub const DEFAULT_PROCESS_MEMORY_MAXIMUM: usize = 1024 * 1024 * 1024;
@@ -168,8 +195,12 @@ impl Drop for WaitManyFuture<'_> {
 }
 
 impl<'a> WaitManyFuture<'a> {
-    unsafe fn new(owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout_ns: Option<usize>) -> Result<Self, InvocationError> {
-        if count > 64 || (count == 0 && timeout_ns.is_none()) { return Err(InvocationError::InvalidArgument) };
+    unsafe fn new(
+        owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout_ns: Option<usize>,
+    ) -> Result<Self, InvocationError> {
+        if count > 64 || (count == 0 && timeout_ns.is_none()) {
+            return Err(InvocationError::InvalidArgument);
+        };
         let len = count * WAIT_ITEM_LEN;
         let mut bytes = Vec::new();
         bytes.try_reserve_exact(len).map_err(|_| InvocationError::OutOfMemory)?;
@@ -188,12 +219,17 @@ impl<'a> WaitManyFuture<'a> {
                     return Err(InvocationError::InvalidArgument);
                 }
                 let mut required = AccessRights(0);
-                if signal.contains(Signal::WRITABLE) { required = required.insert(AccessRights::WRITE) };
+                if signal.contains(Signal::WRITABLE) {
+                    required = required.insert(AccessRights::WRITE)
+                };
                 if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED) || signal.bits() == 0 {
                     required = required.insert(AccessRights::READ);
                 }
                 let entry = table.resolve_entry(handle, required)?;
-                if signal.contains(Signal::PEER_CLOSED) && !entry.rights.contains(AccessRights::READ) && ! entry.rights.contains(AccessRights::WRITE) {
+                if signal.contains(Signal::PEER_CLOSED) &&
+                    !entry.rights.contains(AccessRights::READ) &&
+                    !entry.rights.contains(AccessRights::WRITE)
+                {
                     return Err(InvocationError::AccessDenied);
                 }
                 objects.push((signal, Arc::clone(&entry.object)));
@@ -205,8 +241,7 @@ impl<'a> WaitManyFuture<'a> {
 
     fn refresh_pending(&mut self) -> usize {
         let mut ready = 0;
-        for (item, (signal, object)) in self.bytes.chunks_exact_mut(WAIT_ITEM_LEN).zip(&self.objects)
-        {
+        for (item, (signal, object)) in self.bytes.chunks_exact_mut(WAIT_ITEM_LEN).zip(&self.objects) {
             let pending = matching_signals(object.current_signals(), *signal);
             item[12..16].copy_from_slice(&pending.bits().to_le_bytes());
             ready += usize::from(pending.bits() != 0);
@@ -227,7 +262,9 @@ impl Future for WaitManyFuture<'_> {
         let this = self.get_mut();
 
         let ready = this.refresh_pending();
-        if ready != 0 { return Poll::Ready(this.finish(ready)) };
+        if ready != 0 {
+            return Poll::Ready(this.finish(ready));
+        };
 
         if let Some(timeout) = this.timeout.as_mut() {
             if Pin::new(timeout).poll(cx).is_ready() {
@@ -252,27 +289,16 @@ impl Future for WaitManyFuture<'_> {
 
 impl ProcessControlBlock {
     pub fn new_unregistered(mut init_table: HandleTable, name: String, credentials: Credentials) -> Result<Process, VmError> {
-        let default_pool = Arc::new(MemPool::new_expandable(
-            DEFAULT_PROCESS_MEMORY_LIMIT,
-            DEFAULT_PROCESS_MEMORY_MAXIMUM,
-            None,
-        ));
+        let default_pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
 
-        init_table.insert_at(
-            HandleID(4),
-            default_pool.clone(),
-            AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE,
-        );
+        init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
 
         let vmm = VirtMemManager::try_new(&ALLOCATOR)?;
         let memory = vmm.accounting();
         let root_addr = vmm.address_space_root();
 
-        let lifecycle = IrqTicketLock::new(LifecycleState {
-            phase: ProcLifecycle::Running,
-            initial_thread: None,
-            notification_claim: None,
-        });
+        let lifecycle =
+            IrqTicketLock::new(LifecycleState { phase: ProcLifecycle::Running, initial_thread: None, notification_claim: None });
 
         Ok(Arc::new(Self {
             proc_id: get_new_pid(),
@@ -297,15 +323,16 @@ impl ProcessControlBlock {
     }
 
     pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
-        let proc = Self::new_unregistered(init_table, name, credentials)
-            .expect("cannot create kernel process address space");
+        let proc = Self::new_unregistered(init_table, name, credentials).expect("cannot create kernel process address space");
         register_process(&proc);
         proc
     }
 
     fn require_self(&self) -> Result<Process, InvocationError> {
         let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-        if !core::ptr::eq(self, Arc::as_ptr(caller)) { return Err(InvocationError::AccessDenied) };
+        if !core::ptr::eq(self, Arc::as_ptr(caller)) {
+            return Err(InvocationError::AccessDenied);
+        };
         Ok(Arc::clone(caller))
     }
 
@@ -317,9 +344,10 @@ impl ProcessControlBlock {
             ProcLifecycle::Terminated(t) => (ProcState::Terminated, t.reason, t.code, t.detail),
         };
 
-        let memory_usage = if self.proc_id == 0 { kernel_heap_allocated() } else { 
-            self.vmm.read().as_ref()
-                .map_or(0, |vmm| vmm.accounting().snapshot().resident_bytes)
+        let memory_usage = if self.proc_id == 0 {
+            kernel_heap_allocated()
+        } else {
+            self.vmm.read().as_ref().map_or(0, |vmm| vmm.accounting().snapshot().resident_bytes)
         };
 
         let mut info = ProcInfo::zeroed();
@@ -348,7 +376,7 @@ impl ProcessControlBlock {
 
         let mut handles = self.handles.write();
         let mut lifecycle = self.lifecycle.lock();
-        
+
         if lifecycle.phase != ProcLifecycle::Running || lifecycle.notification_claim.is_some() {
             return Err(InvocationError::InvalidArgument);
         }
@@ -395,7 +423,9 @@ impl ProcessControlBlock {
 
     fn deliver_interrupt(&self, sender_pid: usize) {
         let mut lifecycle = self.lifecycle.lock();
-        if lifecycle.phase != ProcLifecycle::Running { return };
+        if lifecycle.phase != ProcLifecycle::Running {
+            return;
+        };
 
         if let Some(claim) = &lifecycle.notification_claim {
             let wakers = claim.receiver.post(sender_pid);
@@ -405,10 +435,7 @@ impl ProcessControlBlock {
         }
 
         // default action if interrupt not handled
-        let reason = ProcTermination::signal_unhandled_interrupt(
-            ProcSignal::Interrupt,
-            sender_pid,
-        );
+        let reason = ProcTermination::signal_unhandled_interrupt(ProcSignal::Interrupt, sender_pid);
         Self::begin_termination_locked(&mut lifecycle, reason);
         drop(lifecycle);
         self.cancel_threads_for_termination();
@@ -419,8 +446,7 @@ impl ProcessControlBlock {
         let removed = handles.remove(id)?;
         let mut lifecycle = self.lifecycle.lock();
 
-        let owns_claim = lifecycle.notification_claim.as_ref()
-            .is_some_and(|claim| claim.owner_handle == id);
+        let owns_claim = lifecycle.notification_claim.as_ref().is_some_and(|claim| claim.owner_handle == id);
 
         let wakers = if owns_claim {
             let claim = lifecycle.notification_claim.take().unwrap();
@@ -457,9 +483,7 @@ impl ProcessControlBlock {
 
         lc.phase = ProcLifecycle::Terminated(termination);
 
-        let notification_wakers = lc.notification_claim.take()
-            .map(|claim| claim.receiver.release())
-            .unwrap_or_default();
+        let notification_wakers = lc.notification_claim.take().map(|claim| claim.receiver.release()).unwrap_or_default();
 
         drop(lc);
         wake_all(notification_wakers);
@@ -472,7 +496,9 @@ impl ProcessControlBlock {
         true
     }
 
-    pub fn is_terminating(&self) -> bool { matches!(self.lifecycle.lock().phase, ProcLifecycle::Terminating(_) | ProcLifecycle::Terminated(_)) }
+    pub fn is_terminating(&self) -> bool {
+        matches!(self.lifecycle.lock().phase, ProcLifecycle::Terminating(_) | ProcLifecycle::Terminated(_))
+    }
 
     pub fn is_terminated(&self) -> bool { matches!(self.lifecycle.lock().phase, ProcLifecycle::Terminated(_)) }
 
@@ -491,9 +517,7 @@ impl ProcessControlBlock {
     pub fn pinned_thread_snapshot(&self) -> Vec<ThreadPin> {
         let threads = self.threads.lock();
 
-        threads.iter()
-            .map(|&thread| unsafe { ThreadPin::acquire_protected(thread) })
-            .collect()
+        threads.iter().map(|&thread| unsafe { ThreadPin::acquire_protected(thread) }).collect()
     }
 
     pub fn unregister_thread(&self, thread: *mut Thread) -> bool {
@@ -514,17 +538,19 @@ impl ProcessControlBlock {
 
     pub fn resume_initial_thread(&self) {
         let mut lifecycle = self.lifecycle.lock();
-        if !matches!(lifecycle.phase, ProcLifecycle::Running) { return };
+        if !matches!(lifecycle.phase, ProcLifecycle::Running) {
+            return;
+        };
 
         if let Some(thread) = lifecycle.initial_thread.take() {
-            unsafe { enqueue_new_user_thread(thread); }
+            unsafe {
+                enqueue_new_user_thread(thread);
+            }
         }
     }
 
     #[cfg(feature = "host-diagnostics")]
-    pub(crate) fn diagnostic_unreaped_threads(&self) -> usize {
-        self.unreaped_threads.load(Ordering::Acquire)
-    }
+    pub(crate) fn diagnostic_unreaped_threads(&self) -> usize { self.unreaped_threads.load(Ordering::Acquire) }
 
     pub fn finish_thread_reap(&self) {
         let prev = self.unreaped_threads.fetch_sub(1, Ordering::AcqRel);
@@ -538,12 +564,15 @@ impl ProcessControlBlock {
         }
     }
 
-    async fn wait_many(&self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout_ns: Option<usize>) -> Result<usize, InvocationError> {
+    async fn wait_many(
+        &self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout_ns: Option<usize>,
+    ) -> Result<usize, InvocationError> {
         let owner = self.require_self()?;
         ctx.wait(async {
             let wait = unsafe { WaitManyFuture::new(owner.as_ref(), ctx, items_ptr, count, timeout_ns)? };
             wait.await
-        }).await
+        })
+        .await
     }
 }
 
@@ -590,10 +619,8 @@ impl KernelObject for ProcessControlBlock {
                     return Err(InvocationError::InvalidArgument);
                 }
 
-                let usable = stack_size.checked_next_multiple_of(PAGE_SIZE_4K)
-                    .ok_or(InvocationError::InvalidArgument)?;
-                let mapped_len = usable.checked_add(PAGE_SIZE_4K)
-                    .ok_or(InvocationError::InvalidArgument)?;
+                let usable = stack_size.checked_next_multiple_of(PAGE_SIZE_4K).ok_or(InvocationError::InvalidArgument)?;
+                let mapped_len = usable.checked_add(PAGE_SIZE_4K).ok_or(InvocationError::InvalidArgument)?;
 
                 let owner = self.require_self()?;
                 if entry == 0 || entry >= USER_SPACE_LIMIT {
@@ -616,7 +643,7 @@ impl KernelObject for ProcessControlBlock {
                         Err(e) => {
                             vmm.rollback_fresh_stack(&stack);
                             return Err(e.into());
-                        }
+                        },
                     }
                 };
 
@@ -640,10 +667,14 @@ impl KernelObject for ProcessControlBlock {
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.require_self()?;
-                if fs_base >= USER_SPACE_LIMIT { return Err(InvocationError::InvalidArgument) };
+                if fs_base >= USER_SPACE_LIMIT {
+                    return Err(InvocationError::InvalidArgument);
+                };
 
                 let thread = current_core_mut().scheduler.get_current_thread();
-                if thread.is_null() { return Err(InvocationError::InvalidHandle) };
+                if thread.is_null() {
+                    return Err(InvocationError::InvalidHandle);
+                };
 
                 unsafe {
                     (*thread).fs_base = fs_base;

@@ -16,12 +16,10 @@ use hal::interrupts::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::sync::IrqTicketLock;
+use crate::sched::ThreadState;
 use crate::sched::dispatch::wake_thread;
 use crate::sched::wait::WaitQueue;
-use crate::sched::{
-    ThreadState,
-};
+use crate::sync::IrqTicketLock;
 
 const WRITER_BIT: usize = 1 << (usize::BITS - 1);
 
@@ -71,9 +69,7 @@ impl<T> RwLock<T> {
 
                 if (self.state.load(Ordering::Acquire) & WRITER_BIT) != 0 || self.writers_waiting.load(Ordering::Relaxed) != 0 {
                     let thread = current_core_mut().scheduler.get_current_thread();
-                    unsafe {
-                        (*thread).transition(ThreadState::Running, ThreadState::Blocked).expect("rwlock reader was not running")
-                    };
+                    unsafe { (*thread).transition(ThreadState::Running, ThreadState::Blocked).expect("rwlock reader was not running") };
                     rq.push(thread);
                     drop(rq);
 
@@ -109,9 +105,7 @@ impl<T> RwLock<T> {
 
                 if self.state.load(Ordering::Acquire) != 0 {
                     let thread = current_core_mut().scheduler.get_current_thread();
-                    unsafe {
-                        (*thread).transition(ThreadState::Running, ThreadState::Blocked).expect("rwlock writer was not running")
-                    };
+                    unsafe { (*thread).transition(ThreadState::Running, ThreadState::Blocked).expect("rwlock writer was not running") };
                     wq.push(thread);
                     drop(wq);
 

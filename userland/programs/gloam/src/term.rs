@@ -1,14 +1,10 @@
 use core::cmp;
-use core::ptr::{
-    read_volatile,
-    write_volatile,
-};
-
 use core::ops::Range;
+
 use vespertine_abi::app::termios::*;
-use vsys::sys_write_bytes;
 use vstd::fb::Framebuffer;
 use vstd::prelude::*;
+use vsys::sys_write_bytes;
 use vte::Perform;
 
 use crate::font;
@@ -84,7 +80,7 @@ impl Perform for TerminalGrid {
             b'\x08' => {
                 self.cursor_x = self.cursor_x.saturating_sub(1);
             },
-            _ => {}
+            _ => {},
         }
     }
 
@@ -96,14 +92,14 @@ impl Perform for TerminalGrid {
                         [0] => {
                             self.current_fg = 0xe0ddd8;
                             self.current_bg = 0x11080d;
-                        }
+                        },
                         [30..=37] => {
                             self.current_fg = translate_ansi_color(param[0] - 30);
-                        }
+                        },
                         [40..=47] => {
                             self.current_bg = translate_ansi_color(param[0] - 40);
-                        }
-                        _ => {}
+                        },
+                        _ => {},
                     }
                 }
             },
@@ -122,8 +118,8 @@ impl Perform for TerminalGrid {
                         [6] => {
                             let reply = format!("\x1b[{};{}R", self.cursor_y + 1, self.cursor_x + 1);
                             let _ = sys_write_bytes(self.app_source, reply.as_bytes());
-                        }
-                        _ => {}
+                        },
+                        _ => {},
                     }
                 }
             },
@@ -168,11 +164,7 @@ impl Perform for TerminalGrid {
                 self.cursor_x = self.cursor_x.saturating_sub(n);
             },
             'P' | 'X' if !ignore && intermediates.is_empty() => {
-                let count = params.iter()
-                    .next()
-                    .and_then(|param| param.first().copied())
-                    .unwrap_or(1)
-                    .max(1) as usize;
+                let count = params.iter().next().and_then(|param| param.first().copied()).unwrap_or(1).max(1) as usize;
 
                 let row = self.cursor_y;
                 let width = self.width_chars;
@@ -181,10 +173,7 @@ impl Perform for TerminalGrid {
 
                 if action == 'P' && count != 0 {
                     let row_start = row * width;
-                    self.cells.copy_within(
-                        row_start + col + count..row_start + width,
-                        row_start + col,
-                    );
+                    self.cells.copy_within(row_start + col + count..row_start + width, row_start + col);
                     for x in col..width - count {
                         self.draw_cell(x, row);
                     }
@@ -206,20 +195,20 @@ impl Perform for TerminalGrid {
                         for col in self.cursor_x..self.width_chars {
                             self.clear_cell(col, self.cursor_y);
                         }
-                    }
+                    },
                     1 => {
                         // start of line to cursor
                         for col in 0..=self.cursor_x {
                             self.clear_cell(col, self.cursor_y);
                         }
-                    }
+                    },
                     2 => {
                         // clear entire line
                         for col in 0..self.width_chars {
                             self.clear_cell(col, self.cursor_y);
                         }
-                    }
-                    _ => {}
+                    },
+                    _ => {},
                 }
             },
             'h' | 'l' if !ignore && intermediates == b"?" => {
@@ -229,7 +218,7 @@ impl Perform for TerminalGrid {
                         [25] => self.cursor_visible = enabled,
                         [1049] if enabled => self.enter_alternate_screen(),
                         [1049] => self.leave_alternate_screen(),
-                        _ => {}
+                        _ => {},
                     }
                 }
             },
@@ -240,9 +229,7 @@ impl Perform for TerminalGrid {
             'r' if !ignore && intermediates.is_empty() => {
                 let mut values = params.iter();
                 let top = values.next().map_or(1, |p| p[0].max(1) as usize);
-                let bottom = values.next().map_or(self.height_chars, |p| {
-                    if p[0] == 0 { self.height_chars } else { p[0] as usize }
-                });
+                let bottom = values.next().map_or(self.height_chars, |p| if p[0] == 0 { self.height_chars } else { p[0] as usize });
 
                 if top < bottom && bottom <= self.height_chars {
                     self.scroll_region = (top - 1)..bottom;
@@ -254,7 +241,7 @@ impl Perform for TerminalGrid {
                 let count = params.iter().next().map_or(1, |p| p[0].max(1) as usize);
                 self.shift_rows(self.cursor_y, count, action == 'L');
             },
-            _ => {}
+            _ => {},
         }
     }
 }
@@ -311,11 +298,7 @@ impl TerminalGrid {
         let end_cell = end * width;
         let shift = count * width;
 
-        let blank = Cell {
-            char: ' ',
-            fg: self.current_fg,
-            bg: self.current_bg,
-        };
+        let blank = Cell { char: ' ', fg: self.current_fg, bg: self.current_bg };
 
         if insert {
             self.cells.copy_within(start_cell..end_cell - shift, start_cell + shift);
@@ -349,11 +332,7 @@ impl TerminalGrid {
         self.cells.copy_within(row_cells.., 0);
 
         let last_row = self.cells.len() - row_cells;
-        self.cells[last_row..].fill(Cell {
-            char: ' ',
-            fg: self.current_fg,
-            bg: self.current_bg,
-        });
+        self.cells[last_row..].fill(Cell { char: ' ', fg: self.current_fg, bg: self.current_bg });
 
         let stride = self.fb.info().pitch / size_of::<u32>();
         let glyph_height = font::glyph_height();
@@ -378,7 +357,7 @@ impl TerminalGrid {
             unsafe { dst.add(start + offset).write_volatile(color) };
         }
     }
-    
+
     pub fn clear_screen(&mut self) {
         let _w = self.width_chars;
         let _h = self.height_chars;
@@ -422,7 +401,9 @@ impl TerminalGrid {
     }
 
     fn enter_alternate_screen(&mut self) {
-        if self.saved_screen.is_some() { return };
+        if self.saved_screen.is_some() {
+            return;
+        };
         self.saved_screen = Some(SavedScreen {
             cells: self.cells.clone(),
             back_buffer: self.back_buffer.clone(),

@@ -39,11 +39,12 @@ pub unsafe fn copy_mapped_bytes(src: *const u8, dst: *mut u8, count: usize) {
 }
 
 pub fn load_user_u32_nofault(addr: usize) -> Option<u32> {
-    if addr == 0 || addr % 4 != 0 || addr.checked_add(3)? >= USER_SPACE_LIMIT { return None };
+    if addr == 0 || addr % 4 != 0 || addr.checked_add(3)? >= USER_SPACE_LIMIT {
+        return None;
+    };
 
     let mut value = 0;
-    unsafe { arch_load_user_u32_nofault(addr as *const u32, &mut value) }
-        .then_some(value)
+    unsafe { arch_load_user_u32_nofault(addr as *const u32, &mut value) }.then_some(value)
 }
 
 pub fn fixup_nofault_user_access(frame: &mut TrapFrame) -> bool {

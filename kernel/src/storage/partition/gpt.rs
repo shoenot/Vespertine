@@ -2,11 +2,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::drivers::virtio::blk::BlockTransferFuture;
-use crate::klogln;
 use crate::memory::{
-    ALLOCATOR, DIRECT_MAP_OFFSET, PageSize, PhysBuffer, calculate_order,
+    ALLOCATOR,
+    DIRECT_MAP_OFFSET,
+    PhysBuffer,
+    calculate_order,
 };
-use crate::storage::blockdev::{AsyncBlockDevice, BlockFlushError};
+use crate::storage::blockdev::{
+    AsyncBlockDevice,
+    BlockFlushError,
+};
 
 #[repr(C, packed)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,9 +82,7 @@ impl AsyncBlockDevice for GptPartition {
         self.raw_device.write_sectors(absolute_sector, sectors_count, buf_phys)
     }
 
-    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> {
-        self.raw_device.flush()
-    }
+    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> { self.raw_device.flush() }
 }
 
 pub struct GptTable {
@@ -118,7 +121,7 @@ impl GptTable {
             Some(a) => a,
             None => {
                 return Err(());
-            }
+            },
         } as u64;
         let table_buf_virt = table_buf_phys + *DIRECT_MAP_OFFSET as u64;
 

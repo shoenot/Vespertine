@@ -3,10 +3,10 @@ pub mod parser;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use hal::mmu::PageSize;
-use core::mem::MaybeUninit;
 use core::fmt;
+use core::mem::MaybeUninit;
 
+use hal::mmu::PageSize;
 use parser::*;
 use vespertine_abi::{
     AccessRights,
@@ -16,18 +16,28 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::process::Process;
-use crate::object::obj::KernelObject;
-use crate::object::vfs::kernel_walk;
-use crate::process::current_process;
 use crate::klogln;
+use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmm::{
-    CachePolicy, MapBehavior, USER_NULL_GUARD_END, USER_SPACE_LIMIT, VmOptions, VmPermissions, VmaBacking, VmaChargeKind, 
+    CachePolicy,
+    MapBehavior,
+    USER_NULL_GUARD_END,
+    USER_SPACE_LIMIT,
+    VmOptions,
+    VmPermissions,
+    VmaBacking,
+    VmaChargeKind,
 };
 use crate::memory::vmo::AnonymousVmo;
-use crate::memory::{
-    PAGE_SIZE_4K,
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::KernelObject;
+use crate::object::vfs::kernel_walk;
+use crate::process::{
+    Process,
+    current_process,
 };
 
 #[derive(Debug)]
@@ -81,35 +91,39 @@ pub struct ElfLoadResult {
 
 async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_>) -> Result<(Vec<u8>, Elf64_Ehdr), LoaderError> {
     let mut stat = MaybeUninit::<FileStat>::zeroed();
-    file_obj.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), AccessRights::READ, ctx.with_kernel_buffers()).await
+    file_obj
+        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), AccessRights::READ, ctx.with_kernel_buffers())
+        .await
         .map_err(|error| {
-            if error == InvocationError::Terminating { return LoaderError::Terminating; }
+            if error == InvocationError::Terminating {
+                return LoaderError::Terminating;
+            }
             klogln!("[ERROR] read_elf_header: Stat failed: {:?}", error);
             LoaderError::FileReadError
         })?;
 
     let file_size = unsafe { stat.assume_init().size as usize };
     let header_len = file_size.min(PAGE_SIZE_4K);
-    if header_len == 0 { return Err(LoaderError::InvalidBuffer); }
+    if header_len == 0 {
+        return Err(LoaderError::InvalidBuffer);
+    }
 
     let backing = AnonymousVmo::new(header_len);
-    file_obj.copy_file_into_vmo(0, header_len, &backing)
-        .await
-        .map_err(|error| {
-            klogln!("[ERROR] read_elf_header: Copy failed: {:?}", error);
-            LoaderError::FileReadError
-        })?;
+    file_obj.copy_file_into_vmo(0, header_len, &backing).await.map_err(|error| {
+        klogln!("[ERROR] read_elf_header: Copy failed: {:?}", error);
+        LoaderError::FileReadError
+    })?;
 
     let frame = backing.get_page(0).map_err(|_| LoaderError::FileReadError)?;
-    let header_bytes = unsafe {
-        core::slice::from_raw_parts(frame.virt() as *const u8, header_len)
-    }.to_vec();
+    let header_bytes = unsafe { core::slice::from_raw_parts(frame.virt() as *const u8, header_len) }.to_vec();
 
     let header = *Elf64_Ehdr::from_bytes(&header_bytes)?;
     Ok((header_bytes, header))
 }
 
-async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr, file_bytes: &[u8], proc: &Process, load_base: usize) -> Result<usize, LoaderError> {
+async fn map_elf_segments(
+    file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr, file_bytes: &[u8], proc: &Process, load_base: usize,
+) -> Result<usize, LoaderError> {
     const PT_PHDR: u32 = 6;
 
     let page = PAGE_SIZE_4K;
@@ -133,8 +147,7 @@ async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr,
             continue;
         }
 
-        let vaddr = load_base.checked_add(ph.p_vaddr as usize)
-            .ok_or(LoaderError::InvalidBuffer)?;
+        let vaddr = load_base.checked_add(ph.p_vaddr as usize).ok_or(LoaderError::InvalidBuffer)?;
         let file_offset = ph.p_offset as usize;
         let page_offset = vaddr % page;
 
@@ -144,13 +157,13 @@ async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr,
 
         let aligned_vaddr = vaddr - page_offset;
         let aligned_file_offset = file_offset - page_offset;
-        let map_size = page_offset.checked_add(mem_size)
+        let map_size = page_offset
+            .checked_add(mem_size)
             .and_then(|size| size.checked_add(page - 1))
             .map(|size| size & !(page - 1))
             .ok_or(LoaderError::InvalidBuffer)?;
 
-        let map_end = aligned_vaddr.checked_add(map_size)
-            .ok_or(LoaderError::InvalidBuffer)?;
+        let map_end = aligned_vaddr.checked_add(map_size).ok_or(LoaderError::InvalidBuffer)?;
         if aligned_vaddr < USER_NULL_GUARD_END || map_end > USER_SPACE_LIMIT {
             return Err(LoaderError::InvalidBuffer);
         }
@@ -159,16 +172,10 @@ async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr,
         if file_size != 0 {
             // file_size <= mem_size, and page_offset + mem_size was checked above.
             let copy_bytes = page_offset + file_size;
-            file_obj.copy_file_into_vmo(aligned_file_offset, copy_bytes, &backing)
-                .await
-                .map_err(|error| {
-                    klogln!(
-                        "[ERROR] load_elf: Copy at file offset {:#x} failed: {:?}",
-                        aligned_file_offset,
-                        error,
-                    );
-                    LoaderError::FileReadError
-                })?;
+            file_obj.copy_file_into_vmo(aligned_file_offset, copy_bytes, &backing).await.map_err(|error| {
+                klogln!("[ERROR] load_elf: Copy at file offset {:#x} failed: {:?}", aligned_file_offset, error,);
+                LoaderError::FileReadError
+            })?;
         }
 
         let mut permissions = VmPermissions::USER;
@@ -189,20 +196,8 @@ async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr,
 
         let mut slot = proc.vmm.write();
         let vmm = slot.as_mut().ok_or(LoaderError::InvalidBuffer)?;
-        vmm.map_at(
-            aligned_vaddr,
-            map_size,
-            options,
-            VmaBacking::Vmo(backing),
-            0,
-            MapBehavior::RequireVacant,
-        )
-        .map_err(|error| {
-            klogln!(
-                "[ERROR] load_elf: Map at {:#x} failed: {:?}",
-                aligned_vaddr,
-                error,
-            );
+        vmm.map_at(aligned_vaddr, map_size, options, VmaBacking::Vmo(backing), 0, MapBehavior::RequireVacant).map_err(|error| {
+            klogln!("[ERROR] load_elf: Map at {:#x} failed: {:?}", aligned_vaddr, error,);
             LoaderError::FileReadError
         })?;
     }
@@ -211,9 +206,7 @@ async fn map_elf_segments(file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr,
         let ph_iter = header.prog_headers(file_bytes).ok_or(LoaderError::InvalidBuffer)?;
         for ph in ph_iter {
             if ph.p_type == P_Type::PT_LOAD as u32 && ph.p_offset == 0 {
-                phdr_addr = (ph.p_vaddr as usize)
-                    .checked_add(header.e_phoff as usize)
-                    .ok_or(LoaderError::InvalidBuffer)?;
+                phdr_addr = (ph.p_vaddr as usize).checked_add(header.e_phoff as usize).ok_or(LoaderError::InvalidBuffer)?;
                 break;
             }
         }
@@ -254,7 +247,9 @@ pub async fn load_elf(file_obj: Arc<dyn KernelObject>, proc: &Process, ctx: Invo
 
     if let Some(path) = interpreter_path {
         let interp_handle = kernel_walk(&path, HandleID(0), AccessRights::READ, ctx).await.map_err(|e| {
-            if e == InvocationError::Terminating { return LoaderError::Terminating; }
+            if e == InvocationError::Terminating {
+                return LoaderError::Terminating;
+            }
             klogln!("[ERROR] load_elf: Failed to resolve interpreter path {}: {:?}", path, e);
             LoaderError::FileReadError
         })?;

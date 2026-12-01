@@ -35,10 +35,7 @@ pub struct Framebuffer {
 
 impl Framebuffer {
     pub fn open() -> Result<Self, Error> {
-        let handle = resolve(
-            &Path::new("/Devices/Framebuffer"),
-            AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE,
-        )?;
+        let handle = resolve(&Path::new("/Devices/Framebuffer"), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?;
         Self::from_handle(handle)
     }
 
@@ -52,8 +49,8 @@ impl Framebuffer {
                 return Err(Error::invalid_argument("incomplete framebuffer info".into()));
             }
 
-            let size_in_bytes = info.pitch.checked_mul(info.height)
-                .ok_or_else(|| Error::invalid_argument("framebuffer size overflow".into()))?;
+            let size_in_bytes =
+                info.pitch.checked_mul(info.height).ok_or_else(|| Error::invalid_argument("framebuffer size overflow".into()))?;
 
             let map_op = VmoOp::MapIntoProc { vaddr: 0, len: size_in_bytes, vm_flags: 5 };
             let mapped_virt = sys_invoke(handle, &Invocation::Vmo(map_op))?;

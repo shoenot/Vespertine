@@ -96,7 +96,9 @@ impl MemCache {
 
     unsafe fn refill<P: PageProvider>(&mut self, provider: &P) -> *mut u8 {
         let page = provider.allocate_pages(PAGE_SIZE_4K);
-        if page.is_null() { return null_mut() };
+        if page.is_null() {
+            return null_mut();
+        };
 
         let virt_page_start = page as usize;
         let num_objects = PAGE_SIZE_4K / self.object_size;

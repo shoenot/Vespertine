@@ -91,5 +91,5 @@ pub fn ns_to_elapsedtimehms(ns: i64) -> ElapsedTimeHMS {
     let s = total_seconds % 60;
     let m = (total_seconds / 60) % 60;
     let h = (total_seconds / 3600) % 24;
-    ElapsedTimeHMS { hours: h as u32, minutes: m as u32, seconds: s as u32 } 
+    ElapsedTimeHMS { hours: h as u32, minutes: m as u32, seconds: s as u32 }
 }

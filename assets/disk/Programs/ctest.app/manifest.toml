@@ -1,0 +1,12 @@
+[application]
+name = "ctest"
+id = "core.vespertine.ctest"
+
+[entrypoints.main]
+binary = "ctest"
+input = "text"
+modes = ["text"]
+output = "text"
+
+[permissions]
+capabilities = ["runtime-libc"]

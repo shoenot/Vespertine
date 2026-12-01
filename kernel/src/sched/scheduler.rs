@@ -3,36 +3,48 @@
 use alloc::sync::Arc;
 use core::mem::size_of;
 use core::ptr::{
-    addr_of_mut, null_mut, write_bytes,
+    addr_of_mut,
+    null_mut,
+    write_bytes,
 };
 use core::sync::atomic::{
     AtomicUsize,
     Ordering,
 };
 
-use hal::cpu::{halt_loop, set_kernel_stack, set_user_thread_pointer};
+use hal::context::{
+    allocate_bootstrap_extended_context,
+    switch_from_bootstrap,
+    switch_threads,
+};
+use hal::cpu::{
+    halt_loop,
+    set_kernel_stack,
+    set_user_thread_pointer,
+};
 use hal::interrupts::disable_interrupts;
 use hal::ipi::send_reschedule_ipi;
+use hal::mmu::load_cr3;
 
 use crate::cpu::{
-    NO_STEAL_REQUEST, NUM_CORES, current_core_mut, get_core_data_for, hal_boot_alloc
+    NO_STEAL_REQUEST,
+    NUM_CORES,
+    current_core_mut,
+    get_core_data_for,
+    hal_boot_alloc,
 };
-use crate::sync::IrqTicketLock;
 use crate::sched::idle::*;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::{
     Thread,
     ThreadState,
 };
+use crate::sync::IrqTicketLock;
 use crate::time::{
     get_time,
     ns_to_ticks,
     update_hardware_timer,
 };
-use hal::context::{
-    allocate_bootstrap_extended_context, switch_from_bootstrap, switch_threads
-};
-use hal::mmu::load_cr3;
 use crate::{
     BOOTSTRAP_ALLOC,
     KERNEL_PROCESS,
@@ -158,13 +170,13 @@ impl SchedulerState {
         let now = get_time();
         let prev_thread = self.current_thread;
 
-        let prev_retired = if prev_thread.is_null() { false } else {
+        let prev_retired = if prev_thread.is_null() {
+            false
+        } else {
             unsafe {
                 account_running_thread(&mut *prev_thread, reason, now);
 
-                if (*prev_thread).state() == ThreadState::Running
-                    && thread_should_exit(prev_thread)
-                {
+                if (*prev_thread).state() == ThreadState::Running && thread_should_exit(prev_thread) {
                     retire_current_thread(prev_thread, 0);
                 }
 
@@ -235,7 +247,9 @@ impl SchedulerState {
         self.current_thread = next_thread;
 
         let next_stack_top = unsafe { (*next_thread).stack_base + (*next_thread).stack_size };
-        unsafe { set_kernel_stack(next_stack_top); }
+        unsafe {
+            set_kernel_stack(next_stack_top);
+        }
         update_hardware_timer();
 
         if prev_thread == next_thread {
@@ -270,11 +284,8 @@ impl SchedulerState {
             }
         } else {
             unsafe {
-                switch_from_bootstrap(
-                    (*next_thread).stack_ptr,
-                    (*next_thread).extended_context,
-                )
-                .expect("failed to switch from bootstrap context");
+                switch_from_bootstrap((*next_thread).stack_ptr, (*next_thread).extended_context)
+                    .expect("failed to switch from bootstrap context");
             }
         }
     }
@@ -454,8 +465,7 @@ fn thread_should_exit(thread: *mut Thread) -> bool {
     }
 
     let thread = unsafe { &*thread };
-    !thread.user_kernel_active.load(Ordering::Acquire)
-        && (thread.cancel_requested() || thread.process.is_terminating())
+    !thread.user_kernel_active.load(Ordering::Acquire) && (thread.cancel_requested() || thread.process.is_terminating())
 }
 
 fn retire_queued_thread(thread: *mut Thread, exit_code: u32) -> bool {
@@ -503,6 +513,4 @@ fn retire_current_thread(thread: *mut Thread, exit_code: u32) -> bool {
     }
 }
 
-extern "sysv64" fn publish_retired_thread(arg: *mut ()) {
-    GRAVEYARD.lock().push(arg.cast::<Thread>());
-}
+extern "sysv64" fn publish_retired_thread(arg: *mut ()) { GRAVEYARD.lock().push(arg.cast::<Thread>()); }

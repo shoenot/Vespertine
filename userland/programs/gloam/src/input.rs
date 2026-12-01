@@ -1,6 +1,10 @@
 use alloc::vec::Vec;
-use vespertine_abi::key::{KeyCode, KeyEvent, Modifiers};
 
+use vespertine_abi::key::{
+    KeyCode,
+    KeyEvent,
+    Modifiers,
+};
 
 pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
     if !event.is_press() {
@@ -9,19 +13,19 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
 
     // ignore standalone modifier
     match event.code {
-        KeyCode::LeftShift
-        | KeyCode::RightShift
-        | KeyCode::LeftCtrl
-        | KeyCode::RightCtrl
-        | KeyCode::LeftAlt
-        | KeyCode::RightAlt
-        | KeyCode::LeftSuper
-        | KeyCode::RightSuper
-        | KeyCode::CapsLock
-        | KeyCode::Menu
-        | KeyCode::ScrollLock
-        | KeyCode::NumLock
-        | KeyCode::Unknown => return,
+        KeyCode::LeftShift |
+        KeyCode::RightShift |
+        KeyCode::LeftCtrl |
+        KeyCode::RightCtrl |
+        KeyCode::LeftAlt |
+        KeyCode::RightAlt |
+        KeyCode::LeftSuper |
+        KeyCode::RightSuper |
+        KeyCode::CapsLock |
+        KeyCode::Menu |
+        KeyCode::ScrollLock |
+        KeyCode::NumLock |
+        KeyCode::Unknown => return,
         _ => {},
     }
 
@@ -30,11 +34,8 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
     let ctrl = event.mods.contains(Modifiers::CTRL);
     let super_key = event.mods.contains(Modifiers::SUPER);
 
-    let mod_param = 1 
-        + (if shift { 1 } else { 0 })
-        + (if alt { 2 } else { 0 })
-        + (if ctrl { 4 } else { 0 })
-        + (if super_key { 8 } else { 0 });
+    let mod_param =
+        1 + (if shift { 1 } else { 0 }) + (if alt { 2 } else { 0 }) + (if ctrl { 4 } else { 0 }) + (if super_key { 8 } else { 0 });
 
     match event.code {
         KeyCode::Enter | KeyCode::KpEnter => {
@@ -43,7 +44,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
             } else {
                 out.push(b'\r');
             }
-            return
+            return;
         },
         KeyCode::Tab => {
             if mod_param > 1 {
@@ -69,7 +70,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
             }
             return;
         },
-        _ => {}
+        _ => {},
     }
 
     let nav = match event.code {
@@ -85,7 +86,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         KeyCode::PgDown => Some(('~', 6)),
         _ => None,
     };
-    
+
     if let Some((final_char, tilde_num)) = nav {
         if tilde_num > 0 {
             if mod_param > 1 {
@@ -102,7 +103,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         }
         return;
     }
-    
+
     if let Some(f_idx) = match event.code {
         KeyCode::F1 => Some(1),
         KeyCode::F2 => Some(2),
@@ -145,7 +146,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         }
         return;
     }
-    
+
     if ctrl {
         if event.code >= KeyCode::A && event.code <= KeyCode::Z {
             let ctrl_char = (event.code as u8 - KeyCode::A as u8) + 1;
@@ -155,7 +156,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
             out.push(ctrl_char);
             return;
         }
-    
+
         match event.code {
             KeyCode::Space => {
                 if alt {
@@ -163,26 +164,35 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
                 }
                 out.push(0x00);
                 return;
-            }
-            KeyCode::LeftBracket => { out.push(0x1b); return; }  // ctrl+[ = ESC
-            KeyCode::Backslash => { out.push(0x1c); return; }    // ctrl+\ = SIGQUIT
-            KeyCode::RightBracket => { out.push(0x1d); return; }
-            _ => {}
+            },
+            KeyCode::LeftBracket => {
+                out.push(0x1b);
+                return;
+            }, // ctrl+[ = ESC
+            KeyCode::Backslash => {
+                out.push(0x1c);
+                return;
+            }, // ctrl+\ = SIGQUIT
+            KeyCode::RightBracket => {
+                out.push(0x1d);
+                return;
+            },
+            _ => {},
         }
-    
+
         if event.unicode != '\0' {
             out.extend_from_slice(alloc::format!("\x1b[{};{}u", event.unicode as u32, mod_param).as_bytes());
             return;
         }
     }
-    
+
     if alt && event.unicode != '\0' {
         out.push(0x1b);
         let mut buf = [0u8; 4];
         out.extend_from_slice(event.unicode.encode_utf8(&mut buf).as_bytes());
         return;
     }
-    
+
     if event.unicode != '\0' {
         let mut buf = [0u8; 4];
         out.extend_from_slice(event.unicode.encode_utf8(&mut buf).as_bytes());

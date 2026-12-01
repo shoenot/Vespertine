@@ -11,10 +11,13 @@ use vespertine_abi::{
 use crate::memory::pool::PoolState;
 use crate::memory::vmo::AnonymousVmo;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::io_queue::IoQueue;
-use crate::object::vmo::VmoObject;
 use crate::object::obj::KernelObject;
+use crate::object::vmo::VmoObject;
 use crate::process::current_process;
 
 #[derive(Debug)]
@@ -29,25 +32,23 @@ impl MemPool {
     }
 
     pub fn new_expandable(initial_limit: usize, maximum_limit: usize, parent: Option<Arc<PoolState>>) -> Self {
-        Self {
-            state: Arc::new(PoolState::new(initial_limit, maximum_limit, parent)),
-        }
+        Self { state: Arc::new(PoolState::new(initial_limit, maximum_limit, parent)) }
     }
 
     pub fn allocate_backing(&self, size: usize) -> Result<Arc<AnonymousVmo>, InvocationError> {
         AnonymousVmo::new_in_pool(size, &self.state)
     }
 
-    pub fn state(&self) -> &Arc<PoolState> {
-        &self.state
-    }
+    pub fn state(&self) -> &Arc<PoolState> { &self.state }
 }
 
 #[async_trait]
 impl KernelObject for MemPool {
     fn type_name(&self) -> &'static str { "MemPool" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
@@ -79,7 +80,7 @@ impl KernelObject for MemPool {
                 let queue = Arc::new(IoQueue::new(entries, self.state())?);
                 let rights = AccessRights::READ | AccessRights::WRITE;
                 Ok(process.handles.write().insert(queue, rights).0)
-            }
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

@@ -4,15 +4,16 @@ use core::ops::{
     DerefMut,
 };
 
-use crate::x86_64::interrupts::{
-    disable_interrupts,
-    enable_interrupts,
-    interrupts_enabled,
-};
 use common::lock::{
     RawLock,
     RawSpinLock,
     RawTicketLock,
+};
+
+use crate::x86_64::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
 };
 
 // Kernel version of the generic lock

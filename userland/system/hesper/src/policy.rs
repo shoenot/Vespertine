@@ -1,9 +1,5 @@
 use alloc::collections::BTreeMap;
 
-use vespertine_abi::CapabilityID;
-use vespertine_abi::tag::{
-    CAP_APP_TERMCTRL, CAP_FRAMEBUFFER, CAP_LIBC, CAP_PROCMAN,
-};
 use vconfig::ConfigError;
 use vconfig::manifest::AppManifest;
 use vconfig::policy::{
@@ -12,8 +8,16 @@ use vconfig::policy::{
     parse_archetype_file,
     parse_grant_file,
 };
+use vespertine_abi::CapabilityID;
+use vespertine_abi::tag::{
+    CAP_APP_TERMCTRL,
+    CAP_FRAMEBUFFER,
+    CAP_LIBC,
+    CAP_PROCMAN,
+};
+use vstd::NamespaceRights;
 use vstd::fs::EntryKind;
-use vstd::{NamespaceRights, prelude::*};
+use vstd::prelude::*;
 
 const ARCHETYPES_PATH: &str = "/System/Policy/archetypes.toml";
 
@@ -39,9 +43,7 @@ pub struct CapabilityPolicy {
 }
 
 fn read_text(path: &str) -> Result<String, Error> {
-    File::open(&Path::new(path))?
-        .read_to_string()
-        .map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
+    File::open(&Path::new(path))?.read_to_string().map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
 }
 
 fn config_error(error: ConfigError) -> Error {
@@ -122,7 +124,7 @@ fn parse_rights(names: &[String]) -> Result<AccessRights, Error> {
 
             _ => {
                 return Err(Error::invalid_argument(format!("unknown access right {}", name).into()));
-            }
+            },
         };
 
         rights = rights | right;
@@ -136,7 +138,9 @@ fn resolve_capability(name: &str) -> Result<CapabilityPolicy, Error> {
         "runtime-libc" => Ok(CapabilityPolicy { capability: CAP_LIBC, rights: AccessRights::READ | AccessRights::EXECUTE }),
         "term-control" => Ok(CapabilityPolicy { capability: CAP_APP_TERMCTRL, rights: AccessRights::READ | AccessRights::WRITE }),
         "procman-list" => Ok(CapabilityPolicy { capability: CAP_PROCMAN, rights: AccessRights::READ | AccessRights::LIST }),
-        "framebuffer" => Ok(CapabilityPolicy { capability: CAP_FRAMEBUFFER, rights: AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE }),
+        "framebuffer" => {
+            Ok(CapabilityPolicy { capability: CAP_FRAMEBUFFER, rights: AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE })
+        },
         _ => Err(Error::invalid_argument(format!("unknown capability {}", name,).into())),
     }
 }
@@ -174,14 +178,13 @@ impl PolicyStore {
     }
 }
 
-
 fn requested_namespace_rights(manifest: &AppManifest) -> Result<NamespaceRights, Error> {
-    let mutable = AccessRights::READ 
-                  | AccessRights::WRITE 
-                  | AccessRights::CREATE 
-                  | AccessRights::REMOVE 
-                  | AccessRights::TRAVERSE 
-                  | AccessRights::LIST;
+    let mutable = AccessRights::READ |
+        AccessRights::WRITE |
+        AccessRights::CREATE |
+        AccessRights::REMOVE |
+        AccessRights::TRAVERSE |
+        AccessRights::LIST;
     let raw = match manifest.permissions.filesystem.as_str() {
         "read-only" => AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST,
         "mutable" => mutable,

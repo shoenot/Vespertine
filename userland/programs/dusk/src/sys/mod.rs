@@ -1,10 +1,9 @@
-mod launch;
-mod metadata;
-mod mode;
+pub mod foreground;
 mod pipeline;
 mod result;
-pub mod foreground;
 
-pub use launch::launch_command;
-pub use pipeline::launch_base;
+pub use pipeline::{
+    launch_base,
+    launch_command,
+};
 pub use result::ShellResult;
