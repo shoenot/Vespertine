@@ -12,7 +12,6 @@ use core::{
     slice,
 };
 
-use vespertine_abi::packet::MAX_SERVICE_PAYLOAD;
 use vespertine_abi::{
     AT_VESPERTINE_INITPKG,
     AccessRights,
@@ -182,7 +181,7 @@ pub unsafe extern "C" fn vespertine_service_call(
     if session.is_null() || !session.is_aligned() || out.is_null() || !out.is_aligned() || (argument_len != 0 && argument.is_null()) {
         return SysError::InvalidPointer as u32;
     }
-    if argument_len > MAX_SERVICE_PAYLOAD as usize {
+    if argument_len > MAX_ENVELOPE_BODY {
         return SysError::InvalidArgument as u32;
     }
 
