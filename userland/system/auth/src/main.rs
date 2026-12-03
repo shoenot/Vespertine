@@ -23,7 +23,7 @@ use vstd::fs::{
     resolve,
 };
 use vstd::log::SystemLog;
-use vstd::packet::record::decode_text;
+use vstd::packet::types::string::decode_text;
 use vstd::packet::{
     ReplyWriter,
     Request,

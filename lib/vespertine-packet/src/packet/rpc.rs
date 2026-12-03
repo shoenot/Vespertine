@@ -55,6 +55,10 @@ fn encode_envelope(id: u32, tag: u32, body: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(payload)
 }
 
+pub fn encode_request(request: Request<'_>) -> Result<Vec<u8>, Error> {
+    encode_envelope(request.id, request.operation, request.arguments)
+}
+
 pub fn encode_reply(reply: Reply<'_>) -> Result<Vec<u8>, Error> {
     let (status, body) = match reply.body {
         ReplyBody::Success(value) => (0, value),
@@ -99,7 +103,7 @@ pub fn write_request<W: Write + ?Sized>(sink: &W, request: Request<'_>) -> Resul
 where
     W::Error: From<Error> + From<vespertine_io::IoError>,
 {
-    write_packet(sink, PacketRef::new(KIND_REQUEST, &encode_envelope(request.id, request.operation, request.arguments)?))
+    write_packet(sink, PacketRef::new(KIND_REQUEST, &encode_request(request)?))
 }
 
 pub fn write_reply<W: Write + ?Sized>(sink: &W, reply: Reply<'_>) -> Result<(), W::Error>

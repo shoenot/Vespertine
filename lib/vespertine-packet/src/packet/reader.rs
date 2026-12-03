@@ -47,6 +47,8 @@ impl<const N: usize> PacketReader<N> {
         }
     }
 
+    pub(super) fn is_failed(&self) -> bool { self.failed }
+
     pub fn poll_packet<R: Read>(&mut self, source: &R, would_block: impl Fn(&R::Error) -> bool) -> Result<Poll<Option<Packet>>, R::Error>
     where
         R::Error: From<Error> + From<IoError>,

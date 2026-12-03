@@ -20,6 +20,12 @@ use crate::{
 const VESPERTINE_PORTS_DIR: &str = "projects/vespertine/ports";
 const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
 
+const LIBVESPERTINE_HEADERS: &[&str] = &[
+    "system.h",
+    "service.h",
+    "pipeline.h",
+];
+
 pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(), String> {
     let target_dir = root.join("target/ports/libvespertine");
     let mut cargo = Command::new("cargo");
@@ -41,7 +47,7 @@ pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(),
     create_dir(&headers)?;
     copy_file(&archive, &libraries.join("libvespertine.a"))?;
 
-    for name in ["system.h", "service.h"] {
+    for name in LIBVESPERTINE_HEADERS {
         copy_file(&include.join(name), &headers.join(name))?;
     }
 
@@ -49,6 +55,7 @@ pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(),
 }
 
 pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String> {
+    build_libvespertine(root, assets_disk)?;
     let source = checkout("VESPERTINE_MLIBC_DIR", VESPERTINE_MLIBC_DIR, "meson.build")?;
     let build = root.join("target/ports/mlibc");
     if !build.join("build.ninja").is_file() {
@@ -61,6 +68,7 @@ pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String>
             "-Dlibgcc_dependency=false",
             "-Ddefault_library=shared",
         ]);
+        meson.arg(format!("-Dvespertine_sysroot={}", assets_disk.display()));
         run_cmd(meson, "configuring mlibc")?;
     } else {
         // Meson build directories remember their source checkout.
@@ -84,7 +92,6 @@ pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String>
 pub(crate) fn build_ports(root: &Path, assets_disk: &Path) -> Result<(), String> {
     let ports = checkout("VESPERTINE_PORTS_DIR", VESPERTINE_PORTS_DIR, "recipes/application.mk")?;
     let apps = port_apps(&ports)?;
-    build_libvespertine(root, assets_disk)?;
     build_mlibc(root, assets_disk)?;
 
     let work = root.join("target/ports");

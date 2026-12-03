@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 use core::ptr;
 
 use async_trait::async_trait;
-use vespertine_abi::protocol::{
+use vespertine_abi::{
     SYSINFO_SNAPSHOT_SIZE,
     SysInfoSnapshot,
 };

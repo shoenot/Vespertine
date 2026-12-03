@@ -29,13 +29,6 @@ pub use crate::fs::{
     PathBuf,
 };
 pub use crate::socket::Socket;
-pub use crate::typed::{
-    RecordStream,
-    ShellValue,
-    TypedReader,
-    TypedValue,
-    TypedWriter,
-};
 pub use crate::{
     Error,
     ErrorKind,

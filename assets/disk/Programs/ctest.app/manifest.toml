@@ -4,9 +4,7 @@ id = "core.vespertine.ctest"
 
 [entrypoints.main]
 binary = "ctest"
-input = "text"
-modes = ["text"]
-output = "text"
 
 [permissions]
+filesystem = "mutable"
 capabilities = ["runtime-libc"]

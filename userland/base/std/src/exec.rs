@@ -303,20 +303,6 @@ impl Exec {
         Ok(Process { handle })
     }
 
-    pub fn spawn_piped_source(self) -> Result<(Process, Socket), Error> {
-        let (rx, tx) = Socket::new_pair()?;
-        let proc = self.source(rx.handle()).spawn()?;
-        drop(rx);
-        Ok((proc, tx))
-    }
-
-    pub fn spawn_piped_sink(self) -> Result<(Process, Socket), Error> {
-        let (rx, tx) = Socket::new_pair()?;
-        let proc = self.sink(tx.handle()).spawn()?;
-        drop(tx);
-        Ok((proc, rx))
-    }
-
     pub fn build(exec_handle: HandleID, owns_exec_handle: bool, argv0: String) -> Self {
         Self {
             exec_handle,

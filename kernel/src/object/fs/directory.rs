@@ -19,7 +19,7 @@ use vespertine_abi::packet::{
     KIND_TYPE_DESCRIPTION,
     TYPE_FIRST_RECORD,
 };
-use vespertine_abi::protocol::DirEntryType;
+use vespertine_abi::DirEntryType;
 use vespertine_abi::{
     AccessRights,
     FileStat,

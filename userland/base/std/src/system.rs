@@ -1,4 +1,4 @@
-use vespertine_abi::protocol::SysInfoSnapshot;
+use vespertine_abi::SysInfoSnapshot;
 use vespertine_abi::tag::CAP_SYSINFO;
 use vespertine_abi::{
     AccessRights,

@@ -10,6 +10,7 @@ bench = false
 [dependencies]
 vespertine-io = { workspace = true }
 vespertine-abi = { workspace = true }
+vespertine-common = { workspace = true }
 
 [lints]
 workspace = true

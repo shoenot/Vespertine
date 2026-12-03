@@ -24,6 +24,7 @@ pub enum SysError {
     NotFound = 31,
     Io = 32,
     NoSpace = 33,
+    BrokenPipe = 34,
 
     // System Errors
     UnknownSyscall = 41,
@@ -53,6 +54,7 @@ impl Display for SysError {
             SysError::NotFound => write!(f, "SYSCALL ERROR: Not found"),
             SysError::Io => write!(f, "SYSCALL ERROR: I/O error"),
             SysError::NoSpace => write!(f, "SYSCALL ERROR: No space"),
+            SysError::BrokenPipe => write!(f, "SYSCALL ERROR: Broken pipe"),
 
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
 
@@ -82,6 +84,7 @@ impl SysError {
             31 => SysError::NotFound,
             32 => SysError::Io,
             33 => SysError::NoSpace,
+            34 => SysError::BrokenPipe,
             41 => SysError::UnknownSyscall,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,

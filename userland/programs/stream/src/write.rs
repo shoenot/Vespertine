@@ -3,7 +3,10 @@ use vcli::args::{
     Opt,
 };
 use vstd::HandleReader;
+use vstd::packet::PacketByteReader;
 use vstd::prelude::*;
+
+use crate::write_help;
 
 static WRITE_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help")), Opt::value("output-file", Some('o'), Some("output-file"))];
 
@@ -11,7 +14,7 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("write").options(WRITE_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-        return vstd::typed::write_help("usage: stream write -o <file> [text...]");
+       write_help("usage: stream write -o <file> [text...]")?;
     }
 
     let Some(path_str) = matches.value("output-file") else {
@@ -41,25 +44,12 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         }
         write_output(s.as_bytes())?;
     } else {
-        let reader = TypedReader::new(HandleReader::new(env::source()));
-        let mut wrote_value = false;
-
-        while let Some(value) = reader.next_value().map_err(|error| error.context("cannot read typed input"))? {
-            match value {
-                ShellValue::Value(v) => {
-                    if wrote_value {
-                        write_output(b"\n")?;
-                    }
-
-                    let rendered = v.display_with(Default::default());
-                    write_output(rendered.as_bytes())?;
-                    wrote_value = true;
-                },
-                ShellValue::StreamEnd => break,
-                ShellValue::RecordSchema { .. } | ShellValue::RecordPresentation { .. } => {},
-                ShellValue::Error(message) => return Err(Error::application(message)),
-                ShellValue::StreamIntent { .. } => {},
-            }
+        let reader = PacketByteReader::stdin();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| e.context("cannot read input from source"))?;
+            if n == 0 { break; }
+            write_output(&buf[..n])?
         }
     };
     Ok(())

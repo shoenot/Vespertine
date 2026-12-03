@@ -1,12 +1,8 @@
 pub mod futex;
 
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use hal::context::SyscallFrame;
 use hal::usercopy::{
     copy_from_user,
-    copy_to_user,
     valid_user_range,
 };
 use vespertine_abi::{
@@ -49,40 +45,10 @@ impl From<InvocationError> for SysError {
             InvocationError::PathNotFound | InvocationError::NotFound => SysError::NotFound,
             InvocationError::Io => SysError::Io,
             InvocationError::NoSpace => SysError::NoSpace,
+            InvocationError::BrokenPipe => SysError::BrokenPipe,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }
-}
-
-pub fn fetch_user_string(ptr: *const u8, len: usize, strlen_max: usize) -> Result<String, SysError> {
-    if len > strlen_max {
-        return Err(SysError::InvalidArgument);
-    };
-    if ptr.is_null() || !valid_user_range(ptr as usize, len) {
-        return Err(SysError::BadAddress);
-    }
-
-    let mut str_buf = Vec::new();
-    str_buf.try_reserve_exact(len).map_err(|_| SysError::OutOfMemory)?;
-    str_buf.resize(len, 0);
-    if len != 0 && !copy_from_user(str_buf.as_mut_ptr(), ptr, len) {
-        return Err(SysError::BadAddress);
-    }
-
-    String::from_utf8(str_buf).map_err(|_| SysError::InvalidArgument)
-}
-
-pub fn give_user_string(user_buffer: *mut u8, kernel_string: String) -> Result<(), SysError> {
-    let bytes = kernel_string.as_bytes();
-    let len = bytes.len();
-    if user_buffer.is_null() || !valid_user_range(user_buffer as usize, len) {
-        return Err(SysError::BadAddress);
-    }
-    if len != 0 && !copy_to_user(user_buffer, bytes.as_ptr(), len) {
-        return Err(SysError::BadAddress);
-    }
-
-    Ok(())
 }
 
 fn read_invocation(addr: usize) -> Result<Invocation, SysError> {

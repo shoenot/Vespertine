@@ -39,6 +39,7 @@ use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::{
     AsyncSleep,
     sleep_async_ns,
+    sleep_until_ticks,
 };
 use crate::executor::waiter::{
     AsyncWaiter,
@@ -196,9 +197,9 @@ impl Drop for WaitManyFuture<'_> {
 
 impl<'a> WaitManyFuture<'a> {
     unsafe fn new(
-        owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout_ns: Option<usize>,
+        owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
     ) -> Result<Self, InvocationError> {
-        if count > 64 || (count == 0 && timeout_ns.is_none()) {
+        if count > 64 || (count == 0 && timeout.is_none()) {
             return Err(InvocationError::InvalidArgument);
         };
         let len = count * WAIT_ITEM_LEN;
@@ -222,7 +223,8 @@ impl<'a> WaitManyFuture<'a> {
                 if signal.contains(Signal::WRITABLE) {
                     required = required.insert(AccessRights::WRITE)
                 };
-                if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED) || signal.bits() == 0 {
+                if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED)
+                    || (signal & crate::object::event::USER_SIGNALS).bits() != 0 || signal.bits() == 0 {
                     required = required.insert(AccessRights::READ);
                 }
                 let entry = table.resolve_entry(handle, required)?;
@@ -236,7 +238,7 @@ impl<'a> WaitManyFuture<'a> {
             }
         }
 
-        Ok(Self { ctx, items_ptr, bytes, objects, waiter: AsyncWaiter::new(), timeout: timeout_ns.map(sleep_async_ns) })
+        Ok(Self { ctx, items_ptr, bytes, objects, waiter: AsyncWaiter::new(), timeout })
     }
 
     fn refresh_pending(&mut self) -> usize {
@@ -565,11 +567,11 @@ impl ProcessControlBlock {
     }
 
     async fn wait_many(
-        &self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout_ns: Option<usize>,
+        &self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
     ) -> Result<usize, InvocationError> {
         let owner = self.require_self()?;
         ctx.wait(async {
-            let wait = unsafe { WaitManyFuture::new(owner.as_ref(), ctx, items_ptr, count, timeout_ns)? };
+            let wait = unsafe { WaitManyFuture::new(owner.as_ref(), ctx, items_ptr, count, timeout)? };
             wait.await
         })
         .await
@@ -662,7 +664,17 @@ impl KernelObject for ProcessControlBlock {
             },
             Invocation::Wait(WaitOp::ManyTimed { items_ptr, count, timeout_ns }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
-                self.wait_many(ctx, items_ptr, count, Some(timeout_ns)).await
+                self.wait_many(ctx, items_ptr, count, Some(sleep_async_ns(timeout_ns))).await
+            },
+            Invocation::Wait(WaitOp::ManyUntil { items_ptr, count, deadline_ns }) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                let timeout = sleep_until_ticks(crate::time::uptime_deadline_ticks(deadline_ns));
+                self.wait_many(ctx, items_ptr, count, Some(timeout)).await
+            },
+            Invocation::Proc(ProcOp::GetMonotonicTime) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                self.require_self()?;
+                Ok(crate::time::get_uptime_ns() as usize)
             },
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;

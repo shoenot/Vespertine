@@ -4,15 +4,23 @@
 pub mod font;
 mod input;
 mod term;
+use core::task::Poll;
+
 use input::translate_key_event;
-use vespertine_abi::CapabilityGrant;
+use vespertine_abi::{CapabilityGrant, Signal};
 use vespertine_abi::app::termios::*;
 use vespertine_abi::key::KeyEvent;
-use vespertine_abi::protocol::PacketType;
-use vespertine_abi::tag::{
-    CAP_APP_TERMCTRL,
-    CAP_FRAMEBUFFER,
+use vespertine_abi::packet::{
+    KIND_BYTES, KIND_REPLY, MAX_FRAME_BODY
 };
+use vespertine_abi::tag::{
+    CAP_APP_TERM_REQUEST,
+    CAP_APP_TERM_REPLY,
+    CAP_FRAMEBUFFER,
+    CAP_TERM_CONNECT,
+};
+
+use vstd::portal::{PortalFactory, offer_handle};
 use vrt::thread as rt_thread;
 use vstd::clock::Time;
 use vstd::fb::Framebuffer;
@@ -22,15 +30,21 @@ use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vsys::{
     sys_read,
-    sys_set_read_policy,
     sys_write_bytes,
+};
+use vstd::packet::{PacketReader, PacketRef, Reply, ReplyBody, decode_request, encode_reply};
+use vstd::term::control::{
+    CLEAR, GET_CURSOR, GET_TERMIOS, GET_WINSIZE, SET_TERMIOS,
+    control_reader, decode_ack, decode_termios, encode_termios,
 };
 
 use crate::term::{
     Cell,
+    INPUT_BATCH_LIMIT,
     PADDING_X,
     PADDING_Y,
     TerminalGrid,
+    TerminalInput,
 };
 
 extern crate alloc;
@@ -50,10 +64,16 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let width_chars = width_cols / font::glyph_width();
     let height_chars = height_rows / font::glyph_height();
 
-    let (term_stdin, app_stdin) = Socket::new_pair()?;
-    let (term_stdout, app_stdout) = Socket::new_pair()?;
-    let (ctrl_term, app_ctrl) = Socket::new_pair()?;
+    let (app_stdin, term_stdin) = Socket::new_packet_pipe()?;
+    let (term_stdout, app_stdout) = Socket::new_packet_pipe()?;
+    let (term_requests, app_requests) = Socket::new_packet_pipe()?;
+    let (app_replies, term_replies) = Socket::new_packet_pipe()?;
+
     let (blink_read, blink_write) = Socket::new_pair()?;
+    let (connector, accept) = PortalFactory::request()?
+        .create(CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
+    let connector = Socket::from_handle(connector);
+    let accept = Socket::from_handle(accept);
 
     let mut grid = TerminalGrid {
         width_chars,
@@ -72,7 +92,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         present_from: None,
         saved_screen: None,
         fb,
-        app_source: term_stdin.handle(),
+        input: TerminalInput::default(),
     };
 
     grid.clear_screen();
@@ -81,11 +101,28 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     log.write_string("Launching dusk".into())?;
 
-    let term_control =
-        CapabilityGrant { id: app_ctrl.handle(), rights: AccessRights::READ | AccessRights::WRITE, capability: CAP_APP_TERMCTRL };
+    let control = [
+        CapabilityGrant {
+            id: app_requests.handle(),
+            rights: AccessRights::WRITE,
+            capability: CAP_APP_TERM_REQUEST,
+        },
+        CapabilityGrant {
+            id: app_replies.handle(),
+            rights: AccessRights::READ,
+            capability: CAP_APP_TERM_REPLY,
+        },
+        CapabilityGrant {
+            id: connector.handle(),
+            rights: AccessRights::READ,
+            capability: CAP_TERM_CONNECT,
+        },
+    ];
 
-    let shell =
-        Launcher::connect()?.launch_with_capabilities("dusk", &[], app_stdin.handle(), app_stdout.handle(), env::cwd(), &[term_control])?;
+
+    let shell = Launcher::connect()?.launch_with_capabilities(
+        "dusk", &[], app_stdin.handle(), app_stdout.handle(), env::cwd(), &control,
+    )?;
 
     if let Err(e) = shell.resume() {
         let _ = shell.send_kill();
@@ -94,7 +131,8 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     drop(app_stdin);
     drop(app_stdout);
-    drop(app_ctrl);
+    drop(app_requests);
+    drop(app_replies);
 
     // Spawn the cursor blinker thread
     rt_thread::spawn(move || {
@@ -110,18 +148,42 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     })
     .map_err(|_| Error { kind: ErrorKind::InvalidArgument, message: "Failed to spawn blink thread".into() })?;
 
-    let mut waiter =
-        Waiter::new().readable(kbd_handle).readable(term_stdout.handle()).readable(blink_read.handle()).readable(ctrl_term.handle());
+    let from_shell = term_stdout.try_reader();
+    let from_app_control = term_requests.try_reader();
+    let mut control_packets = control_reader();
 
+    let mut job: Option<JobInput> = None;
+    let mut output_reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(32 * 1024);
     let mut vte_parser = vte::Parser::new();
-    let _buf = [0u8; 256];
-    let mut app_buf = [0u8; 4096];
 
-    loop {
+    'terminal: loop {
         grid.present();
         grid.draw_cursor(grid.cursor_blink_on);
 
-        // block until either kbd or stdout is readable
+        let writer = job.as_ref()
+            .map(|job| &job.writer)
+            .unwrap_or(&term_stdin);
+
+        let mut waiter = Waiter::new()
+            .readable(kbd_handle)               // 0
+            .readable(term_stdout.handle())     // 1
+            .readable(blink_read.handle())      // 2
+            .readable(term_requests.handle());  // 3
+
+
+        // while idle, dusk can open a job. while active, dusk can release it
+        waiter = match &job {
+            Some(job) => waiter.on(
+                job.session.handle(),
+                Signal::READABLE | Signal::PEER_CLOSED,
+            ),
+            None => waiter.readable(accept.handle()),
+        };
+
+        if grid.input.has_pending() {
+            waiter = waiter.on(writer.handle(), Signal::WRITABLE | Signal::PEER_CLOSED);
+        }
+
         waiter.wait()?;
         grid.draw_cursor(false);
 
@@ -170,7 +232,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                     if !check_flag(grid.termios.c_lflag, ICANON) {
                         // raw mode: forward translated byte sequences directly without canonical editing
                         if !translated.is_empty() {
-                            let _ = sys_write_bytes(term_stdin.handle(), &translated);
+                            grid.input.enqueue(&translated);
                         }
                         // ISIG handling
                         //  TODO:
@@ -244,11 +306,13 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                                     },
                                     b'\n' => {
                                         grid.can_buffer.push(b'\n');
-                                        let _ = sys_write_bytes(term_stdin.handle(), &grid.can_buffer);
+                                        grid.input.enqueue(&grid.can_buffer);
                                         grid.can_buffer.clear();
                                     },
                                     other => {
-                                        grid.can_buffer.push(other);
+                                        if grid.can_buffer.len() < INPUT_BATCH_LIMIT - 1 {
+                                            grid.can_buffer.push(other);
+                                        }
                                     },
                                 }
                             }
@@ -261,90 +325,142 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
         // application output
         if waiter.ready(1) {
-            match sys_read(term_stdout.handle(), app_buf.as_mut_ptr(), app_buf.len(), 0) {
-                Ok(n) if n > 0 => {
-                    let oflag = grid.termios.c_oflag;
+            // give keyboard, cursor blink, and terminal control a turn under heavy output
+            for _ in 0..8 {
+                let packet = match output_reader.poll_packet(&from_shell, |e| e.kind == ErrorKind::WouldBlock)? {
+                    Poll::Pending => break,
+                    Poll::Ready(None) => break 'terminal,
+                    Poll::Ready(Some(packet)) => packet,
+                };
 
-                    if check_flag(oflag, OPOST) {
-                        for &app_byte in &app_buf[..n] {
-                            let mut processed_byte = app_byte;
+                if packet.kind != KIND_BYTES {
+                    return Err(Error::invalid_encoding("Gloam expected terminal bytes from Dusk".into()));
+                }
 
-                            if check_flag(oflag, OLCUC) && processed_byte.is_ascii_lowercase() {
-                                processed_byte = processed_byte.to_ascii_uppercase();
-                            }
-
-                            if processed_byte == b'\r' {
-                                if check_flag(oflag, OCRNL) {
-                                    processed_byte = b'\n';
-                                } else if check_flag(oflag, ONOCR) && grid.cursor_x == 0 {
-                                    continue;
-                                }
-                            } else if processed_byte == b'\n' && check_flag(oflag, ONLCR) {
-                                vte_parser.advance(&mut grid, &[b'\r', b'\n']);
-                                continue;
-                            }
-
-                            if processed_byte == b'\n' && check_flag(oflag, ONLRET) {
-                                grid.cursor_x = 0;
-                            }
-
-                            vte_parser.advance(&mut grid, &[processed_byte]);
-                        }
-                    } else {
-                        // raw mode
-                        vte_parser.advance(&mut grid, &app_buf[..n]);
-                    }
-                },
-                Ok(0) => {
-                    break;
-                },
-                _ => {},
+                paint_output(&mut grid, &mut vte_parser, &packet.payload);
             }
         }
 
         if waiter.ready(3) {
-            match ctrl_term.recv_packet::<TermCommand>() {
-                Ok((_header, cmd)) => match cmd {
-                    TermCommand::SetTermios(t) => {
-                        let canonical = check_flag(t.c_lflag, ICANON);
+            for _ in 0..8 {
+                let packet = match control_packets.poll_packet(
+                    &from_app_control,
+                    |e| e.kind == ErrorKind::WouldBlock,
+                )? {
+                    Poll::Pending => break,
+                    Poll::Ready(None) => break 'terminal,
+                    Poll::Ready(Some(packet)) => packet,
+                };
 
-                        let min = if canonical { 1 } else { t.c_cc[VMIN] as usize };
+                let request = decode_request(packet.as_ref())?;
+                let result = (|| -> Result<Vec<u8>, Error> {
+                    if packet.display.is_some() {
+                        return Err(Error::invalid_encoding("terminal request has a display".into()));
+                    }
 
-                        let timeout_ds = if canonical { 0 } else { t.c_cc[VTIME] as usize };
+                    if request.operation == SET_TERMIOS {
+                        grid.apply_termios(decode_termios(request.arguments)?);
+                        return Ok(Vec::new());
+                    }
+                    decode_ack(request.arguments)?;
 
-                        let _current_is_raw = grid.termios != Termios::default();
-                        let _new_is_default = t == Termios::default();
+                    match request.operation {
+                        GET_TERMIOS => Ok(encode_termios(&grid.termios).to_vec()),
+                        GET_WINSIZE => Ok([
+                            height_chars as u16, width_chars as u16,
+                            width_cols as u16, height_rows as u16,
+                        ].into_iter().flat_map(u16::to_le_bytes).collect()),
+                        GET_CURSOR => Ok([
+                            grid.cursor_y as u32, grid.cursor_x as u32,
+                        ].into_iter().flat_map(u32::to_le_bytes).collect()),
+                        CLEAR => {
+                            grid.clear_screen();
+                            Ok(Vec::new())
+                        },
+                        _ => Err(Error::invalid_argument("unknown terminal operation".into())),
+                    }
+                })();
 
-                        grid.apply_termios(t);
-                        let _ = sys_set_read_policy(term_stdin.handle(), min, timeout_ds);
+                let body = match &result {
+                    Ok(bytes) => ReplyBody::Success(bytes),
+                    Err(error) => ReplyBody::Failure {
+                        code: core::num::NonZeroU32::MIN,
+                        message: &error.message,
                     },
-                    TermCommand::GetTermios => {
-                        let _ = ctrl_term.send_packet(PacketType::Termios as u32, &grid.termios);
-                    },
-                    TermCommand::GetWindowSize => {
-                        let wsize = WinSize {
-                            ws_row: height_chars as u16,
-                            ws_col: width_chars as u16,
-                            ws_xpixel: width_cols as u16,
-                            ws_ypixel: height_rows as u16,
-                        };
-                        let _ = ctrl_term.send_packet::<WinSize>(PacketType::TermSize as u32, &wsize);
-                    },
-                    TermCommand::GetCursorPosition => {
-                        let cursor = (grid.cursor_y, grid.cursor_x);
-                        let _ = ctrl_term.send_packet::<(usize, usize)>(PacketType::TermCursorPos as u32, &cursor);
-                    },
-                    TermCommand::Clear => {
-                        grid.clear_screen();
-                    },
-                },
-                Err(_) => {},
+                };
+                let reply = encode_reply(Reply { id: request.id, body })?;
+                term_replies.publish_packet(PacketRef::new(KIND_REPLY, &reply), true)?;
             }
         }
 
-        waiter.clear();
+        // keyboard handling and terminal escape replies can both enqueue bytes
+        // flush() already retains the pending packet on WouldBlock
+        if grid.input.has_pending() {
+            match grid.input.flush(writer) {
+                Ok(()) => {},
+                Err(e) if e.kind == ErrorKind::BrokenSocket && job.is_some() => {
+                    // stage zero closed stdin. the rest of its job may still be running
+                    grid.input = TerminalInput::default();
+                },
+                Err(e) if e.kind == ErrorKind::BrokenSocket => break 'terminal,
+                Err(e) => return Err(e),
+            }
+        }
+
+        let session_readable = waiter.ready_with(4, Signal::READABLE);
+        let session_closed = waiter.ready_with(4, Signal::PEER_CLOSED);
+
+        if session_readable || session_closed {
+            if let Some(previous) = job.take() {
+                // dusk writes one byte to release the keyboard and waits for an ack
+                // if dusk died, dropping the route also releases its keyboard pipe
+                grid.input = TerminalInput::default();
+                grid.can_buffer.clear();
+                drop(previous.writer);
+
+                if session_readable && !session_closed {
+                    let mut release = [0u8; 1];
+                    if previous.session.read(&mut release)? == 1 {
+                        let _ = previous.session.write_all(&[0]);
+                    }
+                }
+            } else {
+                match accept_job_input(&accept) {
+                    Ok(next) => {
+                        grid.input = TerminalInput::default();
+                        grid.can_buffer.clear();
+                        job = Some(next);
+                    },
+                    Err(e) => {
+                        let _ = log.write_string(format!("cannot attach job keyboard: {e}"));
+                    },
+                }
+            }
+        }
     }
     Ok(())
+}
+
+struct JobInput {
+    session: Socket,
+    writer: Socket,
+}
+
+fn accept_job_input(accept: &Socket) -> Result<JobInput, Error> {
+    let mut record = [0u8; 8];
+    accept.read_exact(&mut record)?;
+
+    let session_id = u32::from_le_bytes(record[..4].try_into().unwrap());
+    let caller_id = u32::from_le_bytes(record[4..].try_into().unwrap());
+
+    let session = Socket::from_handle(HandleID(session_id as usize));
+    vsys::sys_close(HandleID(caller_id as usize))?;
+
+    let (reader, writer) = Socket::new_packet_pipe()?;
+    let offer = offer_handle(session.handle(), reader.handle(), AccessRights::READ)?;
+    session.write_all(&(offer as u64).to_le_bytes())?;
+
+    Ok(JobInput { session, writer })
 }
 
 impl TerminalGrid {
@@ -357,5 +473,37 @@ impl TerminalGrid {
         if old_icanon && !new_icanon {
             self.can_buffer.clear();
         }
+    }
+}
+
+fn paint_output(grid: &mut TerminalGrid, parser: &mut vte::Parser, bytes: &[u8]) {
+    let oflag = grid.termios.c_oflag;
+    if !check_flag(oflag, OPOST) {
+        parser.advance(grid, bytes);
+        return;
+    }
+
+    for &byte in bytes {
+        let mut byte = byte;
+        if check_flag(oflag, OLCUC) {
+            byte = byte.to_ascii_uppercase();
+        }
+
+        if byte == b'\r' {
+            if check_flag(oflag, OCRNL) {
+                byte = b'\n';
+            } else if check_flag(oflag, ONOCR) && grid.cursor_x == 0 {
+                continue;
+            }
+        } else if byte == b'\n' && check_flag(oflag, ONLCR) {
+            parser.advance(grid, b"\r\n");
+            continue;
+        }
+
+        if byte == b'\n' && check_flag(oflag, ONLRET) {
+            grid.cursor_x = 0;
+        }
+
+        parser.advance(grid, &[byte]);
     }
 }

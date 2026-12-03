@@ -14,7 +14,7 @@ use vstd::launch_adapter::{
     Environment,
     MAX_APP_ID,
 };
-use vstd::packet::record::decode_text;
+use vstd::packet::types::string::decode_text;
 use vstd::packet::{
     ReplyWriter,
     ServicePacketReader,

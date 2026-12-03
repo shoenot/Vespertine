@@ -1,7 +1,7 @@
 use core::mem::size_of;
 use core::ptr;
 
-use vespertine_abi::protocol::{
+use vespertine_abi::{
     SYSINFO_SNAPSHOT_SIZE,
     SysInfoSnapshot,
 };

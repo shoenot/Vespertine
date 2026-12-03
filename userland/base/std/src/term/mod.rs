@@ -1,7 +1,8 @@
 use vespertine_abi::app::termios::*;
-use vespertine_abi::protocol::PacketType;
-use vespertine_abi::tag::CAP_APP_TERMCTRL;
-
+pub use vpacket::terminal as control;
+use control::*;
+use vespertine_abi::tag::{CAP_APP_TERM_REPLY, CAP_APP_TERM_REQUEST};
+use vrt::mutex::Mutex;
 use crate::socket::Socket;
 use crate::{
     Error,
@@ -9,45 +10,43 @@ use crate::{
     env,
 };
 
-fn get_ctrl_sock() -> Result<Socket, Error> {
-    let term = env::capability(CAP_APP_TERMCTRL)
-        .ok_or(Error { kind: ErrorKind::NotFound, message: "Terminal control socket not found".into() })?
-        .id;
-    Ok(Socket::borrow_handle(term))
+static NEXT_ID: Mutex<u32> = Mutex::new(1);
+
+fn call<T>(operation: u32, arguments: &[u8], decode: impl FnOnce(&[u8]) -> Result<T, vpacket::Error>) -> Result<T, Error> {
+    let missing = || Error {
+        kind: ErrorKind::NotFound,
+        message: "Terminal control capability missing".into(),
+    };
+    let requests = Socket::borrow_handle(env::capability(CAP_APP_TERM_REQUEST).ok_or_else(missing)?.id);
+    let replies = Socket::borrow_handle(env::capability(CAP_APP_TERM_REPLY).ok_or_else(missing)?.id);
+    let mut next_id = NEXT_ID.lock();
+
+    exchange(
+        &replies, &mut next_id,
+        |packet| requests.publish_packet(packet, false),
+        operation, arguments, decode,
+    )
 }
 
 pub fn get_terminfo() -> Result<Termios, Error> {
-    let sock = get_ctrl_sock()?;
-    sock.send_packet(PacketType::TermCommand as u32, &TermCommand::GetTermios)?;
-    let (_, termios) = sock.recv_packet::<Termios>()?;
-    Ok(termios)
+    call(GET_TERMIOS, &[], decode_termios)
 }
 
-pub fn set_terminfo(t: Termios) -> Result<(), Error> {
-    let sock = get_ctrl_sock()?;
-    let cmd = TermCommand::SetTermios(t);
-    let ret = sock.send_packet(PacketType::TermCommand as u32, &cmd);
-    ret
+pub fn set_terminfo(term: Termios) -> Result<(), Error> {
+    call(SET_TERMIOS, &encode_termios(&term), decode_ack)
 }
 
 pub fn get_termsize() -> Result<(usize, usize), Error> {
-    let sock = get_ctrl_sock()?;
-    sock.send_packet(PacketType::TermCommand as u32, &TermCommand::GetWindowSize)?;
-    let (_, winsz) = sock.recv_packet::<WinSize>()?;
-    Ok((winsz.ws_row as usize, winsz.ws_col as usize))
+    let size = call(GET_WINSIZE, &[], decode_winsize)?;
+    Ok((usize::from(size.ws_row), usize::from(size.ws_col)))
 }
 
 pub fn get_term_cursor_position() -> Result<(usize, usize), Error> {
-    let sock = get_ctrl_sock()?;
-    sock.send_packet(PacketType::TermCommand as u32, &TermCommand::GetCursorPosition)?;
-    let (_, (row, column)) = sock.recv_packet::<(usize, usize)>()?;
-    Ok((row, column))
+    call(GET_CURSOR, &[], decode_cursor)
 }
 
 pub fn clear_term_screen() -> Result<(), Error> {
-    let sock = get_ctrl_sock()?;
-    let res = sock.send_packet(PacketType::TermCommand as u32, &TermCommand::Clear);
-    res
+    call(CLEAR, &[], decode_ack)
 }
 
 pub fn set_raw_mode() -> Result<(), Error> {

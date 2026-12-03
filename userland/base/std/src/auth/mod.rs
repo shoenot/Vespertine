@@ -7,10 +7,6 @@ use alloc::vec::Vec;
 use vespertine_abi::app::auth::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;
-use vespertine_abi::typed::{
-    USER_NAME_MAX,
-    UserValue,
-};
 use vespertine_abi::{
     AccessRights,
     UserID,
@@ -24,8 +20,8 @@ use vpacket::packet::record::{
 use crate::packet::record::{
     Field,
     encode_record,
-    encode_text,
 };
+use crate::packet::types::string::encode_text;
 use crate::packet::{
     CallError,
     CallResult,
@@ -35,7 +31,11 @@ use crate::packet::{
     encode_u64_value,
 };
 use crate::socket::Socket;
-use crate::typed::named_user_value;
+use crate::typed::{
+    USER_NAME_MAX,
+    UserValue,
+    named_user_value,
+};
 use crate::{
     Error,
     ErrorKind,
@@ -89,10 +89,10 @@ impl AccountInfo {
             ACCOUNT_RECORD,
             &[
                 Field::Number(u64::from(self.user.id)),
-                Field::Text(user_text(&self.user.name, self.user.name_len)?),
-                Field::Text(user_text(&self.user.display_name, self.user.display_name_len)?),
-                Field::Text(user_text(&self.user.first_name, self.user.first_name_len)?),
-                Field::Text(user_text(&self.user.last_name, self.user.last_name_len)?),
+                Field::Text(self.user.name()),
+                Field::Text(self.user.display_name()),
+                Field::Text(self.user.first_name()),
+                Field::Text(self.user.last_name()),
                 Field::Text(&self.user_root),
                 Field::List(roles.into_iter().map(Field::Text).collect()),
             ],
@@ -136,13 +136,6 @@ impl AccountInfo {
             roles: roles.into_iter().map(String::from).collect(),
         })
     }
-}
-
-fn user_text(bytes: &[u8], len: u8) -> Result<&str, Error> {
-    bytes
-        .get(..usize::from(len))
-        .and_then(|bytes| core::str::from_utf8(bytes).ok())
-        .ok_or_else(|| Error::invalid_encoding("invalid account name bytes".into()))
 }
 
 fn validate_account_fields(root: &str, roles: &[&str]) -> Result<(), Error> {

@@ -15,6 +15,7 @@ use vespertine_abi::{
 };
 
 use crate::object::invoke::InvokeContext;
+use crate::object::ipc::pipeline::PacketPipeEnd;
 use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::vfs::{
     kernel_close,
@@ -90,7 +91,16 @@ enum ProbeInput {
 async fn spawn_vtest(pm: HandleID, elf: HandleID, args: &[u8], input: ProbeInput) -> (HandleID, HandleID) {
     let ctx = InvokeContext::kernel();
     let root = HandleID(0);
-    let (parent_io, child_io) = init_ipc_pipeline();
+    let (parent_io, child_io) = if matches!(input, ProbeInput::None) {
+        let (source, sink) = PacketPipeEnd::new_pair().expect("create vtest output pipe");
+        let proc = crate::process::current_process().expect("current process for vtest output");
+        let mut handles = proc.handles.write();
+        let source = handles.insert(source, AccessRights::READ);
+        let sink = handles.insert(sink, AccessRights::WRITE);
+        (source, sink)
+    } else {
+        init_ipc_pipeline()
+    };
     let name = "vtest";
     let spawn = ProcManOp::Spawn {
         name_ptr: name.as_ptr() as usize,

@@ -3,30 +3,31 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use vespertine_abi::Signal;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vpacket::packet::record::{
     FieldType,
     TEXT,
 };
 
+use crate::clock::get_monotonic_time;
 use crate::packet::record::{
     Field,
     encode_record,
-    encode_text,
 };
+use crate::packet::types::string::encode_text;
 use crate::packet::{
     CallResult,
     RecordDescriptor,
     ServiceClient,
 };
+use crate::proc::wait_until;
 use crate::socket::Socket;
 use crate::{
-    Error,
-    Read,
-    Write,
+    Error, ErrorKind, Read, Write
 };
 
-const READ_TIMEOUT_DS: usize = 20;
+const REPLY_TIMEOUT_NS: usize = 2_000_000_000;
 const MAX_ENTRIES: usize = 32;
 const MAX_NAME: usize = 128;
 const MAX_VALUE: usize = 1024;
@@ -86,21 +87,46 @@ impl Environment {
     }
 }
 
-struct AdapterSocket<'a>(&'a Socket);
+struct AdapterSocket<'a> {
+    socket: &'a Socket,
+    deadline_ns: usize,
+}
 
 impl Read for AdapterSocket<'_> {
     type Error = Error;
-    fn read(&self, buf: &mut [u8]) -> Result<usize, Error> { self.0.read_timeout(buf, READ_TIMEOUT_DS) }
+
+    fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let reader = self.socket.try_reader();
+        while get_monotonic_time()? < self.deadline_ns {
+            match reader.read(buf) {
+                Ok(count) => return Ok(count),
+                Err(error) if error.kind == ErrorKind::WouldBlock => {},
+                Err(error) => return Err(error),
+            }
+            let ready = wait_until(self.socket.handle(), Signal::READABLE, self.deadline_ns)?;
+            if ready == Signal(0) {
+                break;
+            }
+        }
+        Err(Error::unknown("launch adapter reply timed out".into()))
+    }
 }
 
 impl Write for AdapterSocket<'_> {
     type Error = Error;
-    fn write(&self, buf: &[u8]) -> Result<usize, Error> { self.0.write(buf) }
+
+    fn write(&self, buf: &[u8]) -> Result<usize, Error> {
+        self.socket.write(buf)
+    }
 }
 
 pub fn environment(socket: &Socket, app_id: &str) -> Result<Vec<(String, String)>, Error> {
-    let mut session = ServiceClient::from_transport(AdapterSocket(socket));
     let arg = encode_text(app_id, MAX_APP_ID)?;
+    let deadline_ns = get_monotonic_time()?.saturating_add(REPLY_TIMEOUT_NS);
+    let mut session = ServiceClient::from_transport(AdapterSocket { socket, deadline_ns });
     let result = session.call(ENVIRONMENT_REQUEST, Some(&arg)).map_err(Error::from)?;
     Ok(Environment::decode(&result)?.0)
 }

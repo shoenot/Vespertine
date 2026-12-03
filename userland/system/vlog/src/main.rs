@@ -139,7 +139,7 @@ fn main() -> Result<(), Error> {
             }
 
             let client = &mut clients[i];
-            let frame = client.reader.poll_packet(&client.socket, |error| error.kind == ErrorKind::WouldBlock);
+            let frame = client.reader.poll_packet(&client.socket.try_reader(), |error| error.kind == ErrorKind::WouldBlock);
             match frame {
                 Ok(Poll::Pending) => {},
                 Ok(Poll::Ready(Some(frame))) => {
@@ -189,10 +189,7 @@ fn main() -> Result<(), Error> {
             let socket = Socket::from_handle(session);
             let process = Process::from_handle(process);
 
-            if clients.len() < 63 &&
-                let Ok(caller) = process.info() &&
-                socket.set_nonblocking(true).is_ok()
-            {
+            if clients.len() < 63 && let Ok(caller) = process.info() {
                 clients.push(Client { socket, caller, reader: ServicePacketReader::new(MAX_LOG_PAYLOAD_BYTES) });
             }
         }

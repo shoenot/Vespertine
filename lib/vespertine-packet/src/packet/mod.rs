@@ -4,6 +4,9 @@ mod reader;
 mod rpc;
 mod transport;
 mod writer;
+mod display;
+mod pipeline;
+pub mod types;
 
 use alloc::format;
 use alloc::string::String;
@@ -12,11 +15,14 @@ use alloc::vec::Vec;
 pub use client::*;
 pub use kinds::item::*;
 pub use kinds::record;
-pub use kinds::value::*;
 pub use reader::*;
 pub use rpc::*;
 use vespertine_abi::packet::HeaderError;
 pub use writer::*;
+pub use display::*;
+pub use pipeline::*;
+pub use types::datetime::{decode_datetime_value, encode_datetime_value};
+pub use types::int::{decode_u64_value, encode_u64_value, write_u64_value};
 
 use crate::Error;
 

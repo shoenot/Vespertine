@@ -62,7 +62,11 @@ impl Future for AsyncSleep {
 pub fn sleep_async(ms: usize) -> AsyncSleep { sleep_async_ns(ms.saturating_mul(1_000_000)) }
 
 pub fn sleep_async_ns(ns: usize) -> AsyncSleep {
-    AsyncSleep { target_ticks: get_time().saturating_add(ns_to_ticks(ns)), armed: false, registration: TimerRegistration::new() }
+    sleep_until_ticks(get_time().saturating_add(ns_to_ticks(ns)))
+}
+
+pub fn sleep_until_ticks(target_ticks: usize) -> AsyncSleep {
+    AsyncSleep { target_ticks, armed: false, registration: TimerRegistration::new() }
 }
 
 impl Drop for AsyncSleep {

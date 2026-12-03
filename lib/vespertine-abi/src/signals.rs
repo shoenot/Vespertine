@@ -9,6 +9,9 @@ define_bitflags! {
         WRITABLE    = 1 << 1;
         PEER_CLOSED = 1 << 2;
         TERMINATED  = 1 << 3;
+        USER_0      = 1 << 4;
+        USER_1      = 1 << 5;
+        USER_2      = 1 << 6;
     }
 }
 

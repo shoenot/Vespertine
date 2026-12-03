@@ -3,10 +3,7 @@ use vcli::args::{
     Opt,
 };
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vespertine_abi::typed::{
-    DATETIME_HAS_OFFSET,
-    DateTimeValue,
-};
+use vstd::typed::DateTimeValue;
 use vespertine_abi::{
     FileStat,
     ObjectType,
@@ -126,12 +123,9 @@ fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &
 }
 
 fn timestamp(unix_seconds: i64, nanos: i64) -> Result<DateTimeValue, Error> {
-    let nanos = u32::try_from(nanos)
-        .ok()
-        .filter(|&nanos| nanos < 1_000_000_000)
-        .ok_or_else(|| Error::invalid_encoding("invalid file timestamp".into()))?;
-
-    Ok(DateTimeValue { unix_seconds, nanos, offset_minutes: 0, flags: DATETIME_HAS_OFFSET, calendar: 0, reserved: 0 })
+    let invalid = || Error::invalid_encoding("invalid file timestamp".into());
+    let nanos = u32::try_from(nanos).map_err(|_| invalid())?;
+    DateTimeValue::from_utc(unix_seconds, nanos).map_err(|_| invalid())
 }
 
 pub fn mkdir(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {

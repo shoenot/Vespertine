@@ -2,7 +2,6 @@ use crate::{
     AccessRights,
     BrokerOp,
     CapabilityID,
-    ChannelOp,
     ClockOp,
     DirectoryOp,
     FileOp,
@@ -65,29 +64,29 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
     Ok(match u32_at(bytes, 0)? {
         0 => Invocation::Ping,
         1 => Invocation::Info(decode_info(op)?),
-        2 => Invocation::Channel(decode_channel(op)?),
-        3 => Invocation::Directory(decode_directory(op)?),
-        4 => Invocation::File(decode_file(op)?),
-        5 => Invocation::Vmo(decode_vmo(op)?),
-        6 => Invocation::Proc(decode_proc(op)?),
-        7 => Invocation::Thread(match u32_at(op, 0)? {
+        2 => Invocation::Directory(decode_directory(op)?),
+        3 => Invocation::File(decode_file(op)?),
+        4 => Invocation::Vmo(decode_vmo(op)?),
+        5 => Invocation::Proc(decode_proc(op)?),
+        6 => Invocation::Thread(match u32_at(op, 0)? {
             0 => ThreadOp::Kill,
             1 => ThreadOp::Join,
             2 => ThreadOp::GetID,
             _ => return Err(BAD),
         }),
-        8 => Invocation::ProcessManager(decode_procman(op)?),
-        9 => Invocation::MemoryManager(single_variant(op, |b| Ok(MemManOp::CreatePool { limit: word(b, 0)? }))?),
-        10 => Invocation::Broker(single_variant(op, |b| {
+        7 => Invocation::ProcessManager(decode_procman(op)?),
+        8 => Invocation::MemoryManager(single_variant(op, |b| Ok(MemManOp::CreatePool { limit: word(b, 0)? }))?),
+        9 => Invocation::Broker(single_variant(op, |b| {
             Ok(BrokerOp::Request { capability: CapabilityID(word(b, 0)?), requested_rights: rights(b, 8)? })
         })?),
-        11 => Invocation::MemPool(decode_mempool(op)?),
-        12 => Invocation::Clock(decode_clock(op)?),
-        13 => Invocation::Socket(decode_socket(op)?),
-        14 => Invocation::Portal(decode_portal(op)?),
-        15 => Invocation::Wait(decode_wait(op)?),
-        16 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
-        17 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
+        10 => Invocation::MemPool(decode_mempool(op)?),
+        11 => Invocation::Clock(decode_clock(op)?),
+        12 => Invocation::Socket(decode_socket(op)?),
+        13 => Invocation::Portal(decode_portal(op)?),
+        14 => Invocation::Wait(decode_wait(op)?),
+        15 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
+        16 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
+        17 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
         _ => return Err(BAD),
     })
 }
@@ -95,9 +94,17 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
 fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
     let body = op.get(8..).ok_or(BAD)?;
     Ok(match u32_at(op, 0)? {
-        0 => SocketOp::Create { sourceproc: HandleID(word(body, 0)?), sinkproc: HandleID(word(body, 8)?) },
-        1 => SocketOp::SetNB { nb: bool_at(body, 0)? },
-        2 => SocketOp::SetReadPolicy { min: word(body, 0)?, timeout_ds: word(body, 8)? },
+        0 => SocketOp::Create,
+        1 => SocketOp::TryRead { buffer_ptr: word(body, 0)?, len: word(body, 8)? },
+        2 => SocketOp::CreatePacketPipe,
+        3 => SocketOp::PublishPacket {
+            kind: u16::from_le_bytes(read(body, 0)?),
+            flags: u16::from_le_bytes(read(body, 2)?),
+            display_ptr: word(body, 8)?,
+            display_len: word(body, 16)?,
+            payload_ptr: word(body, 24)?,
+            payload_len: word(body, 32)?,
+        },
         _ => return Err(BAD),
     })
 }
@@ -136,22 +143,6 @@ fn decode_signal(b: &[u8], at: usize) -> Result<Signal, SysError> {
         return Err(BAD);
     };
     Ok(Signal(bits))
-}
-
-fn decode_channel(op: &[u8]) -> Result<ChannelOp, SysError> {
-    let b = op.get(8..).ok_or(BAD)?;
-    Ok(match u32_at(op, 0)? {
-        0 => {
-            let len = byte(b, 64)?;
-            if len > 64 {
-                return Err(BAD);
-            };
-            ChannelOp::PushSmall { data: read(b, 0)?, len }
-        },
-        1 => ChannelOp::PushLarge { vmo_handle: handle(b, 0)?, offset: word(b, 8)?, len: word(b, 16)? },
-        2 => ChannelOp::Pull { buffer_ptr: word(b, 0)? },
-        _ => return Err(BAD),
-    })
 }
 
 fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
@@ -232,6 +223,7 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         8 => ProcOp::SendSignal { code: u32_at(b, 0)? },
         9 => ProcOp::ClaimNotifications,
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
+        11 => ProcOp::GetMonotonicTime,
         _ => return Err(BAD),
     })
 }
@@ -252,6 +244,7 @@ fn decode_mempool(op: &[u8]) -> Result<MemPoolOp, SysError> {
         0 => MemPoolOp::AllocateVmo { size: word(b, 0)? },
         1 => MemPoolOp::CreateSubPool { limit: word(b, 0)? },
         2 => MemPoolOp::RequestExpansion { additional_bytes: word(b, 0)? },
+        4 => MemPoolOp::CreateEvent,
         3 => MemPoolOp::CreateIoQueue { entries: word(b, 0)? },
         _ => return Err(BAD),
     })
@@ -282,6 +275,7 @@ fn decode_wait(op: &[u8]) -> Result<WaitOp, SysError> {
     Ok(match u32_at(op, 0)? {
         0 => WaitOp::One(decode_signal(b, 0)?),
         1 => WaitOp::Many { items_ptr: word(b, 0)?, count: word(b, 8)? },
+        3 => WaitOp::ManyUntil { items_ptr: word(b, 0)?, count: word(b, 8)?, deadline_ns: word(b, 16)? },
         2 => WaitOp::ManyTimed { items_ptr: word(b, 0)?, count: word(b, 8)?, timeout_ns: word(b, 16)? },
         _ => return Err(BAD),
     })

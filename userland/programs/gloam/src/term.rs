@@ -1,13 +1,51 @@
 use core::cmp;
 use core::ops::Range;
+use core::task::Poll;
 
 use vespertine_abi::app::termios::*;
 use vstd::fb::Framebuffer;
 use vstd::prelude::*;
-use vsys::sys_write_bytes;
 use vte::Perform;
 
 use crate::font;
+
+use vespertine_abi::packet::KIND_BYTES;
+use vstd::packet::{PacketRef, PendingPacketWrite};
+
+pub const INPUT_BATCH_LIMIT: usize = 4096;
+
+#[derive(Default)]
+pub struct TerminalInput {
+    queued: Vec<u8>,
+    pending: Vec<u8>,
+}
+
+impl TerminalInput {
+    pub fn enqueue(&mut self, bytes: &[u8]) {
+        if bytes.len() <= INPUT_BATCH_LIMIT - self.queued.len() {
+            self.queued.extend_from_slice(bytes);
+        }
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty() || !self.queued.is_empty()
+    }
+
+    pub fn flush(&mut self, sink: &Socket) -> Result<(), Error> {
+        while self.has_pending() {
+            if self.pending.is_empty() {
+                core::mem::swap(&mut self.pending, &mut self.queued);
+            }
+
+            match sink.publish_packet(PacketRef::new(KIND_BYTES, &self.pending), true) {
+                Ok(()) => self.pending.clear(),
+                Err(error) if error.kind == ErrorKind::WouldBlock => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}
 
 pub const PADDING_X: usize = 12;
 pub const PADDING_Y: usize = 12;
@@ -39,7 +77,7 @@ pub struct TerminalGrid {
     pub present_from: Option<usize>,
     pub saved_screen: Option<SavedScreen>,
     pub fb: Framebuffer,
-    pub app_source: HandleID,
+    pub input: TerminalInput,
 }
 
 pub struct SavedScreen {
@@ -117,7 +155,7 @@ impl Perform for TerminalGrid {
                     match param {
                         [6] => {
                             let reply = format!("\x1b[{};{}R", self.cursor_y + 1, self.cursor_x + 1);
-                            let _ = sys_write_bytes(self.app_source, reply.as_bytes());
+                            self.input.enqueue(reply.as_bytes());
                         },
                         _ => {},
                     }

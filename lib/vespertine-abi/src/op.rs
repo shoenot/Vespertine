@@ -4,18 +4,18 @@ use super::*;
 
 #[repr(C)]
 #[derive(Debug)]
-pub enum ChannelOp {
-    PushSmall { data: [u8; 64], len: u8 },
-    PushLarge { vmo_handle: HandleID, offset: usize, len: usize },
-    Pull { buffer_ptr: usize },
-}
-
-#[repr(C)]
-#[derive(Debug)]
 pub enum SocketOp {
-    Create { sourceproc: HandleID, sinkproc: HandleID },
-    SetNB { nb: bool }, // non blocking not non binary. but could be non binary. up to u.
-    SetReadPolicy { min: usize, timeout_ds: usize },
+    Create,
+    TryRead { buffer_ptr: usize, len: usize },
+    CreatePacketPipe,
+    PublishPacket {
+        kind: u16,
+        flags: u16,
+        display_ptr: usize,
+        display_len: usize,
+        payload_ptr: usize,
+        payload_len: usize,
+    },
 }
 
 #[repr(C)]
@@ -157,6 +157,7 @@ pub enum ProcOp {
     Exit {
         code: u32,
     },
+    GetMonotonicTime,
 }
 
 #[repr(C)]
@@ -222,6 +223,7 @@ pub enum MemPoolOp {
     CreateSubPool { limit: usize },
     RequestExpansion { additional_bytes: usize },
     CreateIoQueue { entries: usize },
+    CreateEvent,
 }
 
 #[repr(C)]
@@ -237,6 +239,7 @@ pub enum WaitOp {
     One(Signal),
     Many { items_ptr: usize, count: usize },
     ManyTimed { items_ptr: usize, count: usize, timeout_ns: usize },
+    ManyUntil { items_ptr: usize, count: usize, deadline_ns: usize },
 }
 
 #[repr(C)]

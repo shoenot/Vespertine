@@ -4,9 +4,6 @@ id = "ports.antirez.kilo"
 
 [entrypoints.main]
 binary = "kilo"
-input =  "terminal"
-modes = ["terminal"]
-default = "terminal"
 
 [permissions]
 filesystem = "mutable"

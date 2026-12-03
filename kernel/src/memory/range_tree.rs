@@ -112,20 +112,6 @@ impl<T> RangeMap<T> {
         None
     }
 
-    pub fn get_mut(&mut self, addr: usize) -> Option<(usize, usize, &mut T)> {
-        let mut current = &mut self.root;
-        while let Some(node) = current {
-            if addr < node.start {
-                current = &mut node.left;
-            } else if addr >= node.end {
-                current = &mut node.right;
-            } else {
-                return Some((node.start, node.end, &mut node.value));
-            }
-        }
-        None
-    }
-
     pub fn get_by_start(&self, start: usize) -> Option<RangeEntry<'_, T>> {
         let mut current = &self.root;
         while let Some(node) = current {

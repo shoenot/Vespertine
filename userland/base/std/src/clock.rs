@@ -5,12 +5,10 @@ use vespertine_abi::{
 };
 use vrt::once::OnceCell;
 use vsys::{
-    sys_close,
-    sys_get_time,
-    sys_sleep,
+    sys_close, sys_get_monotonic_time, sys_get_time, sys_sleep
 };
 
-use crate::Error;
+use crate::{Error, env};
 use crate::broker::Broker;
 use crate::fs::{
     Path,
@@ -57,4 +55,9 @@ impl Time {
             .get_or_init(|| Clock::request(AccessRights::WRITE).expect("Program does not have the appropriate Clock capability"));
         clock.sleep_ms(ms)
     }
+}
+
+// nanoseconds
+pub fn get_monotonic_time() -> Result<usize, Error> {
+    sys_get_monotonic_time(env::self_handle()).map_err(Error::from)
 }

@@ -5,6 +5,7 @@ mod error;
 
 pub mod packet;
 pub mod payload;
+pub mod terminal;
 
 pub use error::{
     Error,

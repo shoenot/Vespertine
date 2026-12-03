@@ -19,10 +19,6 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     MAX_FRAME_BODY,
 };
-use vespertine_abi::typed::{
-    DATETIME_HAS_OFFSET,
-    DateTimeValue,
-};
 use vstd::clock::Time;
 use vstd::packet::{
     PacketOutput,
@@ -34,7 +30,9 @@ use vstd::packet::{
 };
 use vstd::prelude::*;
 use vstd::typed::{
+    DATETIME_HAS_OFFSET,
     DateTimeStyle,
+    DateTimeValue,
     datetime_display,
 };
 
@@ -80,7 +78,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         let seconds = i64::try_from(seconds).map_err(|_| Error::invalid_argument("clock timestamp out of range".into()))?;
         let nanos = u32::try_from(nanos).map_err(|_| Error::invalid_argument("clock nanoseconds out of range".into()))?;
 
-        return emit(out, utc_value(seconds, nanos)?, zone, style);
+        return emit(out, DateTimeValue::from_utc(seconds, nanos)?, zone, style);
     }
 
     match matches.positionals() {
@@ -132,23 +130,15 @@ fn emit(out: &mut PacketOutput<Socket>, mut value: DateTimeValue, zone: Option<T
     out.emit_value(&payload, || style.map(|style| datetime_display(value).style(style).to_string()))
 }
 
-fn utc_value(seconds: i64, nanos: u32) -> Result<DateTimeValue, Error> {
-    if nanos >= 1_000_000_000 {
-        return Err(Error::invalid_argument("invalid timestamp nanoseconds".into()));
-    }
-
-    Ok(DateTimeValue { unix_seconds: seconds, nanos, offset_minutes: 0, flags: DATETIME_HAS_OFFSET, calendar: 0, reserved: 0 })
-}
-
 fn parse_timestamp(text: &str) -> Result<DateTimeValue, Error> {
     if let Ok(seconds) = text.parse::<i64>() {
-        return utc_value(seconds, 0);
+        return Ok(DateTimeValue::from_utc(seconds, 0)?);
     }
 
     let datetime =
         DateTime::parse_from_rfc3339(text).map_err(|_| Error::invalid_argument("expected Unix seconds or an RFC 3339 timestamp".into()))?;
 
-    let mut value = utc_value(datetime.timestamp(), datetime.timestamp_subsec_nanos())?;
+    let mut value = DateTimeValue::from_utc(datetime.timestamp(), datetime.timestamp_subsec_nanos())?;
     value.offset_minutes = datetime.offset().local_minus_utc() / 60;
     Ok(value)
 }

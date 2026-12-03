@@ -7,10 +7,7 @@ use vespertine_abi::app::termios::{
     Termios,
 };
 use vrt::mutex::Mutex;
-use vrt::{
-    println,
-    thread,
-};
+use vrt::thread;
 use vstd::notifications::Notifications;
 use vstd::term::{
     enable_signals,
@@ -22,6 +19,8 @@ use vstd::{
     Process,
 };
 use vsys::sys_wait;
+
+use crate::terminal::terminal_println;
 
 #[derive(Clone)]
 pub struct Foreground {
@@ -36,7 +35,7 @@ impl Foreground {
         let worker = foreground.clone();
         thread::spawn(move || {
             if let Err(e) = worker.forward_interrupts() {
-                println!("dusk: interrupt worker stopped: {e}");
+                terminal_println!("dusk: interrupt worker stopped: {e}");
             }
         })?
         .detach();
@@ -58,7 +57,7 @@ impl Foreground {
 
             for process in targets {
                 if let Err(e) = process.send_interrupt() {
-                    println!("dusk: cannot interrupt foreground process: {e}");
+                    terminal_println!("dusk: cannot interrupt foreground process: {e}");
                 }
             }
         }

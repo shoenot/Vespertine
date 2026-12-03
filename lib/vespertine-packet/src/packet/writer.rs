@@ -3,13 +3,10 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
+use core::task::Poll;
 
 use vespertine_abi::packet::{
-    END,
-    FrameHeader,
-    MAX_FRAME_BODY,
-    START,
-    StartPrefix,
+    END, FrameHeader, MAX_FRAME_BODY, PacketLayout, START, StartPrefix,
 };
 use vespertine_io::IoError;
 
@@ -103,7 +100,7 @@ fn take_prefix<'a>(source: &mut &'a [u8], limit: usize) -> &'a [u8] {
 }
 
 pub struct PacketFragments<'a> {
-    kind: u16,
+    layout: PacketLayout,
     prefix: Option<[u8; vespertine_abi::packet::START_PREFIX_LEN]>,
     display: &'a [u8],
     payload: &'a [u8],
@@ -118,9 +115,18 @@ pub struct EncodedFragment<'a> {
 
 impl<'a> PacketFragments<'a> {
     pub fn new(packet: PacketRef<'a>) -> Self {
-        let prefix =
-            StartPrefix { payload_len: packet.payload.len() as u64, display_len: packet.display.map(|text| text.len() as u64) }.encode();
-        Self { kind: packet.kind, prefix: Some(prefix), display: packet.display.unwrap_or("").as_bytes(), payload: packet.payload }
+        let display = packet.display.unwrap_or("").as_bytes();
+        let payload = packet.payload;
+        let prefix = StartPrefix { 
+            payload_len: packet.payload.len() as u64, 
+            display_len: packet.display.map(|text| text.len() as u64) 
+        }.encode();
+        Self { 
+            layout: PacketLayout::new(packet.kind, display.len(), payload.len()), 
+            prefix: Some(prefix), 
+            display: packet.display.unwrap_or("").as_bytes(), 
+            payload: packet.payload 
+        }
     }
 }
 
@@ -128,22 +134,11 @@ impl<'a> Iterator for PacketFragments<'a> {
     type Item = EncodedFragment<'a>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.prefix.is_none() && self.display.is_empty() && self.payload.is_empty() {
-            return None;
-        }
-        let prefix = self.prefix.take();
-        let prefix_len = prefix.as_ref().map_or(0, |p| p.len());
-        let capacity = MAX_FRAME_BODY as usize - prefix_len;
-        let display = take_prefix(&mut self.display, capacity);
-        let payload = take_prefix(&mut self.payload, capacity - display.len());
-        let mut flags = if prefix.is_some() { START } else { 0 };
-        if self.display.is_empty() && self.payload.is_empty() {
-            flags |= END;
-        }
-        let len = prefix_len + display.len() + payload.len();
-        let header =
-            FrameHeader::new(self.kind, flags, len as u32).expect("fragment length and flags were bounded during construction").encode();
-        Some(EncodedFragment { header, prefix, display, payload })
+        let frame = self.layout.next()?;
+        let display = take_prefix(&mut self.display, frame.display_len);
+        let payload = take_prefix(&mut self.payload, frame.payload_len);
+        let prefix = if frame.start { self.prefix.take() } else { None };
+        Some(EncodedFragment { header: frame.header.encode(), prefix, display, payload })
     }
 }
 
@@ -161,4 +156,52 @@ where
         sink.write_all(fragment.payload)?;
     }
     Ok(())
+}
+
+pub struct PendingPacketWrite {
+    bytes: Vec<u8>,
+    written: usize,
+    failed: bool,
+}
+
+impl PendingPacketWrite {
+    pub fn new(packet: PacketRef<'_>) -> Self {
+        let mut bytes = Vec::new();
+
+        for fragment in PacketFragments::new(packet) {
+            bytes.extend_from_slice(&fragment.header);
+            if let Some(prefix) = fragment.prefix {
+                bytes.extend_from_slice(&prefix);
+            }
+            bytes.extend_from_slice(fragment.display);
+            bytes.extend_from_slice(fragment.payload);
+        }
+
+        Self { bytes, written: 0, failed: false }
+    }
+
+    pub fn poll_write<W: Write + ?Sized>(&mut self, sink: &W, would_block: impl Fn(&W::Error) -> bool) -> Result<Poll<()>, W::Error> 
+    where
+        W::Error: From<Error> + From<IoError> {
+        if self.failed {
+            return Err(Error::invalid_encoding("packet write has failed".into()).into());
+        }
+
+        while self.written < self.bytes.len() {
+            match sink.write(&self.bytes[self.written..]) {
+                Ok(0) => {
+                    self.failed = true;
+                    return Err(IoError::WriteZero { expected: self.bytes.len(), written: self.written }.into())
+                },
+                Ok(count) => self.written += count,
+                Err(e) if would_block(&e) => return Ok(Poll::Pending),
+                Err(e) => {
+                    self.failed = true;
+                    return Err(e);
+                },
+            }
+        }
+
+        Ok(Poll::Ready(()))
+    }
 }

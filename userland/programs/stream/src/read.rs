@@ -2,13 +2,16 @@ use vcli::args::{
     Command,
     Opt,
 };
-use vespertine_abi::typed::ValueType;
-use vstd::HandleWriter;
+use alloc::format;
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
+use vstd::packet::record::{Field, NUMBER, TEXT};
+use vstd::packet::RecordRows;
+use vstd::packet::{PacketOutput, RecordDescriptor};
 use vstd::prelude::*;
 
 use crate::{
     Input,
-    input_from_path,
+    input_from_path, write_help,
 };
 
 static READ_OPTIONS: &[Opt] = &[
@@ -23,42 +26,38 @@ static TRUNCATED_READ_OPTIONS: &[Opt] = &[
     Opt::flag("help", Some('h'), Some("help")),
 ];
 
-enum LineOutput {
-    Plain(TypedWriter<HandleWriter>),
-    Numbered(RecordStream<HandleWriter>),
+enum LineOutput<'a> {
+    Plain(&'a mut PacketOutput<Socket>),
+    Numbered(RecordRows<'a, Socket>),
 }
 
-const STREAM_LINE_SCHEMA: u64 = 2;
+const LINE_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.stream.Line",
+    version: 1,
+    fields: &[("number", NUMBER), ("line", TEXT)],
+};
 
-impl LineOutput {
-    fn new(numbered: bool) -> Result<Self, Error> {
+impl<'a> LineOutput<'a> {
+    fn new(out: &'a mut PacketOutput<Socket>, numbered: bool) -> Result<Self, Error> {
         if numbered {
-            let out = RecordStream::typed_default_out(
-                STREAM_LINE_SCHEMA,
-                &[("number", ValueType::Integer), ("line", ValueType::String)],
-                &["number", "line"],
-            )?;
-            out.table(&["number", "line"])?;
-            Ok(Self::Numbered(out))
+            Ok(Self::Numbered(out.records(LINE_RECORD)?))
         } else {
-            Ok(Self::Plain(TypedWriter::out()))
+            Ok(Self::Plain(out))
         }
     }
 
     fn line(&mut self, number: usize, input: &Input<'_>, source_line: usize, bytes: &[u8]) -> Result<(), Error> {
-        let text = str::from_utf8(bytes)
-            .map_err(|_| Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name())))?;
+        let text = str::from_utf8(bytes).map_err(|_| {
+            Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name()))
+        })?;
 
         match self {
-            Self::Plain(out) => out.value(&TypedValue::String(String::from(text))),
-            Self::Numbered(out) => out.row_values(&[TypedValue::Integer(number as i128), TypedValue::String(String::from(text))]),
-        }
-    }
-
-    fn finish(&mut self) -> Result<(), Error> {
-        match self {
-            Self::Plain(out) => out.stream_end(),
-            Self::Numbered(out) => out.finish(),
+            Self::Plain(out) => out.emit_text(text),
+            Self::Numbered(out) => out.row(
+                &[Field::Number(number as u64), Field::Text(text)], 
+                || Some(format!("{number} {text}"))
+            ),
         }
     }
 }
@@ -74,7 +73,7 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("read").options(READ_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-        return vstd::typed::write_help(USAGE.trim_end());
+        write_help(USAGE.trim_end());
     }
 
     if matches.positional_count() > 1 {
@@ -96,7 +95,7 @@ pub fn head(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("head").options(TRUNCATED_READ_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-        return vstd::typed::write_help(USAGE.trim_end());
+        write_help(USAGE.trim_end());
     }
 
     if matches.positional_count() > 1 {
@@ -118,7 +117,7 @@ pub fn tail(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("tail").options(TRUNCATED_READ_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-        return vstd::typed::write_help(USAGE.trim_end());
+        write_help(USAGE.trim_end());
     }
 
     if matches.positional_count() > 1 {
@@ -143,7 +142,8 @@ fn trim_cr(line: &mut Vec<u8>) {
 }
 
 fn copy_lines(input: &Input<'_>, numbered: bool, squeeze: bool) -> Result<(), Error> {
-    let mut out = LineOutput::new(numbered)?;
+    let mut sink = PacketOutput::stdout();
+    let mut out = LineOutput::new(&mut sink, numbered)?;
     let mut buf = [0u8; 4096];
     let mut line = Vec::new();
     let mut line_no = 1usize;
@@ -181,15 +181,16 @@ fn copy_lines(input: &Input<'_>, numbered: bool, squeeze: bool) -> Result<(), Er
         out.line(line_no, input, source_line, &line)?;
     }
 
-    out.finish()
+    Ok(())
 }
 
 fn copy_head(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Result<(), Error> {
     let limit = parse_line_limit(num_lines)?;
-    let mut out = LineOutput::new(numbered)?;
+    let mut sink = PacketOutput::stdout();
+    let mut out = LineOutput::new(&mut sink, numbered)?;
 
     if limit == 0 {
-        return out.finish();
+        return Ok(())
     }
 
     let mut buf = [0u8; 4096];
@@ -213,7 +214,7 @@ fn copy_head(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
                 emitted += 1;
 
                 if emitted >= limit {
-                    return out.finish();
+                    return Ok(())
                 }
             } else {
                 line.push(b);
@@ -226,15 +227,16 @@ fn copy_head(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
         out.line(line_no, input, line_no, &line)?;
     }
 
-    out.finish()
+    Ok(())
 }
 
 fn copy_tail(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Result<(), Error> {
     let limit = parse_line_limit(num_lines)?;
-    let mut out = LineOutput::new(numbered)?;
+    let mut sink = PacketOutput::stdout();
+    let mut out = LineOutput::new(&mut sink, numbered)?;
 
     if limit == 0 {
-        return out.finish();
+        return Ok(())
     }
 
     let mut buf = [0u8; 4096];
@@ -270,5 +272,5 @@ fn copy_tail(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
         out.line(*number, input, *number, line)?;
     }
 
-    out.finish()
+    Ok(())
 }

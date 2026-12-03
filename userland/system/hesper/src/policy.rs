@@ -9,12 +9,7 @@ use vconfig::policy::{
     parse_grant_file,
 };
 use vespertine_abi::CapabilityID;
-use vespertine_abi::tag::{
-    CAP_APP_TERMCTRL,
-    CAP_FRAMEBUFFER,
-    CAP_LIBC,
-    CAP_PROCMAN,
-};
+use vespertine_abi::tag::*;
 use vstd::NamespaceRights;
 use vstd::fs::EntryKind;
 use vstd::prelude::*;
@@ -136,7 +131,8 @@ fn parse_rights(names: &[String]) -> Result<AccessRights, Error> {
 fn resolve_capability(name: &str) -> Result<CapabilityPolicy, Error> {
     match name {
         "runtime-libc" => Ok(CapabilityPolicy { capability: CAP_LIBC, rights: AccessRights::READ | AccessRights::EXECUTE }),
-        "term-control" => Ok(CapabilityPolicy { capability: CAP_APP_TERMCTRL, rights: AccessRights::READ | AccessRights::WRITE }),
+        "term-control" => Ok(CapabilityPolicy { capability: CAP_APP_TERM_REQUEST, rights: AccessRights::WRITE }),
+        "term-connect" => Ok(CapabilityPolicy { capability: CAP_TERM_CONNECT, rights: AccessRights::READ }),
         "procman-list" => Ok(CapabilityPolicy { capability: CAP_PROCMAN, rights: AccessRights::READ | AccessRights::LIST }),
         "framebuffer" => {
             Ok(CapabilityPolicy { capability: CAP_FRAMEBUFFER, rights: AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE })
@@ -231,23 +227,21 @@ impl PolicyStore {
             )));
         }
 
-        for requested in &manifest.permissions.capabilities {
-            validate_capability(requested)?;
-
-            if !maximum.capabilities.iter().any(|allowed| allowed == requested) {
-                return Err(Error::access_denied(format!("capability {} denied by policy", requested,).into()));
-            }
-        }
         let mut capabilities = Vec::with_capacity(manifest.permissions.capabilities.len());
 
         for requested in &manifest.permissions.capabilities {
-            validate_capability(requested)?;
-
+            let capability = resolve_capability(requested)?;
             if !maximum.capabilities.iter().any(|allowed| allowed == requested) {
-                return Err(Error::access_denied(format!("capability {} denied by policy", requested,).into()));
+                return Err(Error::access_denied(format!("capability {} denied by policy", requested)));
             }
 
-            capabilities.push(resolve_capability(requested)?);
+            capabilities.push(capability);
+            if requested == "term-control" {
+                capabilities.push(CapabilityPolicy {
+                    capability: CAP_APP_TERM_REPLY,
+                    rights: AccessRights::READ,
+                });
+            }
         }
 
         Ok(LaunchPolicy { namespace_rights: requested_ns_rights, cwd_rights: parse_rights(&maximum.cwd_rights)?, capabilities })

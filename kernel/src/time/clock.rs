@@ -27,6 +27,12 @@ pub fn get_uptime_ns() -> i64 {
     ((elapsed_ticks * 1_000_000_000) / fq) as i64
 }
 
+/// Convert a deadline in the uptime clock domain to the hardware counter.
+pub fn uptime_deadline_ticks(ns: usize) -> usize {
+    let ticks = (ns as u128 * hal::timer::counter_frequency() as u128).div_ceil(1_000_000_000);
+    (*BOOT_TIMESTAMP as usize).saturating_add(usize::try_from(ticks).unwrap_or(usize::MAX))
+}
+
 // add time passed between boot timestamp and current timestamp to boot rtc timestamp
 // this is because rtc is not very accurate
 pub fn get_realtime() -> (i64, i64) {

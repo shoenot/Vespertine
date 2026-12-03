@@ -6,7 +6,6 @@ use crate::op::*;
 pub enum Invocation {
     Ping,
     Info(InfoOp),
-    Channel(ChannelOp),
     Directory(DirectoryOp),
     File(FileOp),
     Vmo(VmoOp),
@@ -22,17 +21,17 @@ pub enum Invocation {
     Wait(WaitOp),
     Notification(NotificationOp),
     IoQueue(IoQueueOp),
+    SetEvent { signals: crate::Signal },
 }
 
 impl Invocation {
     /// Returns the minimum rights checked before dispatch.
     pub fn required_rights(&self) -> AccessRights {
         match self {
+            Invocation::SetEvent { .. } => AccessRights::MUTATE,
+            Invocation::MemPool(MemPoolOp::CreateEvent) => AccessRights::CREATE,
             Invocation::Ping => AccessRights::READ,
             Invocation::Info(InfoOp::GetSnapshot { .. }) => AccessRights::READ,
-            Invocation::Channel(ChannelOp::PushSmall { .. }) => AccessRights::WRITE,
-            Invocation::Channel(ChannelOp::PushLarge { .. }) => AccessRights::WRITE,
-            Invocation::Channel(ChannelOp::Pull { .. }) => AccessRights::READ,
             Invocation::Directory(DirectoryOp::Lookup { .. }) => AccessRights::TRAVERSE,
             Invocation::Directory(DirectoryOp::Resolve { .. }) => AccessRights::TRAVERSE,
             Invocation::Directory(DirectoryOp::List { .. }) => AccessRights::LIST,
@@ -56,6 +55,7 @@ impl Invocation {
             Invocation::Vmo(VmoOp::MapIntoProc { .. }) => AccessRights::MUTATE,
             Invocation::Proc(ProcOp::Resume) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::Terminate { .. } | ProcOp::Exit { .. }) => AccessRights::WRITE,
+            Invocation::Proc(ProcOp::GetMonotonicTime) => AccessRights::READ,
             Invocation::Proc(ProcOp::GetInfo { .. }) => AccessRights::READ,
             Invocation::Proc(ProcOp::SpawnThread { .. }) => AccessRights::CREATE,
             Invocation::Proc(ProcOp::InsertHandle { .. }) => AccessRights::MUTATE,
@@ -77,9 +77,10 @@ impl Invocation {
             Invocation::MemPool(MemPoolOp::CreateIoQueue { .. }) => AccessRights::CREATE,
             Invocation::Clock(ClockOp::GetTimestamp { .. }) => AccessRights::READ,
             Invocation::Clock(ClockOp::Sleep { .. }) => AccessRights::WRITE,
-            Invocation::Socket(SocketOp::Create { .. }) => AccessRights::CREATE,
-            Invocation::Socket(SocketOp::SetNB { .. }) => AccessRights::WRITE,
-            Invocation::Socket(SocketOp::SetReadPolicy { .. }) => AccessRights::WRITE,
+            Invocation::Socket(SocketOp::Create) => AccessRights::CREATE,
+            Invocation::Socket(SocketOp::TryRead { .. }) => AccessRights::READ,
+            Invocation::Socket(SocketOp::CreatePacketPipe { .. }) => AccessRights::CREATE,
+            Invocation::Socket(SocketOp::PublishPacket { .. }) => AccessRights::WRITE,
             Invocation::Wait(..) => AccessRights::READ,
             Invocation::Portal(PortalOp::Create { .. }) => AccessRights::CREATE,
             Invocation::Portal(..) => AccessRights::WRITE,

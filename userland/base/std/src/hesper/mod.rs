@@ -19,10 +19,8 @@ use vpacket::packet::record::{
 };
 
 use crate::packet::record::Field::*;
-use crate::packet::record::{
-    encode_record,
-    encode_text,
-};
+use crate::packet::record::encode_record;
+use crate::packet::types::string::encode_text;
 use crate::packet::{
     CallError,
     CallResult,

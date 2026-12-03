@@ -9,18 +9,22 @@ use vespertine_abi::packet::{
     KIND_TYPE_DESCRIPTION,
     MAX_SERVICE_PAYLOAD,
     TYPE_DATETIME,
+    TYPE_FILESIZE,
     TYPE_FIRST_RECORD,
     TYPE_LIST,
     TYPE_STRING,
     TYPE_U64,
+    TYPE_USER,
 };
-use vespertine_abi::typed::DateTimeValue;
+use crate::packet::types::{
+    datetime::{DateTimeValue, decode_datetime_body, encode_datetime_body},
+    filesize::{FileSizeValue, decode_filesize_body, encode_filesize_body},
+    user::{UserValue, decode_user_body, encode_user_body, user_body_len},
+};
 
 use crate::packet::{
     PacketRef,
     RecordDescriptor,
-    decode_datetime_body,
-    encode_datetime_value,
     write_packet,
 };
 use crate::payload::{
@@ -38,11 +42,13 @@ const MAX_NAME: usize = 128;
 const MAX_FIELDS: usize = 64;
 const MAX_LIST_ELEMENTS: usize = 4096;
 const MAX_LIST_DEPTH: u8 = 16;
-const RECORD_LIMIT: usize = MAX_SERVICE_PAYLOAD as usize;
+pub(crate) const RECORD_LIMIT: usize = MAX_SERVICE_PAYLOAD as usize;
 pub const MAX_SCHEMAS: usize = 64;
 pub const TEXT: FieldType = FieldType::named(TYPE_STRING);
 pub const NUMBER: FieldType = FieldType::named(TYPE_U64);
 pub const DATETIME: FieldType = FieldType::named(TYPE_DATETIME);
+pub const FILESIZE: FieldType = FieldType::named(TYPE_FILESIZE);
+pub const USER: FieldType = FieldType::named(TYPE_USER);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldType {
@@ -68,6 +74,8 @@ pub enum Field<'a> {
     Number(u64),
     List(Vec<Field<'a>>),
     DateTime(DateTimeValue),
+    FileSize(FileSizeValue),
+    User(UserValue),
 }
 
 fn validate_field_type(ty: FieldType) -> Result<(), Error> {
@@ -75,12 +83,12 @@ fn validate_field_type(ty: FieldType) -> Result<(), Error> {
         return Err(invalid("field type exceeds maximum list depth"));
     }
     match ty.leaf {
-        TYPE_STRING | TYPE_U64 | TYPE_DATETIME => Ok(()),
+        TYPE_STRING | TYPE_U64 | TYPE_DATETIME | TYPE_FILESIZE | TYPE_USER => Ok(()),
         _ => Err(invalid("unsupported record field type")),
     }
 }
 
-fn write_field_type(bytes: &mut Vec<u8>, ty: FieldType) -> Result<(), Error> {
+pub(crate) fn write_field_type(bytes: &mut Vec<u8>, ty: FieldType) -> Result<(), Error> {
     validate_field_type(ty)?;
     for _ in 0..ty.lists {
         write_u32(bytes, TYPE_LIST);
@@ -89,7 +97,7 @@ fn write_field_type(bytes: &mut Vec<u8>, ty: FieldType) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_field_type(reader: &mut PayloadReader<'_>) -> Result<FieldType, Error> {
+pub(crate) fn read_field_type(reader: &mut PayloadReader<'_>) -> Result<FieldType, Error> {
     let mut lists = 0;
 
     loop {
@@ -104,11 +112,6 @@ fn read_field_type(reader: &mut PayloadReader<'_>) -> Result<FieldType, Error> {
         }
         lists += 1;
     }
-}
-
-fn read_text<'a>(reader: &mut PayloadReader<'a>) -> Result<&'a str, Error> {
-    let len = reader.read_u32()? as usize;
-    core::str::from_utf8(reader.take(len)?).map_err(|_| invalid("invalid UTF-8 field"))
 }
 
 fn invalid(message: &str) -> Error { Error::invalid_encoding(message.into()) }
@@ -218,7 +221,7 @@ pub fn encode_record(descriptor: RecordDescriptor, values: &[Field<'_>]) -> Resu
     Ok(bytes)
 }
 
-fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>) -> Result<(), Error> {
+pub(crate) fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>) -> Result<(), Error> {
     if let Some(element_type) = ty.element() {
         let Field::List(items) = value else {
             return Err(invalid("expected list field"));
@@ -246,14 +249,18 @@ fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>) -> Result
             write_u64(bytes, *number);
         },
         (TYPE_DATETIME, Field::DateTime(value)) => {
-            if value.nanos >= 1_000_000_000 || value.reserved != 0 {
-                return Err(invalid("invalid datetime field"));
-            }
-
-            let encoded = encode_datetime_value(*value);
-            let body = &encoded[4..];
+            let body = encode_datetime_body(*value)?;
             ensure_room(bytes, body.len())?;
-            bytes.extend_from_slice(body);
+            bytes.extend_from_slice(&body);
+        },
+        (TYPE_FILESIZE, Field::FileSize(value)) => {
+            let body = encode_filesize_body(*value);
+            ensure_room(bytes, body.len())?;
+            bytes.extend_from_slice(&body);
+        },
+        (TYPE_USER, Field::User(value)) => {
+            ensure_room(bytes, user_body_len(value))?;
+            encode_user_body(bytes, value)?;
         },
         _ => return Err(invalid("field does not match its declared type")),
     }
@@ -293,7 +300,7 @@ pub(crate) fn decode_record_fields<'a>(
     Ok(fields)
 }
 
-fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, remaining_items: &mut usize) -> Result<Field<'a>, Error> {
+pub(crate) fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, remaining_items: &mut usize) -> Result<Field<'a>, Error> {
     if let Some(element_type) = ty.element() {
         let count = reader.read_u32()? as usize;
         if count > MAX_LIST_ELEMENTS {
@@ -301,7 +308,13 @@ fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, remaining_ite
         }
 
         // reject an impossible count before allocating from it
-        let min_item_bytes = if element_type == NUMBER { 8 } else { 4 };
+        let min_item_bytes = match (element_type.lists, element_type.leaf) {
+            (0, TYPE_U64) => 8,
+            (0, TYPE_DATETIME) => 24,
+            (0, TYPE_FILESIZE) => 16,
+            (0, TYPE_USER) => 20,
+            _ => 4,
+        };
         let available = reader.bytes.len() - reader.offset;
         if count > available / min_item_bytes || count > *remaining_items {
             return Err(invalid("list count exceeds record payload"));
@@ -316,54 +329,11 @@ fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, remaining_ite
     }
 
     match ty.leaf {
-        TYPE_STRING => Ok(Field::Text(read_text(reader)?)),
+        TYPE_STRING => Ok(Field::Text(reader.read_str(RECORD_LIMIT, "record string")?)),
         TYPE_U64 => Ok(Field::Number(reader.read_u64()?)),
         TYPE_DATETIME => Ok(Field::DateTime(decode_datetime_body(reader)?)),
+        TYPE_FILESIZE => Ok(Field::FileSize(decode_filesize_body(reader)?)),
+        TYPE_USER => Ok(Field::User(decode_user_body(reader)?)),
         _ => Err(invalid("unsupported record field type")),
     }
-}
-
-pub fn encode_text(text: &str, limit: usize) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    write_u32(&mut bytes, TYPE_STRING);
-    write_string(&mut bytes, text, limit, "string value")?;
-    Ok(bytes)
-}
-
-pub fn decode_text(bytes: &[u8], limit: usize) -> Result<String, Error> {
-    let mut reader = PayloadReader::new(bytes);
-    if reader.read_u32()? != TYPE_STRING {
-        return Err(invalid("expected string value"));
-    };
-    let text = reader.read_string(limit, "string value")?;
-    reader.finish()?;
-    Ok(text)
-}
-
-pub fn encode_list(ty: FieldType, value: &Field<'_>) -> Result<Vec<u8>, Error> {
-    if ty.element().is_none() {
-        return Err(invalid("expected a list type"));
-    }
-
-    let mut bytes = Vec::new();
-    write_field_type(&mut bytes, ty)?;
-    encode_field(&mut bytes, ty, value)?;
-    Ok(bytes)
-}
-
-pub fn decode_list(bytes: &[u8]) -> Result<Field<'_>, Error> {
-    if bytes.len() > RECORD_LIMIT {
-        return Err(invalid("list value too large"));
-    }
-
-    let mut reader = PayloadReader::new(bytes);
-    let ty = read_field_type(&mut reader)?;
-    if ty.element().is_none() {
-        return Err(invalid("expected a list value"));
-    }
-
-    let mut remaining_items = (bytes.len() - reader.offset) / 4;
-    let value = decode_field(&mut reader, ty, &mut remaining_items)?;
-    reader.finish()?;
-    Ok(value)
 }

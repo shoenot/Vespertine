@@ -152,14 +152,6 @@ impl VirtMemManager {
 
     pub fn find_vma(&self, addr: usize) -> Result<RangeEntry<'_, Vma>, VmError> { self.vmas.get(addr).ok_or(VmError::NotFound) }
 
-    pub fn find_vma_by_start(&self, start: usize) -> Result<RangeEntry<'_, Vma>, VmError> {
-        self.vmas.get_by_start(start).ok_or(VmError::NotFound)
-    }
-
-    pub fn find_vma_mut(&mut self, addr: usize) -> Result<(usize, usize, &mut Vma), VmError> {
-        self.vmas.get_mut(addr).ok_or(VmError::NotFound)
-    }
-
     pub fn reserve(&mut self, size: usize, options: VmOptions, backing: VmaBacking) -> Result<usize, VmError> {
         if !options.permissions.allowed_by(options.max_permissions) {
             return Err(VmError::AccessDenied);
@@ -871,12 +863,6 @@ fn align_up_checked(value: usize, align: usize) -> Result<usize, VmError> {
     }
     value.checked_add(align - 1).map(|v| v & !(align - 1)).ok_or(VmError::Overflow)
 }
-
-fn align_down_to(addr: usize, align: usize) -> usize { addr & !(align - 1) }
-
-fn align_up_to(addr: usize, align: usize) -> Result<usize, VmError> { align_up_checked(addr, align) }
-
-fn clamp_range(start: usize, end: usize, min: usize, max: usize) -> (usize, usize) { (start.max(min), end.min(max)) }
 
 fn is_aligned_to(addr: usize, page_size: PageSize) -> bool { addr & (page_size.bytes() - 1) == 0 }
 

@@ -48,6 +48,10 @@ impl<'a> PayloadReader<'a> {
     }
 
     pub fn read_string(&mut self, maximum: usize, description: &str) -> Result<String, Error> {
+        self.read_str(maximum, description).map(ToString::to_string)
+    }
+
+    pub(crate) fn read_str(&mut self, maximum: usize, description: &str) -> Result<&'a str, Error> {
         let length = self.read_u32()? as usize;
 
         if length > maximum {
@@ -55,9 +59,7 @@ impl<'a> PayloadReader<'a> {
         }
 
         let bytes = self.take(length)?;
-        let value = str::from_utf8(bytes).map_err(|_| Error::invalid_encoding(alloc::format!("{} is not UTF-8", description)))?;
-
-        Ok(value.to_string())
+        str::from_utf8(bytes).map_err(|_| Error::invalid_encoding(alloc::format!("{} is not UTF-8", description)))
     }
 
     pub fn finish(self) -> Result<(), Error> {

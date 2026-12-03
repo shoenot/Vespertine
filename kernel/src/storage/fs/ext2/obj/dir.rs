@@ -9,7 +9,7 @@ use core::{
 };
 
 use async_trait::async_trait;
-use vespertine_abi::protocol::DirEntryType;
+use vespertine_abi::DirEntryType;
 use vespertine_abi::{
     AccessRights,
     DirectoryOp,

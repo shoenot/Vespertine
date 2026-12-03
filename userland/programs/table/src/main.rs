@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+use vstd::packet::format_field;
+
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{
@@ -10,7 +12,6 @@ use alloc::string::{
     ToString,
 };
 use alloc::vec::Vec;
-use core::fmt::Write as _;
 
 use vcli::args::{
     Command,
@@ -164,25 +165,5 @@ fn append_cell(out: &mut String, text: &str, followed_by_column: bool) {
             out.push(' ');
         }
         out.push_str("  ");
-    }
-}
-
-fn format_field(out: &mut String, value: &Field<'_>) {
-    match value {
-        Field::Text(text) => write!(out, "{text:?}").unwrap(),
-        Field::Number(number) => write!(out, "{number}").unwrap(),
-        Field::List(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index != 0 {
-                    out.push_str(", ");
-                }
-                format_field(out, item);
-            }
-            out.push(']');
-        },
-        Field::DateTime(value) => {
-            out.push_str(&vstd::typed::format_datetime_field(*value));
-        },
     }
 }

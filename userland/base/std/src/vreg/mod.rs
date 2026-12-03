@@ -8,15 +8,14 @@ use vespertine_abi::AccessRights;
 use vespertine_abi::app::vreg::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_VREG_CONNECT;
-use vespertine_abi::typed::DateTimeValue;
 use vpacket::packet::record::TEXT;
 
 use crate::packet::record::{
     Field,
     decode_fields,
     encode_record,
-    encode_text,
 };
+use crate::packet::types::string::encode_text;
 use crate::packet::{
     CallError,
     CallResult,
@@ -25,10 +24,7 @@ use crate::packet::{
     ServiceDescriptor,
 };
 use crate::socket::Socket;
-use crate::typed::{
-    DateTimeValueExt,
-    convert_iso_datetime,
-};
+use crate::typed::DateTimeValue;
 use crate::{
     Error,
     ErrorKind,
@@ -125,8 +121,8 @@ impl ResolvedApplication {
             entrypoint: (*entrypoint).into(),
             binary: (*binary).into(),
             display_name: (*display_name).into(),
-            installed_ts: convert_iso_datetime((*installed).into()),
-            updated_ts: convert_iso_datetime((*updated).into()),
+            installed_ts: DateTimeValue::from_iso_string(installed).unwrap_or(DateTimeValue::EMPTY),
+            updated_ts: DateTimeValue::from_iso_string(updated).unwrap_or(DateTimeValue::EMPTY),
         })
     }
 }

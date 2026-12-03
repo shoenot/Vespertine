@@ -105,7 +105,9 @@ pub struct ServiceSession {
     pub client: SharedClient,
 }
 
-impl Read for ServiceTransport {
+pub struct BorrowedSocket(pub(crate) HandleID);
+
+impl Read for BorrowedSocket {
     type Error = TransportError;
 
     fn read(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
@@ -113,17 +115,35 @@ impl Read for ServiceTransport {
     }
 }
 
+impl Write for BorrowedSocket {
+    type Error = TransportError;
+
+    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> {
+        sys_write(self.0, buf.as_ptr(), buf.len(), 0).map_err(TransportError)
+    }
+}
+
+impl Read for ServiceTransport {
+    type Error = TransportError;
+
+    fn read(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
+        BorrowedSocket(self.0).read(buf)
+    }
+}
+
 impl Write for ServiceTransport {
     type Error = TransportError;
 
-    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> { sys_write(self.0, buf.as_ptr(), buf.len(), 0).map_err(TransportError) }
+    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> {
+        BorrowedSocket(self.0).write(buf)
+    }
 }
 
 impl Drop for ServiceTransport {
     fn drop(&mut self) { let _ = sys_close(self.0); }
 }
 
-pub struct TransportError(SysError);
+pub struct TransportError(pub(super) SysError);
 
 impl From<IoError> for TransportError {
     fn from(error: IoError) -> Self {

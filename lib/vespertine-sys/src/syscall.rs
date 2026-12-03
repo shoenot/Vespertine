@@ -2,20 +2,7 @@ use core::arch::asm;
 
 pub use vespertine_abi::SysError;
 use vespertine_abi::{
-    ClockOp,
-    DirectoryOp,
-    FileOp,
-    FileStat,
-    HandleID,
-    Invocation,
-    MemPoolOp,
-    NotificationOp,
-    ProcOp,
-    ProcSignal,
-    Signal,
-    SocketOp,
-    VmoOp,
-    WaitOp,
+    ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, VmoOp, WaitItem, WaitOp
 };
 
 //----------------------------------------------------------//
@@ -122,17 +109,38 @@ pub fn sys_futex_wake(addr: usize, count: usize) {
 //----------------------------------------------------------//
 
 pub fn sys_create_socket(factory: HandleID) -> Result<(HandleID, HandleID), SysError> {
-    let packed = sys_invoke(factory, &Invocation::Socket(SocketOp::Create { sourceproc: HandleID(1), sinkproc: HandleID(1) }))?;
-    Ok((HandleID(packed & 0xFFFF_FFFF), HandleID(packed >> 32)))
+    let packed = sys_invoke(factory, &Invocation::Socket(SocketOp::Create))?;
+    Ok((HandleID(packed & 0xffff_ffff), HandleID(packed >> 32)))
 }
 
-pub fn sys_set_nb(handle: HandleID, nb: bool) -> Result<usize, SysError> { sys_invoke(handle, &Invocation::Socket(SocketOp::SetNB { nb })) }
+pub fn sys_create_packet_pipe(factory: HandleID) -> Result<(HandleID, HandleID), SysError> {
+    let packed = sys_invoke(factory, &Invocation::Socket(SocketOp::CreatePacketPipe))?;
+    Ok((HandleID(packed & 0xffff_ffff), HandleID(packed >> 32)))
+}
+
+pub fn sys_publish_packet(
+    handle: HandleID, 
+    kind: u16, 
+    flags: u16, 
+    display_ptr: usize, 
+    display_len: usize, 
+    payload_ptr: usize, 
+    payload_len: usize
+) -> Result<usize, SysError> {
+    let op = SocketOp::PublishPacket { kind, flags, display_ptr, display_len, payload_ptr, payload_len };
+    sys_invoke(handle, &Invocation::Socket(op))
+} 
 
 pub fn sys_wait(handle: HandleID, signal: Signal) -> Result<usize, SysError> { sys_invoke(handle, &Invocation::Wait(WaitOp::One(signal))) }
 
-pub fn sys_set_read_policy(handle: HandleID, min: usize, timeout_ds: usize) -> Result<usize, SysError> {
-    let op = Invocation::Socket(SocketOp::SetReadPolicy { min, timeout_ds });
-    sys_invoke(handle, &op)
+pub fn sys_wait_many_until(handle: HandleID, items: &mut [WaitItem], count: usize, deadline_ns: usize) -> Result<usize, SysError> {
+    let op = WaitOp::ManyUntil { items_ptr: items.as_mut_ptr() as usize, count, deadline_ns };
+    sys_invoke(handle, &Invocation::Wait(op))
+}
+
+pub fn sys_socket_try_read(handle: HandleID, buffer_ptr: *const u8, len: usize) -> Result<usize, SysError> {
+    let op = SocketOp::TryRead { buffer_ptr: buffer_ptr as *mut u8 as usize, len };
+    sys_invoke(handle, &Invocation::Socket(op))
 }
 
 //----------------------------------------------------------//
@@ -240,6 +248,11 @@ pub fn sys_claim_notifications(self_handle: HandleID) -> Result<HandleID, SysErr
 
 pub fn sys_try_take_notifications(self_handle: HandleID) -> Result<usize, SysError> {
     let op = Invocation::Notification(NotificationOp::TakeNotification);
+    sys_invoke(self_handle, &op)
+}
+
+pub fn sys_get_monotonic_time(self_handle: HandleID) -> Result<usize, SysError> {
+    let op = Invocation::Proc(ProcOp::GetMonotonicTime);
     sys_invoke(self_handle, &op)
 }
 

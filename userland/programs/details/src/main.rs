@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+use vstd::packet::format_field;
+
 use alloc::format;
 use alloc::string::{
     String,
@@ -115,24 +117,4 @@ fn append_field(out: &mut String, name: &str, value: &Field<'_>) {
 
     write!(out, "{name:?}: ").unwrap();
     format_field(out, value);
-}
-
-fn format_field(out: &mut String, value: &Field<'_>) {
-    match value {
-        Field::Text(text) => write!(out, "{text:?}").unwrap(),
-        Field::Number(number) => write!(out, "{number}").unwrap(),
-        Field::List(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index != 0 {
-                    out.push_str(", ");
-                }
-                format_field(out, item);
-            }
-            out.push(']');
-        },
-        Field::DateTime(value) => {
-            out.push_str(&vstd::typed::format_datetime_field(*value));
-        },
-    }
 }

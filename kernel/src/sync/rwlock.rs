@@ -87,7 +87,9 @@ impl<T> RwLock<T> {
         }
     }
 
+    #[track_caller]
     pub fn write(&self) -> RwLockWriteGuard<'_, T> {
+        let caller = core::panic::Location::caller();
         loop {
             let current = self.state.load(Ordering::Acquire);
 
@@ -105,7 +107,12 @@ impl<T> RwLock<T> {
 
                 if self.state.load(Ordering::Acquire) != 0 {
                     let thread = current_core_mut().scheduler.get_current_thread();
-                    unsafe { (*thread).transition(ThreadState::Running, ThreadState::Blocked).expect("rwlock writer was not running") };
+                    let transition = unsafe {
+                        (*thread).transition(ThreadState::Running, ThreadState::Blocked)
+                    };
+                    if let Err(state) = transition {
+                        panic!("rwlock writer was not running: {state:?}; write called from {caller}");
+                    }
                     wq.push(thread);
                     drop(wq);
 

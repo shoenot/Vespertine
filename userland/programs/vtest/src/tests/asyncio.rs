@@ -17,7 +17,7 @@ pub fn async_write_read() -> Result<(), Error> {
     let filename = format!(".vtest-{seconds}-{nanos}");
     let path = Path::new(&filename);
 
-    // File creation is exclusive, so this test can remove the path it created.
+    // file creation is exclusive, so this test can remove the path it created
     let file = File::create(&path)?;
     let result = check_file(file, &path);
     result.and(Dir::remove(&path))

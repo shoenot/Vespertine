@@ -1,5 +1,6 @@
 pub mod broker;
 pub mod clock;
+pub mod event;
 pub mod framebuffer;
 pub mod fs;
 pub mod handle;

@@ -13,6 +13,13 @@ pub const START: u32 = 1 << 0;
 pub const END: u32 = 1 << 1;
 pub const NO_DISPLAY: u64 = u64::MAX;
 
+pub const MAX_PIPE_PACKET_CONTENT: usize = 8 * 1024 * 1024;
+pub const MAX_PIPE_PACKET_WIRE: usize = 8_390_688;
+pub const MIN_PIPE_BYTE_PACKET_WIRE: usize = HEADER_LEN + START_PREFIX_LEN + 1;
+
+pub const PUBLISH_HAS_DISPLAY: u16 = 1 << 0;
+pub const PUBLISH_NONBLOCK: u16 = 1 << 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HeaderError {
     BadMagic,
@@ -97,5 +104,60 @@ impl StartPrefix {
         let display_len = u64::from_le_bytes(display.try_into().unwrap());
 
         Self { payload_len, display_len: (display_len != NO_DISPLAY).then_some(display_len) }
+    }
+}
+
+pub fn packet_wire_len(content_len: usize) -> Option<usize> {
+    let body = content_len.checked_add(START_PREFIX_LEN)?;
+    let frames = body.div_ceil(MAX_FRAME_BODY as usize);
+    body.checked_add(frames.checked_mul(HEADER_LEN)?)
+}
+
+pub struct FrameLayout {
+    pub header: FrameHeader,
+    pub start: bool,
+    pub display_len: usize,
+    pub payload_len: usize,
+}
+
+pub struct PacketLayout {
+    kind: u16,
+    start: bool,
+    display_left: usize,
+    payload_left: usize,
+}
+
+impl PacketLayout {
+    pub fn new(kind: u16, display_len: usize, payload_len: usize) -> Self {
+        Self { kind, start: true, display_left: display_len, payload_left: payload_len }
+    }
+}
+
+impl Iterator for PacketLayout {
+    type Item = FrameLayout;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if !self.start && self.display_left == 0 && self.payload_left == 0 {
+            return None;
+        }
+
+        let start = core::mem::replace(&mut self.start, false);
+        let prefix_len = if start { START_PREFIX_LEN } else { 0 };
+        let room = MAX_FRAME_BODY as usize - prefix_len;
+        let display_len = self.display_left.min(room);
+        let payload_len = self.payload_left.min(room - display_len);
+        self.display_left -= display_len;
+        self.payload_left -= payload_len;
+
+        let mut flags = if start { START } else { 0 };
+        if self.display_left == 0 && self.payload_left == 0 {
+            flags |= END;
+        }
+
+        let body_len = prefix_len + display_len + payload_len;
+        let header = FrameHeader::new(self.kind, flags, body_len as u32)
+            .expect("layout bounds the frame body and flags");
+
+        Some(FrameLayout { header, start, display_len, payload_len })
     }
 }

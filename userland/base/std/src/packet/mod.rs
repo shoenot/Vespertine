@@ -1,9 +1,12 @@
 extern crate alloc;
+use core::cell::RefCell;
+
 use alloc::string::String;
 
+use vespertine_abi::packet::{KIND_BYTES, KIND_TYPE_DESCRIPTION, KIND_VALUE, MAX_PIPE_PACKET_CONTENT};
 use vespertine_abi::{
     AccessRights,
-    CapabilityID,
+    CapabilityID, HandleID,
 };
 use vpacket::packet::ServiceClient as PacketClient;
 pub use vpacket::packet::*;
@@ -15,10 +18,10 @@ use crate::fs::{
 };
 use crate::socket::Socket;
 use crate::{
-    Error,
-    Read,
-    Write,
+    Error, ErrorKind, HandleReader, HandleWriter, Read, Write, env
 };
+
+const BYTE_CHUNK_SIZE: usize = 32 * 1024;
 
 pub type CallError = vpacket::packet::CallError<Error>;
 
@@ -95,6 +98,29 @@ impl ServiceSender {
     }
 }
 
+pub trait PacketSink {
+    fn send_item(&self, packet: PacketRef<'_>) -> Result<(), Error>;
+}
+
+fn send_handle_item<W: Write<Error = Error>>(writer: &W, handle: HandleID, packet: PacketRef<'_>) -> Result<(), Error> {
+    match Socket::borrow_handle(handle).publish_packet(packet, false) {
+        Err(e) if e.kind == ErrorKind::UnsupportedOperation => write_packet(writer, packet),
+        res => res
+    }
+}
+
+impl PacketSink for Socket {
+    fn send_item(&self, packet: PacketRef<'_>) -> Result<(), Error> {
+        send_handle_item(self, self.handle(), packet)
+    }
+}
+
+impl PacketSink for HandleWriter {
+    fn send_item(&self, packet: PacketRef<'_>) -> Result<(), Error> {
+        send_handle_item(self, self.handle(), packet)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Presentation {
     Preserve,
@@ -107,7 +133,9 @@ pub struct PacketOutput<W> {
     failed: bool,
 }
 
-impl<W: Write<Error = Error>> PacketOutput<W> {
+impl<W: Write<Error = Error>> PacketOutput<W>
+where 
+    W: PacketSink {
     pub fn new(sink: W, presentation: Presentation) -> Self { Self { sink, presentation, failed: false } }
 
     pub fn send(&mut self, mut packet: PacketRef<'_>) -> Result<(), Error> {
@@ -118,7 +146,7 @@ impl<W: Write<Error = Error>> PacketOutput<W> {
             packet.display = None;
         }
 
-        let result = vpacket::packet::write_packet(&self.sink, packet);
+        let result = self.sink.send_item(packet);
         if result.is_err() {
             self.failed = true;
         }
@@ -131,7 +159,7 @@ impl<W: Write<Error = Error>> PacketOutput<W> {
             Presentation::Strip => None,
         };
 
-        self.send(PacketRef { kind: vespertine_abi::packet::KIND_VALUE, payload, display: display.as_deref() })
+        self.send(PacketRef { kind: KIND_VALUE, payload, display: display.as_deref() })
     }
 }
 
@@ -140,24 +168,87 @@ pub struct RecordRows<'a, W> {
     descriptor: RecordDescriptor,
 }
 
-impl<W: Write<Error = Error>> PacketOutput<W> {
+impl<W: Write<Error = Error>> PacketOutput<W>
+where
+    W: PacketSink {
     pub fn records(&mut self, descriptor: RecordDescriptor) -> Result<RecordRows<'_, W>, Error> {
         let payload = record::encode_description(descriptor.id, descriptor.name, descriptor.version, descriptor.fields)?;
 
-        self.send(PacketRef::new(vespertine_abi::packet::KIND_TYPE_DESCRIPTION, &payload))?;
+        self.send(PacketRef::new(KIND_TYPE_DESCRIPTION, &payload))?;
 
         Ok(RecordRows { output: self, descriptor })
     }
 
     pub fn emit_text(&mut self, text: &str) -> Result<(), Error> {
-        let payload = record::encode_text(text, u32::MAX as usize)?;
+        let payload = types::string::encode_text(text, u32::MAX as usize)?;
         self.emit_value(&payload, || None)
+    }
+
+    pub fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        for chunk in bytes.chunks(BYTE_CHUNK_SIZE) {
+            self.send(PacketRef::new(KIND_BYTES, chunk))?;
+        }
+
+        Ok(())
     }
 }
 
-impl<W: Write<Error = Error>> RecordRows<'_, W> {
+impl<W: Write<Error = Error>> RecordRows<'_, W>
+where
+    W: PacketSink {
     pub fn row(&mut self, fields: &[record::Field<'_>], display: impl FnOnce() -> Option<String>) -> Result<(), Error> {
         let payload = record::encode_record(self.descriptor, fields)?;
         self.output.emit_value(&payload, display)
     }
 }
+
+impl PacketOutput<Socket> {
+    pub fn stdout() -> Self {
+        Self::new(
+            Socket::borrow_handle(env::sink()),
+            Presentation::Preserve,
+        )
+    }
+}
+
+pub struct PacketByteReader<R> {
+    source: R,
+    reader: RefCell<PipelineReader>,
+}
+
+impl<R> PacketByteReader<R> {
+    pub fn new(source: R, packet_limit: usize) -> Self {
+        Self {
+            source,
+            reader: RefCell::new(PipelineReader::new(packet_limit)),
+        }
+    }
+}
+
+impl PacketByteReader<HandleReader> {
+    pub fn stdin() -> Self {
+        Self::new(
+            HandleReader::new(crate::env::source()),
+            MAX_PIPE_PACKET_CONTENT,
+        )
+    }
+}
+
+impl<R: Read<Error = Error>> Read for PacketByteReader<R> {
+    type Error = Error;
+
+    fn read(&self, bytes: &mut [u8]) -> Result<usize, Error> {
+        self.reader
+            .borrow_mut()
+            .read_bytes(&self.source, bytes)
+            .map_err(|error| match error {
+                PipelineReadError::Transport(error) => error,
+                PipelineReadError::Projection(error) => error.into(),
+                PipelineReadError::Upstream(message) => Error::application(message),
+                PipelineReadError::MidItem => {
+                    Error::invalid_encoding("packet reader is mid-item".into())
+                },
+            })
+    }
+}
+

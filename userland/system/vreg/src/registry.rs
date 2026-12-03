@@ -15,7 +15,7 @@ use vconfig::registry::{
     parse_registry_index,
 };
 use vstd::prelude::*;
-use vstd::typed::convert_iso_datetime;
+use vstd::typed::DateTimeValue;
 use vstd::vreg::ResolvedApplication;
 
 const REGISTRY_PATH: &str = "/System/Registry/Applications";
@@ -245,8 +245,8 @@ impl AppRegistry {
 
         let entrypoint = select_entrypoint(&manifest, &target.entrypoint)?;
         let inst = &app_record.installation;
-        let installed_ts = convert_iso_datetime(inst.installed_ts.clone());
-        let updated_ts = convert_iso_datetime(inst.updated_ts.clone());
+        let installed_ts = DateTimeValue::from_iso_string(&inst.installed_ts).unwrap_or(DateTimeValue::EMPTY);
+        let updated_ts = DateTimeValue::from_iso_string(&inst.updated_ts).unwrap_or(DateTimeValue::EMPTY);
         let version = if let Some(v) = manifest.application.version { v } else { "".into() };
 
         Ok(ResolvedApplication {

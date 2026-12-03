@@ -9,6 +9,7 @@ mod parser;
 mod render;
 mod runtime;
 mod sys;
+mod terminal;
 
 use error::ShellError;
 use vespertine_abi::app::termios::*;
@@ -16,18 +17,20 @@ use vliner::{
     LineState,
     Redraw,
 };
+use vstd::HandleReader;
 use vstd::auth::AuthClient;
 use vstd::prelude::*;
 use vstd::term::*;
-use vstd::{
-    HandleReader,
-    HandleWriter,
-    Process,
-};
+use vstd::Process;
 
 use crate::runtime::ShellRuntime;
 use crate::sys::ShellResult;
 use crate::sys::foreground::Foreground;
+use crate::terminal::{
+    TerminalReader,
+    TerminalWriter,
+    terminal_println,
+};
 
 fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
     let user = Process::info_from_handle(env::self_handle())?.user;
@@ -37,22 +40,29 @@ fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
 }
 
 #[vapp::main]
-fn main(_pkg: &ProcessInitPackage) -> Result<(), ShellError> {
+fn main(_pkg: &ProcessInitPackage) {
+    if let Err(error) = run() {
+        terminal_println!("dusk: {error}");
+        vsys::sys_terminate(1);
+    }
+}
+
+fn run() -> Result<(), ShellError> {
     let fg = Foreground::start().map_err(|_| ShellError::CouldNotStartForeground)?;
     let mut runtime = ShellRuntime::new(fg);
     if let Err(e) = cd_user_home(&mut runtime) {
-        println!("dusk: cannot enter home directory: {e}")
+        terminal_println!("dusk: cannot enter home directory: {e}")
     }
 
     let mut editor = LineState::new(None);
-    let input = HandleReader::new(env::source());
-    let output = HandleWriter::new(env::sink());
+    let input = TerminalReader::new(HandleReader::new(vstd::env::source()), 32 * 1024);
+    let output = TerminalWriter;
 
     loop {
         disable_signals().map_err(|_| ShellError::TerminalError)?;
         let prompt = runtime.prompt();
         let Some(line) = read_prompt(&mut editor, &input, &output, &prompt).map_err(|e| {
-            println!("dusk: {e}");
+            terminal_println!("dusk: {e}");
             ShellError::TerminalError
         })?
         else {
@@ -65,17 +75,17 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), ShellError> {
         match res {
             Ok(res) => match res {
                 ShellResult::None | ShellResult::Launched(_) => {},
-                error @ ShellResult::CommandError(..) => println!("{error}"),
-                other => println!("EVAL: {}", other),
+                error @ ShellResult::CommandError(..) => terminal_println!("{error}"),
+                other => terminal_println!("EVAL: {}", other),
             },
-            Err(e) => println!("{}", e),
+            Err(e) => terminal_println!("{}", e),
         }
     }
 
     Ok(())
 }
 
-fn read_prompt(editor: &mut LineState, input: &HandleReader, output: &HandleWriter, prompt: &str) -> Result<Option<String>, Error> {
+fn read_prompt(editor: &mut LineState, input: &TerminalReader, output: &TerminalWriter, prompt: &str) -> Result<Option<String>, Error> {
     let saved = get_terminfo()?;
     let mut mode = saved;
     mode.c_lflag &= !(ICANON | ECHO | ECHONL);
@@ -98,7 +108,7 @@ fn read_prompt(editor: &mut LineState, input: &HandleReader, output: &HandleWrit
 }
 
 fn read_prompt_in_edit_mode(
-    editor: &mut LineState, input: &HandleReader, output: &HandleWriter, prompt: &str,
+    editor: &mut LineState, input: &TerminalReader, output: &TerminalWriter, prompt: &str,
 ) -> Result<Option<String>, Error> {
     // the reply confirms terminal processed the earlier mode change
     let (rows, cols) = get_termsize()?;

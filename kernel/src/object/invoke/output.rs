@@ -3,7 +3,6 @@ use core::mem::{
     size_of,
 };
 
-use vespertine_abi::protocol::PacketHeader;
 use vespertine_abi::{
     FileStat,
     IoCompletion,
@@ -61,16 +60,5 @@ pub(crate) fn encode_io_completion(completion: &IoCompletion) -> [u8; size_of::<
     field!(bytes, IoCompletion, cookie, completion.cookie);
     field!(bytes, IoCompletion, bytes, completion.bytes);
     field!(bytes, IoCompletion, status, completion.status);
-    bytes
-}
-
-pub(crate) fn encode_packet_header(header: &PacketHeader) -> [u8; size_of::<PacketHeader>()] {
-    let mut bytes = [0; size_of::<PacketHeader>()];
-    field!(bytes, PacketHeader, magic, header.magic);
-    field!(bytes, PacketHeader, version, header.version);
-    field!(bytes, PacketHeader, packet_flags, header.packet_flags.bits());
-    field!(bytes, PacketHeader, packet_type, header.packet_type);
-    field!(bytes, PacketHeader, payload_len, header.payload_len);
-    field!(bytes, PacketHeader, reserved, header.reserved);
     bytes
 }

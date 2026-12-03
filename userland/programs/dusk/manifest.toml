@@ -6,5 +6,6 @@ id = "os.vespertine.dusk"
 binary = "dusk"
 
 [permissions]
+namespace-rights = ["execute", "mutate"]
 filesystem = "full"
-capabilities = ["term-control"]
+capabilities = ["term-connect", "term-control"]

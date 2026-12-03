@@ -5,9 +5,6 @@ launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "fastfetch"
-input = "any"
-modes = ["text"]
-default = "text"
 
 [permissions]
 filesystem = "mutable-exec"

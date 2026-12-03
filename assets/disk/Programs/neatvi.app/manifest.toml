@@ -6,9 +6,6 @@ launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "vi"
-input = "terminal"
-modes = ["terminal"]
-default = "terminal"
 
 [permissions]
 filesystem = "mutable-exec"

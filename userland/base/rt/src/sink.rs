@@ -3,9 +3,9 @@ use core::fmt;
 use vespertine_abi::{
     FileOp,
     HandleID,
-    Invocation,
+    Invocation, packet::KIND_BYTES,
 };
-use vsys::sys_invoke;
+use vsys::{SysError, sys_invoke, sys_publish_packet};
 
 use crate::get_init_pkg;
 
@@ -25,8 +25,11 @@ impl SinkWriter {
         let pkg = get_init_pkg();
         let handle = if pkg.is_null() { HandleID(3) } else { unsafe { (*pkg).sink_handle } };
 
-        let op = FileOp::Write { offset: 0, buffer_ptr: self.buf.as_ptr() as *mut u8 as usize, len: self.pos };
-        let _ = sys_invoke(handle, &Invocation::File(op));
+        let buffer_ptr = self.buf.as_ptr() as usize;
+        if sys_publish_packet(handle, KIND_BYTES, 0, 0, 0, buffer_ptr, self.pos) == Err(SysError::UnsupportedOperation) {
+            let op = FileOp::Write { offset: 0, buffer_ptr, len: self.pos };
+            let _ = sys_invoke(handle, &Invocation::File(op));
+        }
         self.pos = 0;
     }
 }

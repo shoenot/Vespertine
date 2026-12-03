@@ -20,6 +20,7 @@ use crate::parser::ast::{
 };
 use crate::runtime::env::ShellContext;
 use crate::sys::foreground::Foreground;
+use crate::terminal::terminal_println;
 use crate::sys::{
     ShellResult,
     launch_base,
@@ -76,18 +77,18 @@ impl ShellRuntime {
             },
             CommandNode::GetMetadata { app } => match get_app_metadata(app.as_str()) {
                 Ok(md) => {
-                    println!("{} ({})", md.display_name, md.app_id);
+                    terminal_println!("{} ({})", md.display_name, md.app_id);
                     ShellResult::None
                 },
                 Err(error) => ShellResult::InternalError(error),
             },
             CommandNode::Autopsy => {
-                println!("{}", self.context.last_details());
+                terminal_println!("{}", self.context.last_details());
                 ShellResult::None
             },
             CommandNode::SetPrompt(parts) => {
                 if parts.is_empty() {
-                    println!("{}", self.prompt);
+                    terminal_println!("{}", self.prompt);
                 } else {
                     self.prompt = parts.join(" ");
                 }

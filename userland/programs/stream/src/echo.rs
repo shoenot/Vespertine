@@ -2,7 +2,9 @@ use vcli::args::{
     Command,
     Opt,
 };
-use vstd::prelude::*;
+use vstd::{packet::PacketOutput, prelude::*};
+
+use crate::write_help;
 
 static ECHO_OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
 
@@ -10,7 +12,7 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("echo").options(ECHO_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-        return vstd::typed::write_help("usage: stream echo [text...]");
+        return write_help("usage: stream echo [text...]");
     }
 
     let mut s = String::new();
@@ -22,7 +24,5 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         s.push_str(word);
     }
 
-    let out = TypedWriter::out();
-    out.value(&TypedValue::String(s))?;
-    out.stream_end()
+    PacketOutput::stdout().emit_text(&s)
 }

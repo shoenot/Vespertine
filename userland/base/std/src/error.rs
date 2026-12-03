@@ -57,6 +57,7 @@ impl From<SysError> for Error {
             SysError::NameTooLong => ErrorKind::NameTooLong,
             SysError::InvalidEncoding => ErrorKind::InvalidEncoding,
             SysError::NotMapped => ErrorKind::NotMapped,
+            SysError::BrokenPipe => ErrorKind::BrokenSocket,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
             _ => ErrorKind::Unknown,
         };

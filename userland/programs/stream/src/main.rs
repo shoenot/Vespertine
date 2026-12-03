@@ -1,7 +1,7 @@
 #![no_std]
 #![no_main]
 extern crate alloc;
-use vstd::prelude::*;
+use vstd::{HandleReader, packet::{PacketByteReader, PacketOutput}, prelude::*};
 mod echo;
 mod read;
 mod write;
@@ -13,7 +13,7 @@ use vsys::{
 
 pub enum Input<'a> {
     File { file: File, path: &'a str },
-    Source(Source),
+    Source(PacketByteReader<HandleReader>),
 }
 
 impl Input<'_> {
@@ -23,28 +23,6 @@ impl Input<'_> {
             Self::Source(_) => "standard input",
         }
     }
-}
-
-pub struct Source {
-    handle: HandleID,
-}
-
-pub struct Sink {
-    handle: HandleID,
-}
-
-impl Read for Source {
-    type Error = Error;
-
-    fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
-        sys_read(self.handle, buf.as_mut_ptr(), buf.len(), usize::MAX).map_err(Error::from)
-    }
-}
-
-impl Write for Sink {
-    type Error = Error;
-
-    fn write(&self, buf: &[u8]) -> Result<usize, Error> { sys_write(self.handle, buf.as_ptr(), buf.len(), usize::MAX).map_err(Error::from) }
 }
 
 impl Read for Input<'_> {
@@ -61,9 +39,13 @@ impl Read for Input<'_> {
 
 pub fn input_from_path(path: Option<&str>) -> Result<Input<'_>, Error> {
     match path {
-        None | Some("-") => Ok(Input::Source(Source { handle: env::source() })),
+        None | Some("-") => Ok(Input::Source(PacketByteReader::stdin())),
         Some(path) => File::open(&Path::new(path)).map(|file| Input::File { file, path }),
     }
+}
+
+fn write_help(text: &str) -> Result<(), Error> {
+    PacketOutput::stdout().emit_text(text)
 }
 
 #[vapp::main]

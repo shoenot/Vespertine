@@ -5,7 +5,7 @@ use alloc::collections::btree_map::{
 use alloc::format;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vespertine_abi::typed::UserValue;
+use vstd::typed::UserValue;
 use vstd::auth::AuthClient;
 use vstd::packet::record::{
     Field,
@@ -108,10 +108,10 @@ pub fn procs(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
                 Field::Number(entry.pid as u64),
                 Field::Text(name),
                 Field::Number(u64::from(entry.user.0)),
-                Field::Text(text(&user.name, usize::from(user.name_len))?),
-                Field::Text(text(&user.display_name, usize::from(user.display_name_len))?),
-                Field::Text(text(&user.first_name, usize::from(user.first_name_len))?),
-                Field::Text(text(&user.last_name, usize::from(user.last_name_len))?),
+                Field::Text(user.name()),
+                Field::Text(user.display_name()),
+                Field::Text(user.first_name()),
+                Field::Text(user.last_name()),
                 Field::Text(status),
                 Field::Number(entry.active_threads as u64),
                 Field::Number(entry.memory_usage as u64),

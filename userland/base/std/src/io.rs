@@ -34,6 +34,8 @@ pub struct HandleWriter {
 
 impl HandleWriter {
     pub fn new(handle: HandleID) -> Self { Self { handle } }
+
+    pub fn handle(&self) -> HandleID { self.handle }
 }
 
 impl Write for HandleWriter {

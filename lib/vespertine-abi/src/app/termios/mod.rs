@@ -40,16 +40,6 @@ impl Default for Termios {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-pub enum TermCommand {
-    SetTermios(Termios),
-    GetTermios,
-    GetWindowSize,
-    GetCursorPosition,
-    Clear,
-}
-
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
 pub struct WinSize {
     pub ws_row: core::ffi::c_ushort,
     pub ws_col: core::ffi::c_ushort,

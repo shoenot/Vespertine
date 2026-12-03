@@ -41,7 +41,6 @@ impl<'a> InvokeContext<'a> {
         }
     }
 
-    /// Preserve cancellation when a nested invocation uses kernel-owned buffers.
     pub(crate) fn with_kernel_buffers(self) -> Self { Self { user_pointers: false, ..self } }
 
     pub(crate) fn validate_buffer(self, addr: usize, len: usize) -> Result<(), InvocationError> {
@@ -51,7 +50,6 @@ impl<'a> InvokeContext<'a> {
         Ok(())
     }
 
-    /// For kernel callers, the source must be readable and disjoint from dst.
     pub unsafe fn read_buffer(self, src: usize, dst: &mut [u8]) -> Result<(), InvocationError> {
         if dst.is_empty() {
             return Ok(());
@@ -69,7 +67,6 @@ impl<'a> InvokeContext<'a> {
         Ok(())
     }
 
-    /// For kernel callers, the destination must be writable and disjoint from src.
     pub unsafe fn write_buffer(self, dst: usize, src: &[u8]) -> Result<(), InvocationError> {
         if src.is_empty() {
             return Ok(());
@@ -83,6 +80,13 @@ impl<'a> InvokeContext<'a> {
             unsafe {
                 ptr::copy_nonoverlapping(src.as_ptr(), dst as *mut u8, src.len());
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_termination(self) -> Result<(), InvocationError> {
+        if self.termination.is_some_and(|token| token.is_requested()) {
+            return Err(InvocationError::Terminating);
         }
         Ok(())
     }
@@ -108,6 +112,7 @@ pub enum InvocationError {
     Io,
     NoSpace,
     Terminating,
+    BrokenPipe,
 }
 impl fmt::Display for InvocationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -130,6 +135,7 @@ impl fmt::Display for InvocationError {
             Self::Io => write!(f, "INVOCATION ERROR: I/O error."),
             Self::NoSpace => write!(f, "INVOCATION ERROR: No space."),
             Self::Terminating => write!(f, "INVOCATION ERROR: Calling thread is terminating."),
+            Self::BrokenPipe => write!(f, "INVOCATION ERROR: Broken pipe."),
         }
     }
 }

@@ -4,6 +4,6 @@ bundle = "vtest"
 archetype = "mutable-coreutil"
 
 [grants]
-namespace-rights = []
+namespace-rights = ["execute"]
 cwd-rights = []
 capabilities = []

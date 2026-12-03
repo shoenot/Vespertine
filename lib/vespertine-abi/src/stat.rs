@@ -49,3 +49,12 @@ impl FileStat {
         }
     }
 }
+
+#[repr(C)]
+pub enum DirEntryType {
+    Unknown = 0,
+    Directory = 1,
+    File = 2,
+    Object = 3,
+}
+
