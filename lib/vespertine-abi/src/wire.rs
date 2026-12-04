@@ -56,6 +56,8 @@ fn single_variant<T>(op: &[u8], decode_body: impl FnOnce(&[u8]) -> Result<T, Sys
 
 fn handle(b: &[u8], at: usize) -> Result<HandleID, SysError> { Ok(HandleID(word(b, at)?)) }
 
+fn userid(b: &[u8], at: usize) -> Result<UserID, SysError> { Ok(UserID(u16::from_le_bytes(read(b, at)?))) }
+
 fn rights(b: &[u8], at: usize) -> Result<AccessRights, SysError> { Ok(AccessRights(byte(b, at)?)) }
 
 /// Decode an invocation copied into a local byte buffer by the dispatcher.
@@ -112,7 +114,7 @@ fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
 fn decode_spawn(body: &[u8]) -> Result<ProcManOp, SysError> {
     let credentials = match u32_at(body, 72)? {
         0 => SpawnCredentials::Inherit,
-        1 => SpawnCredentials::User { user: UserID(u32_at(body, 76)?) },
+        1 => SpawnCredentials::User { user: userid(body, 76)? },
         _ => return Err(BAD),
     };
 
@@ -155,6 +157,14 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
         4 => DirectoryOp::CreateFile { name: word(b, 0)?, name_len: word(b, 8)? },
         5 => DirectoryOp::CreateDir { name: word(b, 0)?, name_len: word(b, 8)? },
         6 => DirectoryOp::Resolve { start: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, rights: rights(b, 24)? },
+        7 => DirectoryOp::RemoveDir { name: word(b, 0)?, name_len: word(b, 8)? },
+        8 => DirectoryOp::Rename {
+            name: word(b, 0)?,
+            name_len: word(b, 8)?,
+            destination_parent: handle(b, 16)?,
+            destination_name: word(b, 24)?,
+            destination_name_len: word(b, 32)?,
+        },
         _ => return Err(BAD),
     })
 }
@@ -174,7 +184,7 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
         1 => FileOp::Write { offset: word(b, 0)?, buffer_ptr: word(b, 8)?, len: word(b, 16)? },
         2 => FileOp::Stat { stat_ptr: word(b, 0)? },
         3 => FileOp::GetVmo,
-        4 => FileOp::Seek { offset: i64::from_le_bytes(read(b, 0)?), whence: u32_at(b, 8)? },
+        4 => FileOp::Seek { offset: i64::from_le_bytes(read(b, 0)?), whence: byte(b, 8)? },
         5 => FileOp::Truncate { size: word(b, 0)? },
         6 => FileOp::GetPrivateVmo { offset: word(b, 0)?, len: word(b, 8)? },
         7 => FileOp::Sync,
@@ -194,6 +204,8 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
             len: word(b, 32)?,
             cookie: word(b, 40)?,
         },
+        10 => FileOp::ChangePermissions { new: u16::from_le_bytes(read(b, 0)?) },
+        11 => FileOp::ChangeOwner { new: userid(b, 0)? },
         _ => return Err(BAD),
     })
 }

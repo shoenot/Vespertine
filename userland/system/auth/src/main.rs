@@ -47,8 +47,8 @@ fn lookup(request: Request<'_>, accounts: &AccountStore) -> Result<AccountInfo, 
     let account = match request.operation {
         AUTH_DEFAULT_USER_REQUEST if request.arguments.is_empty() => accounts.default_user()?,
         AUTH_LOOKUP_ID_REQUEST => {
-            let id = u32::try_from(decode_u64_value(request.arguments)?)
-                .map_err(|_| Error::invalid_argument("account ID exceeds u32".into()))?;
+            let id = u16::try_from(decode_u64_value(request.arguments)?)
+                .map_err(|_| Error::invalid_argument("account ID exceeds u16".into()))?;
             accounts.by_id(UserID(id))?
         },
         AUTH_LOOKUP_NAME_REQUEST => {

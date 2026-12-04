@@ -1,3 +1,12 @@
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+use crate::object::obj::{
+    FileAccessSnapshot,
+    FileMetadataChange,
+    KernelFile,
+    KernelObject,
+};
+
 use alloc::boxed::Box;
 use alloc::sync::{
     Arc,
@@ -42,7 +51,6 @@ use crate::object::io_queue::{
     CompletionSlot,
     IoQueue,
 };
-use crate::object::obj::KernelObject;
 use crate::object::vmo::{
     VmoObject,
     install_private_file_vmo,
@@ -73,6 +81,7 @@ pub struct Ext2File {
     pub inode_num: u32,
     pub inode_data: RwLock<DiskInode>,
     pub file_vmo: Arc<FileVmo>,
+    ownership_generation: AtomicU64,
     self_ref: Weak<Self>,
 }
 
@@ -111,7 +120,7 @@ impl KernelObject for Ext2File {
                 let stat = FileStat {
                     object_type: ObjectType::File as u32,
                     mode: inode.mode as u32,
-                    user: inode.uid as u32,
+                    user: inode.uid,
                     _group: 0,
                     inode: self.inode_num as u64,
                     device: 1,
@@ -175,10 +184,7 @@ impl KernelObject for Ext2File {
         }
     }
 
-    fn permissions(&self) -> Option<FilePermissions> {
-        let inode = self.inode_data.read();
-        Some(file_permissions(inode.uid, inode.mode))
-    }
+    fn permissions(&self) -> Option<FilePermissions> { Some(self.access_snapshot().permissions) }
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
         let _guard = self.file_vmo.io_lock.lock().await;
@@ -206,7 +212,7 @@ impl Ext2File {
 
         let file = Arc::new_cyclic(|me: &Weak<Self>| {
             let node = me.clone() as Weak<dyn VfsNode>;
-            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), self_ref: me.clone() }
+            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), ownership_generation: AtomicU64::new(0), self_ref: me.clone() }
         });
         active.insert(inode_num, Arc::downgrade(&file));
         file
@@ -571,6 +577,62 @@ impl PagedBackingStore for Ext2File {
     fn request_page(&self, offset: usize) -> Result<usize, ()> { self.file_vmo.request_page(offset) }
 
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> { self.file_vmo.page_for_mapping(offset) }
+}
+
+#[async_trait]
+impl KernelFile for Ext2File {
+    fn access_snapshot(&self) -> FileAccessSnapshot {
+        let inode = self.inode_data.read();
+        FileAccessSnapshot {
+            permissions: file_permissions(inode.uid, inode.mode),
+            ownership_generation: self.ownership_generation.load(Ordering::Acquire),
+        }
+    }
+
+    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> Result<(), InvocationError> {
+        let _guard = self.file_vmo.io_lock.lock().await;
+        let mut inode = *self.inode_data.read();
+        let generation = self.ownership_generation.load(Ordering::Relaxed);
+
+        if generation != opened_generation { return Err(InvocationError::AccessDenied) };
+        if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 { return Err(InvocationError::UnsupportedOperation) };
+        let next_generation = match change {
+            FileMetadataChange::Permissions(new) => {
+                const PERMISSION_MASK: u16 = 0o707;
+                if new & !PERMISSION_MASK != 0 { return Err(InvocationError::InvalidArgument) };
+                inode.mode = (inode.mode & !PERMISSION_MASK) | new;
+                None
+            },
+            FileMetadataChange::Owner(new) => {
+                let caller = current_process()
+                    .ok_or(InvocationError::InvalidHandle)?
+                    .credentials
+                    .user();
+
+                if caller.0 != inode.uid {
+                    return Err(InvocationError::AccessDenied);
+                }
+                if new.0 == inode.uid {
+                    return Ok(());
+                }
+
+                let next = generation.checked_add(1).ok_or(InvocationError::UnsupportedOperation)?;
+                inode.uid = new.0;
+                Some(next)
+            },
+        };
+
+        inode.ctime = get_realtime().0 as u32;
+        self.fs.write_inode(self.inode_num, &inode).await?;
+
+        let mut live = self.inode_data.write();
+        *live = inode;
+        if let Some(next) = next_generation {
+            self.ownership_generation.store(next, Ordering::Release);
+        }
+
+        Ok(())
+    }
 }
 
 #[async_trait]

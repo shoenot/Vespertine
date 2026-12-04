@@ -46,6 +46,10 @@ impl From<InvocationError> for SysError {
             InvocationError::Io => SysError::Io,
             InvocationError::NoSpace => SysError::NoSpace,
             InvocationError::BrokenPipe => SysError::BrokenPipe,
+            InvocationError::IsDirectory => SysError::IsDirectory,
+            InvocationError::DirectoryNotEmpty => SysError::DirectoryNotEmpty,
+            InvocationError::NotDirectory => SysError::NotDirectory,
+            InvocationError::CrossDeviceLink => SysError::CrossDeviceLink,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }

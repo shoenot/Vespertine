@@ -89,4 +89,17 @@ impl Ext2FileSystem {
             .await?;
         Ok(entry.map(|(_, inode)| inode))
     }
+
+    pub(super) async fn directory_is_empty(&self, inode: &DiskInode) -> Result<bool, Ext2Error> {
+        let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
+        let entry = self
+            .walk_directory(inode, &buffer, |record| {
+                let is_child = record.header.inode != 0
+                    && record.name != b"."
+                    && record.name != b"..";
+                Ok(is_child.then_some(()))
+            })
+            .await?;
+        Ok(entry.is_none())
+    }
 }

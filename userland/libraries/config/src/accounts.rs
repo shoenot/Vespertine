@@ -24,7 +24,7 @@ pub struct AccountFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct UserRecord {
-    pub id: u32,
+    pub id: u16,
     pub name: String,
     pub display_name: String,
     pub first_name: String,

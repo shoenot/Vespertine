@@ -221,6 +221,13 @@ pub fn encode_record(descriptor: RecordDescriptor, values: &[Field<'_>]) -> Resu
     Ok(bytes)
 }
 
+pub fn encode_field_value(ty: FieldType, field: &Field<'_>) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    write_field_type(&mut bytes, ty)?;
+    encode_field(&mut bytes, ty, field)?;
+    Ok(bytes)
+}
+
 pub(crate) fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>) -> Result<(), Error> {
     if let Some(element_type) = ty.element() {
         let Field::List(items) = value else {

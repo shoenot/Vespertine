@@ -2,7 +2,7 @@ use core::arch::asm;
 
 pub use vespertine_abi::SysError;
 use vespertine_abi::{
-    ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, VmoOp, WaitItem, WaitOp
+    ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, WaitItem, WaitOp
 };
 
 //----------------------------------------------------------//
@@ -171,6 +171,28 @@ pub fn sys_unlink(dir: HandleID, name: &str) -> Result<(), SysError> {
     Ok(())
 }
 
+pub fn sys_remove_dir(parent: HandleID, name: &str) -> Result<(), SysError> {
+    let op = Invocation::Directory(DirectoryOp::RemoveDir { name: name.as_ptr() as usize, name_len: name.len() });
+    sys_invoke(parent, &op).map(|_| ())
+}
+
+pub fn sys_rename(source_parent: HandleID, destination_parent: HandleID, name: &str, destination_name: &str) -> Result<(), SysError> {
+    let (name, name_len) = (name.as_ptr() as usize, name.len());
+    let (destination_name, destination_name_len) = (destination_name.as_ptr() as usize, destination_name.len());
+    let op = DirectoryOp::Rename { name, name_len, destination_parent, destination_name, destination_name_len };
+    sys_invoke(source_parent, &Invocation::Directory(op)).map(|_| ())
+}
+
+pub fn sys_change_permissions(file: HandleID, new: u16) -> Result<(), SysError> {
+    let op = Invocation::File(FileOp::ChangePermissions { new });
+    sys_invoke(file, &op).map(|_| ())
+}
+
+pub fn sys_change_owner(file: HandleID, new: UserID) -> Result<(), SysError> {
+    let op = Invocation::File(FileOp::ChangeOwner { new });
+    sys_invoke(file, &op).map(|_| ())
+}
+
 pub fn sys_read(handle: HandleID, buffer_ptr: *mut u8, len: usize, offset: usize) -> Result<usize, SysError> {
     let op = FileOp::Read { offset, buffer_ptr: buffer_ptr as usize, len };
     sys_invoke(handle, &Invocation::File(op))
@@ -183,23 +205,26 @@ pub fn sys_write(handle: HandleID, buffer_ptr: *const u8, len: usize, offset: us
 
 pub fn sys_write_bytes(handle: HandleID, data: &[u8]) -> Result<usize, SysError> {
     let mut written = 0;
-
     while written < data.len() {
         let count = sys_write(handle, data[written..].as_ptr(), data.len() - written, 0)?;
-
-        if count == 0 {
-            break;
-        }
-
+        if count == 0 { break };
         written += count;
     }
-
     Ok(written)
+}
+
+pub fn sys_seek(handle: HandleID, offset: i64, whence: u8) -> Result<usize, SysError> {
+    let op = Invocation::File(FileOp::Seek { offset, whence });
+    sys_invoke(handle, &op)
 }
 
 pub fn sys_stat(handle: HandleID, stat: &mut FileStat) -> Result<usize, SysError> {
     let op = FileOp::Stat { stat_ptr: stat as *mut _ as usize };
     sys_invoke(handle, &Invocation::File(op))
+}
+
+pub fn sys_file_sync(handle: HandleID) -> Result<(), SysError> {
+    sys_invoke(handle, &Invocation::File(FileOp::Sync)).map(|_| ())
 }
 
 //----------------------------------------------------------//

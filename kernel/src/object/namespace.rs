@@ -21,7 +21,9 @@ use vespertine_common::path::{
     Components,
 };
 
+use crate::executor::async_mutex::AsyncMutex;
 use crate::object::fs::directory::Filename;
+use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -35,6 +37,8 @@ use crate::security::permissions::{
 };
 
 static NEXT_LOCATION_ID: AtomicUsize = AtomicUsize::new(1);
+
+static NAMESPACE_PATH_LOCK: AsyncMutex<()> = AsyncMutex::new(());
 
 const PATH_MAX: usize = 4096;
 
@@ -99,12 +103,23 @@ impl DirLocation {
     async fn resolve(
         &self, start_handle: HandleID, path: &str, requested_rights: AccessRights, namespace_rights: AccessRights,
     ) -> Result<usize, InvocationError> {
+        let _paths = NAMESPACE_PATH_LOCK.lock().await;
         let root = self.arc_clone();
         let mut ancestry = if path.starts_with('/') {
             vec![root.clone()]
         } else {
             let (start, _) = resolve_location(start_handle, AccessRights::TRAVERSE)?;
-            ancestry_from(&root, &start)?
+            let ancestry = ancestry_from(&root, &start)?;
+            for edge in ancestry.windows(2) {
+                let parent = edge[0].directory();
+                let child = edge[1].directory();
+                child
+                    .as_directory()
+                    .ok_or(InvocationError::InvalidArgument)?
+                    .validate_parent(parent.as_ref())
+                    .await?;
+            }
+            ancestry
         };
         let mut resolved = Resolved::Directory(ancestry.last().ok_or(InvocationError::InvalidArgument)?.clone());
 
@@ -235,15 +250,39 @@ impl KernelObject for DirLocation {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights: requested_rights }) => {
                 let path = copy_path(path_ptr, path_len, ctx)?;
-                self.resolve(start, &path, requested_rights, rights).await
+                self.resolve(start, &path, requested_rights, calling_rights).await
             },
-            Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => self.lookup(name, name_len, rights, ctx).await,
+            Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => self.lookup(name, name_len, calling_rights, ctx).await,
             Invocation::Directory(DirectoryOp::CreateDir { name, name_len }) => self.create_dir(name, name_len, ctx).await,
-            other => self.directory().invoke(other, rights, ctx).await,
+            Invocation::Directory(DirectoryOp::Rename { name, name_len, destination_parent, destination_name, destination_name_len }) => {
+                calling_rights.err_if_no(AccessRights::REMOVE)?;
+                let name = unsafe { Filename::from_buffer(ctx, name, name_len)? };
+                let destination_name =
+                    unsafe { Filename::from_buffer(ctx, destination_name, destination_name_len)? };
+                let (destination, destination_rights) =
+                    resolve_location(destination_parent, AccessRights::CREATE)?;
+
+                let _paths = NAMESPACE_PATH_LOCK.lock().await;
+                let source_directory = self.directory();
+                let destination_directory = destination.directory();
+
+                source_directory
+                    .as_directory()
+                    .ok_or(InvocationError::InvalidArgument)?
+                    .rename_child(
+                        &name.name,
+                        destination_directory.as_ref(),
+                        &destination_name.name,
+                        destination_rights,
+                    )
+                    .await?;
+                Ok(0)
+            },
+            other => self.directory().invoke(other, calling_rights, ctx).await,
         }
     }
 
@@ -304,7 +343,7 @@ pub async fn resolve_kernel_object(
     if path.len() > PATH_MAX {
         return Err(InvocationError::NameTooLong);
     }
-
+    let _paths = NAMESPACE_PATH_LOCK.lock().await;
     let mut ancestry = vec![root.clone()];
     let mut resolved = KernelResolved::Directory(root);
 

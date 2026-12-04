@@ -11,6 +11,7 @@ pub enum ShellError {
     NoCursorPosition,
     TerminalError,
     CouldNotStartForeground,
+    UnterminatedQuote(char),
 }
 
 impl Display for ShellError {
@@ -21,6 +22,7 @@ impl Display for ShellError {
             ShellError::TerminalError => write!(f, "DUSK: terminal error"),
             ShellError::NoCursorPosition => write!(f, "DUSK: failure to get cursor position"),
             ShellError::CouldNotStartForeground => write!(f, "DUSK: failure to start foreground worker"),
+            ShellError::UnterminatedQuote(c) => write!(f, "DUSK: unterminated {c} quote"),
         }
     }
 }

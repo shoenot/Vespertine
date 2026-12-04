@@ -1,9 +1,11 @@
 use alloc::format;
 use alloc::string::{String, ToString};
+use vstd::packet::{format_record, format_record_field};
+use vstd::packet::record::decode_fields;
 use core::fmt::Write as _;
 
 use vespertine_abi::packet::{
-    KIND_BYTES, KIND_ERROR, KIND_TYPE_DESCRIPTION, MAX_FRAME_BODY,
+    KIND_BYTES, KIND_ERROR, KIND_TYPE_DESCRIPTION, KIND_VALUE, MAX_FRAME_BODY
 };
 use vstd::packet::{PacketReader, format_packet_value, record::SchemaTable};
 use vstd::socket::Socket;
@@ -34,6 +36,12 @@ pub fn render(source: Socket, sink: &impl Write<Error = Error>) -> Result<(), Er
             _ => {
                 if let Some(display) = packet.display.as_deref() {
                     write_line(sink, display)?;
+                    continue;
+                }
+
+                if packet.kind == KIND_VALUE && let Ok(Some(schema)) = schemas.lookup(&packet.payload) {
+                    let text = format_record(&schema, &packet.payload, &[])?;
+                    write_line(sink, &text)?;
                     continue;
                 }
 

@@ -38,6 +38,8 @@ pub enum ErrorKind {
     WriteZero,
     Io,
     NoSpace,
+    IsDirectory,
+    DirectoryNotEmpty,
 }
 
 impl From<SysError> for Error {
@@ -58,6 +60,8 @@ impl From<SysError> for Error {
             SysError::InvalidEncoding => ErrorKind::InvalidEncoding,
             SysError::NotMapped => ErrorKind::NotMapped,
             SysError::BrokenPipe => ErrorKind::BrokenSocket,
+            SysError::IsDirectory => ErrorKind::IsDirectory,
+            SysError::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
             _ => ErrorKind::Unknown,
         };
@@ -144,6 +148,8 @@ error_constructors! {
     write_zero => WriteZero,
     unknown => Unknown,
     no_space => NoSpace,
+    is_directory => IsDirectory,
+    directory_not_empty => DirectoryNotEmpty,
     io => Io,
 }
 

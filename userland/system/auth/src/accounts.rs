@@ -33,7 +33,7 @@ pub struct UserAccount {
 pub struct AccountStore {
     default_user: String,
     users_by_name: BTreeMap<String, UserAccount>,
-    users_by_id: BTreeMap<u32, String>,
+    users_by_id: BTreeMap<u16, String>,
 }
 
 fn config_error(error: ConfigError) -> Error {

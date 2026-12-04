@@ -99,7 +99,12 @@ impl Filename {
 }
 
 pub fn validate_child_name(name: &str) -> Result<(), InvocationError> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.as_bytes().contains(&0)
+    {
         return Err(InvocationError::InvalidArgument);
     }
     if name.len() > FILENAME_LEN_MAX {

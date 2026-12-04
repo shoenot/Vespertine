@@ -194,6 +194,8 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     let mut auth = connect_auth()?;
     let default_user = auth.default_user()?;
+    let default_uid = u16::try_from(default_user.user.id)
+        .map_err(|_| Error::invalid_encoding("default user ID exceeds u16".into()))?;
 
     println!("[INFO] Launching gloam...");
     log.write_string("Launching gloam".into())?;
@@ -201,7 +203,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let terminal = launcher::spawn_local(
         "gloam",
         &launcher_policy,
-        UserID(default_user.user.id),
+        UserID(default_uid),
         launcher::LaunchHandles { source: env::source(), sink: env::sink(), cwd: env::cwd() },
     )?;
     terminal.resume()?;

@@ -113,6 +113,10 @@ pub enum InvocationError {
     NoSpace,
     Terminating,
     BrokenPipe,
+    IsDirectory,
+    DirectoryNotEmpty,
+    NotDirectory,
+    CrossDeviceLink,
 }
 impl fmt::Display for InvocationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -136,6 +140,10 @@ impl fmt::Display for InvocationError {
             Self::NoSpace => write!(f, "INVOCATION ERROR: No space."),
             Self::Terminating => write!(f, "INVOCATION ERROR: Calling thread is terminating."),
             Self::BrokenPipe => write!(f, "INVOCATION ERROR: Broken pipe."),
+            Self::IsDirectory => write!(f, "INVOCATION ERROR: Object is a directory."),
+            Self::DirectoryNotEmpty => write!(f, "INVOCATION ERROR: Directory is not empty."),
+            Self::NotDirectory => write!(f, "INVOCATION ERROR: Object is not a directory."),
+            Self::CrossDeviceLink => write!(f, "INVOCATION ERROR: Operation crosses filesystem boundaries."),
         }
     }
 }

@@ -2,20 +2,14 @@ use core::ops::Drop;
 
 use vespertine_abi::{
     AccessRights,
-    FileOp,
     FileStat,
-    HandleID,
-    Invocation,
+    HandleID, UserID,
 };
 use vsys::{
-    sys_close,
-    sys_create_file,
-    sys_invoke,
-    sys_read,
-    sys_stat,
-    sys_write,
+    sys_change_owner, sys_change_permissions, sys_close, sys_create_file, sys_file_sync, sys_read, sys_seek, sys_stat, sys_write
 };
 
+use crate::auth::AuthClient;
 use crate::fs::resolve;
 use crate::io::{
     Read,
@@ -33,6 +27,12 @@ pub enum SeekFrom {
     Start(usize),
     Current(i64),
     End(i64),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permissions {
+    pub owner: AccessRights,
+    pub others: AccessRights,
 }
 
 pub struct File {
@@ -64,8 +64,7 @@ impl File {
             SeekFrom::Current(offset) => (offset, 1),
             SeekFrom::End(offset) => (offset, 2),
         };
-
-        sys_invoke(self.handle, &Invocation::File(FileOp::Seek { offset, whence })).map_err(Error::from)
+        sys_seek(self.handle, offset, whence).map_err(Error::from)
     }
 
     pub fn create(path: &Path<'_>) -> Result<Self, Error> {
@@ -89,7 +88,31 @@ impl File {
     }
 
     pub fn sync(&self) -> Result<(), Error> {
-        sys_invoke(self.handle, &Invocation::File(FileOp::Sync)).map(|_| ()).map_err(|e| Error::from(e).context("cannot sync file"))
+        sys_file_sync(self.handle).map_err(Error::from)
+    }
+
+    pub fn permissions(&self) -> Result<Permissions, Error> {
+        let stat = self.stat()?;
+        if stat.mode & 0o170000 != 0o100000 {
+            return Err(Error::unsupported_operation("permissions are only supported on regular files".into()));
+        }
+        Ok(Permissions {
+            owner: AccessRights::from_file_mode_bits(((stat.mode >> 6) & 0o7) as u16),
+            others: AccessRights::from_file_mode_bits((stat.mode & 0o7) as u16),
+        })
+    }
+
+    pub fn set_permissions(&self, permissions: Permissions) -> Result<(), Error> {
+        let invalid_rights = || {
+            Error::invalid_argument("file permissions accept only READ, WRITE and EXECUTE".into())
+        };
+        let owner = permissions.owner.to_file_mode_bits().ok_or_else(invalid_rights)?;
+        let others = permissions.others.to_file_mode_bits().ok_or_else(invalid_rights)?;
+        sys_change_permissions(self.handle, (owner << 6) | others).map_err(Error::from)
+    }
+
+    pub fn set_owner(&self, owner: UserID) -> Result<(), Error> {
+        sys_change_owner(self.handle, owner).map_err(Error::from)
     }
 }
 

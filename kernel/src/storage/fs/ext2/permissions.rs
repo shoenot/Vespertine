@@ -31,7 +31,8 @@ fn directory_rights(bits: u16) -> AccessRights {
         rights = rights | AccessRights::LIST;
     }
     if bits & 0b010 != 0 {
-        rights = rights | AccessRights::CREATE | AccessRights::REMOVE;
+        // MUTATE can be passed to a file created through this directory.
+        rights = rights | AccessRights::CREATE | AccessRights::REMOVE | AccessRights::MUTATE;
     }
     if bits & 0b001 != 0 {
         rights = rights | AccessRights::TRAVERSE
@@ -40,12 +41,16 @@ fn directory_rights(bits: u16) -> AccessRights {
 }
 
 pub fn file_permissions(uid: u16, mode: u16) -> FilePermissions {
-    FilePermissions { owner: UserID(uid as u32), owner_rights: file_rights(owner_bits(mode)), other_rights: file_rights(other_bits(mode)) }
+    FilePermissions { 
+        owner: UserID(uid), 
+        owner_rights: file_rights(owner_bits(mode)) | AccessRights::MUTATE, 
+        other_rights: file_rights(other_bits(mode)) 
+    }
 }
 
 pub fn directory_permissions(uid: u16, mode: u16) -> FilePermissions {
     FilePermissions {
-        owner: UserID(uid as u32),
+        owner: UserID(uid),
         owner_rights: directory_rights(owner_bits(mode)),
         other_rights: directory_rights(other_bits(mode)),
     }

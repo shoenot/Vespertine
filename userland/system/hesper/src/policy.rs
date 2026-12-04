@@ -178,6 +178,7 @@ fn requested_namespace_rights(manifest: &AppManifest) -> Result<NamespaceRights,
     let mutable = AccessRights::READ |
         AccessRights::WRITE |
         AccessRights::CREATE |
+        AccessRights::MUTATE |
         AccessRights::REMOVE |
         AccessRights::TRAVERSE |
         AccessRights::LIST;

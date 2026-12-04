@@ -11,7 +11,7 @@ pub enum ObjectType {
 pub struct FileStat {
     pub object_type: u32,
     pub mode: u32,
-    pub user: u32,
+    pub user: u16,
     pub _group: u32,
     pub inode: u64,
     pub device: u64,

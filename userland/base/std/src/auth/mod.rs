@@ -128,7 +128,7 @@ impl AccountInfo {
         }
 
         validate_account_fields(root, &roles)?;
-        let id = u32::try_from(*id).map_err(|_| Error::invalid_encoding("Auth account ID exceeds u32".into()))?;
+        let id = u16::try_from(*id).map_err(|_| Error::invalid_encoding("Auth account ID exceeds u16".into()))?;
 
         Ok(Self {
             user: named_user_value(id, name, display, first, last)?,

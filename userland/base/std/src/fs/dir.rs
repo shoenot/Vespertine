@@ -12,14 +12,10 @@ use vpacket::packet::record::{
     decode_fields,
 };
 use vsys::{
-    sys_close,
-    sys_create_dir,
-    sys_invoke,
-    sys_stat,
-    sys_unlink,
+    sys_close, sys_create_dir, sys_invoke, sys_remove_dir, sys_stat, sys_unlink
 };
 
-use crate::Error;
+use crate::{Error, ErrorKind};
 use crate::fs::{
     Path,
     resolve,
@@ -174,21 +170,24 @@ impl Dir {
     }
 
     pub fn remove(path: &Path<'_>) -> Result<(), Error> {
-        let context = |error: Error| error.context(format_args!("cannot delete '{}'", path.as_str()));
-
-        let (parent_path, name) = split_parent_name(path).map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::REMOVE).map_err(context)?;
-
-        let res = sys_unlink(parent, name);
-        let _ = sys_close(parent);
-
-        res.map_err(|error| context(error.into()))
+        super::remove_file(path)
     }
 
     pub fn stat(&self) -> Result<FileStat, Error> {
         let mut stat = FileStat::zeroed();
         sys_stat(self.handle(), &mut stat)?;
         Ok(stat)
+    }
+
+    pub fn remove_child(&self, name: &str) -> Result<(), Error> {
+        match sys_unlink(self.handle(), name).map_err(Error::from) {
+            Err(e) if e.kind == ErrorKind::IsDirectory => self.remove_child_dir(name),
+            result => result.map_err(Error::from),
+        }
+    }
+
+    pub fn remove_child_dir(&self, name: &str) -> Result<(), Error> {
+        sys_remove_dir(self.handle(), name).map_err(Error::from)
     }
 }
 

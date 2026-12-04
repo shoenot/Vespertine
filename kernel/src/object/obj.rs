@@ -42,6 +42,39 @@ pub trait KernelDirectory: Send + Sync {
     }
 
     async fn unlink_child(&self, _name: &str) -> Result<(), InvocationError> { Err(InvocationError::UnsupportedOperation) }
+
+    async fn remove_child_dir(&self, _name: &str) -> Result<(), InvocationError> {
+        Err(InvocationError::UnsupportedOperation)
+    }
+
+    async fn rename_child(&self, _name: &str, _destination: &dyn KernelObject, _destination_name: &str, _destination_rights: AccessRights) -> Result<(), InvocationError> {
+        Err(InvocationError::UnsupportedOperation)
+    }
+
+    async fn validate_parent(&self, _parent: &dyn KernelObject) -> Result<(), InvocationError> {
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct FileAccessSnapshot {
+    pub permissions: FilePermissions,
+    pub ownership_generation: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum FileMetadataChange {
+    Permissions(u16),
+    Owner(UserID),
+}
+
+#[async_trait]
+pub trait KernelFile: KernelObject {
+    /// read permissions and the generation from the same committed state
+    fn access_snapshot(&self) -> FileAccessSnapshot;
+
+    /// a successful owner change publishes the new owner and generation together
+    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> Result<(), InvocationError>;
 }
 
 #[async_trait]

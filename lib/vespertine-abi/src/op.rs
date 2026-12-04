@@ -54,6 +54,17 @@ pub enum DirectoryOp {
         path_len: usize,
         rights: AccessRights,
     },
+    RemoveDir {
+        name: usize,
+        name_len: usize,
+    },
+    Rename {
+        name: usize,
+        name_len: usize,
+        destination_parent: HandleID,
+        destination_name: usize,
+        destination_name_len: usize,
+    }
 }
 
 #[repr(C)]
@@ -77,7 +88,7 @@ pub enum FileOp {
     GetVmo,
     Seek {
         offset: i64,
-        whence: u32,
+        whence: u8,
     },
     Truncate {
         size: usize,
@@ -105,6 +116,12 @@ pub enum FileOp {
         buffer_offset: usize,
         len: usize,
         cookie: usize,
+    },
+    ChangePermissions {
+        new: u16,
+    },
+    ChangeOwner {
+        new: UserID,
     },
 }
 

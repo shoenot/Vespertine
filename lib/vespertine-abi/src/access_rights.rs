@@ -41,3 +41,43 @@ impl core::fmt::Display for AccessRights {
         Ok(())
     }
 }
+
+impl AccessRights {
+    pub const fn from_file_mode_bits(bits: u16) -> Self {
+        let mut rights = Self::new();
+
+        if bits & 0b100 != 0 {
+            rights = rights.union(Self::READ);
+        }
+        if bits & 0b010 != 0 {
+            rights = rights.union(Self::WRITE);
+        }
+        if bits & 0b001 != 0 {
+            rights = rights.union(Self::EXECUTE);
+        }
+
+        rights
+    }
+
+    /// returns None if rights arent part of file mode
+    pub const fn to_file_mode_bits(self) -> Option<u16> {
+        let allowed = Self::READ.union(Self::WRITE).union(Self::EXECUTE);
+        if !allowed.contains(self) {
+            return None;
+        }
+
+        let mut bits = 0;
+
+        if self.contains(Self::READ) {
+            bits |= 0b100;
+        }
+        if self.contains(Self::WRITE) {
+            bits |= 0b010;
+        }
+        if self.contains(Self::EXECUTE) {
+            bits |= 0b001;
+        }
+
+        Some(bits)
+    }
+}

@@ -3,13 +3,14 @@
 
 extern crate alloc;
 
-use vstd::packet::format_field;
+use vstd::packet::{format_field, format_record, format_record_field};
 
 use alloc::format;
 use alloc::string::{
     String,
     ToString,
 };
+use vstd::typed::{UserValue, decode_user_value, format_user};
 use core::fmt::Write as _;
 
 use vcli::args::{
@@ -20,7 +21,7 @@ use vespertine_abi::packet::{
     KIND_ERROR,
     KIND_TYPE_DESCRIPTION,
     KIND_VALUE,
-    MAX_FRAME_BODY,
+    MAX_FRAME_BODY, TYPE_USER,
 };
 use vstd::packet::record::{
     Field,
@@ -75,8 +76,12 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
             KIND_VALUE => {
                 if let Some(schema) = schemas.lookup(&packet.payload)? {
                     let fields = decode_fields(&schema, &packet.payload)?;
-                    let display = format_record(&schema, &fields, matches.positionals())?;
+                    let display = format_record(&schema, &packet.payload, matches.positionals())
+                        .map_err(|error| Error::from(error).context("details"))?;
                     packet.display = Some(display);
+                } else if matches.positionals().is_empty() && packet.payload.starts_with(&TYPE_USER.to_le_bytes()) {
+                    let user = decode_user_value(&packet.payload)?;
+                    packet.display = Some(format_user(&user));
                 }
             },
             _ => {},
@@ -88,33 +93,3 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     Ok(())
 }
 
-fn format_record(schema: &RecordSchema, fields: &[Field<'_>], requested: &[&str]) -> Result<String, Error> {
-    let mut display = String::new();
-
-    if requested.is_empty() {
-        for ((name, _), value) in schema.fields.iter().zip(fields) {
-            append_field(&mut display, name, value);
-        }
-    } else {
-        for &name in requested {
-            let index = schema
-                .fields
-                .iter()
-                .position(|(field_name, _)| field_name.as_str() == name)
-                .ok_or_else(|| Error::invalid_argument(format!("details: {} has no field {name:?}", schema.name,)))?;
-
-            append_field(&mut display, name, &fields[index]);
-        }
-    }
-
-    Ok(display)
-}
-
-fn append_field(out: &mut String, name: &str, value: &Field<'_>) {
-    if !out.is_empty() {
-        out.push('\n');
-    }
-
-    write!(out, "{name:?}: ").unwrap();
-    format_field(out, value);
-}

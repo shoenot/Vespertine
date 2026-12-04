@@ -2,14 +2,14 @@ use alloc::{format, string::String, vec::Vec};
 use core::fmt;
 use vespertine_abi::packet::TYPE_USER;
 
-use crate::{Error, payload::{PayloadReader, write_string, write_u32}};
+use crate::{Error, packet::{format_record_field, record::Field}, payload::{PayloadReader, write_string, write_u16, write_u32}};
 
 pub const USER_NAME_MAX: usize = 64;
 pub const USER_DISPLAY_NAME_MAX: usize = 255;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserValue {
-    pub id: u32,
+    pub id: u16,
     name: String,
     display_name: String,
     first_name: String,
@@ -22,7 +22,7 @@ impl UserValue {
     pub fn first_name(&self) -> &str { &self.first_name }
     pub fn last_name(&self) -> &str { &self.last_name }
 
-    pub fn new(id: u32, name: &str, display_name: &str, first_name: &str, last_name: &str) -> Result<Self, Error> {
+    pub fn new(id: u16, name: &str, display_name: &str, first_name: &str, last_name: &str) -> Result<Self, Error> {
         for (text, limit, field) in [
             (name, USER_NAME_MAX, "user name"),
             (display_name, USER_DISPLAY_NAME_MAX, "display name"),
@@ -44,7 +44,7 @@ impl UserValue {
     }
 }
 
-pub fn user_value(id: u32) -> UserValue {
+pub fn user_value(id: u16) -> UserValue {
     UserValue { id, name: String::new(), display_name: String::new(), first_name: String::new(), last_name: String::new() }
 }
 
@@ -71,7 +71,7 @@ pub(crate) fn user_body_len(value: &UserValue) -> usize {
 }
 
 pub(crate) fn encode_user_body(bytes: &mut Vec<u8>, value: &UserValue) -> Result<(), Error> {
-    write_u32(bytes, value.id);
+    write_u16(bytes, value.id);
     write_string(bytes, value.name(), USER_NAME_MAX, "user name")?;
     write_string(bytes, value.display_name(), USER_DISPLAY_NAME_MAX, "display name")?;
     write_string(bytes, value.first_name(), USER_DISPLAY_NAME_MAX, "first name")?;
@@ -80,7 +80,7 @@ pub(crate) fn encode_user_body(bytes: &mut Vec<u8>, value: &UserValue) -> Result
 
 pub(crate) fn decode_user_body(reader: &mut PayloadReader<'_>) -> Result<UserValue, Error> {
     Ok(UserValue {
-        id: reader.read_u32()?,
+        id: reader.read_u16()?,
         name: reader.read_string(USER_NAME_MAX, "user name")?,
         display_name: reader.read_string(USER_DISPLAY_NAME_MAX, "display name")?,
         first_name: reader.read_string(USER_DISPLAY_NAME_MAX, "first name")?,
@@ -119,4 +119,22 @@ impl fmt::Display for UserDisplay<'_> {
         };
         if text.is_empty() { write!(f, "{}", self.value.id) } else { f.write_str(text) }
     }
+}
+
+pub fn format_user(user: &UserValue) -> String {
+    let mut display = String::new();
+    format_record_field(&mut display, "uid", &Field::Number(u64::from(user.id)));
+
+    for (name, value) in [
+        ("username", user.name()),
+        ("display_name", user.display_name()),
+        ("first_name", user.first_name()),
+        ("last_name", user.last_name()),
+    ] {
+        if !value.is_empty() {
+            format_record_field(&mut display, name, &Field::Text(value));
+        }
+    }
+
+    display
 }

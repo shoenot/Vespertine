@@ -5,7 +5,7 @@ namespace-rights = ["read", "traverse", "list"]
 cwd-rights = ["traverse", "list"]
 
 [archetype.mutable-coreutil]
-namespace-rights = [ "read", "write", "create", "remove", "traverse", "list" ]
+namespace-rights = [ "read", "write", "create", "remove", "traverse", "list", "mutate" ]
 cwd-rights = ["traverse", "list"]
 
 [archetype.text-editor]

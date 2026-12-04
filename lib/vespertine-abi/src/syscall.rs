@@ -25,6 +25,10 @@ pub enum SysError {
     Io = 32,
     NoSpace = 33,
     BrokenPipe = 34,
+    IsDirectory = 35,
+    DirectoryNotEmpty = 36,
+    NotDirectory = 37,
+    CrossDeviceLink = 38,
 
     // System Errors
     UnknownSyscall = 41,
@@ -55,6 +59,10 @@ impl Display for SysError {
             SysError::Io => write!(f, "SYSCALL ERROR: I/O error"),
             SysError::NoSpace => write!(f, "SYSCALL ERROR: No space"),
             SysError::BrokenPipe => write!(f, "SYSCALL ERROR: Broken pipe"),
+            SysError::IsDirectory => write!(f, "SYSCALL ERROR: Object is a directory"),
+            SysError::DirectoryNotEmpty => write!(f, "SYSCALL ERROR: Directory is not empty"),
+            SysError::NotDirectory => write!(f, "SYSCALL ERROR: Object is not a directory"),
+            SysError::CrossDeviceLink => write!(f, "SYSCALL ERROR: Operation crosses filesystem boundaries"),
 
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
 
@@ -85,6 +93,10 @@ impl SysError {
             32 => SysError::Io,
             33 => SysError::NoSpace,
             34 => SysError::BrokenPipe,
+            35 => SysError::IsDirectory,
+            36 => SysError::DirectoryNotEmpty,
+            37 => SysError::NotDirectory,
+            38 => SysError::CrossDeviceLink,
             41 => SysError::UnknownSyscall,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,

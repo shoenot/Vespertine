@@ -15,6 +15,8 @@ use super::types::{
 
 use super::{PacketRef, decode_datetime_value, decode_item, decode_u64_value, record};
 use crate::Error;
+use crate::packet::record::{Field, RecordSchema};
+use crate::packet::types::user::{UserDisplayStyle};
 
 /// format the payload of a packet that has no explicit display
 pub fn format_packet_value(packet: PacketRef<'_>, schemas: &record::SchemaTable, text_limit: usize) -> Result<String, Error> {
@@ -72,6 +74,18 @@ fn format_value(payload: &[u8], schemas: &record::SchemaTable, text_limit: usize
     }
 }
 
+pub fn format_record_field(out: &mut String, name: &str, field: &record::Field<'_>) {
+    if !out.is_empty() {
+        out.push('\n');
+    }
+
+    write!(out, "{}: ", name.escape_debug()).unwrap();
+    match field {
+        record::Field::Text(text) => out.extend(text.escape_debug()),
+        _ => format_field(out, field),
+    }
+}
+
 pub fn format_field(out: &mut String, field: &record::Field<'_>) {
     match field {
         record::Field::Text(text) => {
@@ -97,7 +111,29 @@ pub fn format_field(out: &mut String, field: &record::Field<'_>) {
             out.push_str(&format_filesize(*value, Default::default()));
         },
         record::Field::User(value) => {
-            write!(out, "{}", user_display(value)).unwrap();
+            write!(out, "{}", user_display(value).style(UserDisplayStyle::Username)).unwrap();
         },
     }
+}
+
+pub fn format_record(schema: &RecordSchema, payload: &[u8], requested: &[&str]) -> Result<String, Error> {
+    let fields = record::decode_fields(schema, payload)?;
+    let mut display = String::new();
+
+    if requested.is_empty() {
+        for ((name, _), field) in schema.fields.iter().zip(&fields) {
+            format_record_field(&mut display, name, field);
+        }
+    } else {
+        for &name in requested {
+            let index = schema.fields.iter()
+                .position(|(key, _)| key == name)
+                .ok_or_else(|| Error::invalid_argument(
+                    format!("{} has no field {name:?}", schema.name)
+                ))?;
+            format_record_field(&mut display, name, &fields[index]);
+        }
+    }
+
+    Ok(display)
 }

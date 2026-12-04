@@ -372,7 +372,7 @@ fn decode_process_record(value: &CallResult) -> Result<ProcInfo, Error> {
 
     let mut info = ProcInfo::zeroed();
     info.pid = usize::try_from(number("pid")?).map_err(|_| out_of_range("pid"))?;
-    info.user = UserID(u32::try_from(number("user")?).map_err(|_| out_of_range("user"))?);
+    info.user = UserID(u16::try_from(number("user")?).map_err(|_| out_of_range("user"))?);
     info.set_name(name);
     info.state = match number("state")? {
         value if value == ProcState::Running as u64 => ProcState::Running,

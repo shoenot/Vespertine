@@ -8,9 +8,9 @@ use vespertine_abi::{
     DirectoryOp,
     FileStat,
     HandleID,
-    Invocation,
+    Invocation, UserID,
 };
-use vsys::sys_invoke;
+use vsys::{sys_invoke, sys_remove_dir, sys_rename, sys_unlink};
 
 use super::prelude::alloc::format;
 use crate::{
@@ -48,4 +48,66 @@ pub fn stat(path: &Path<'_>) -> Result<FileStat, Error> {
 pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> Result<(), Error> {
     let op = DirectoryOp::Link { name: name.as_ptr() as usize, name_len: name.len(), handle_id: object };
     sys_invoke(parent, &Invocation::Directory(op)).map(|_| ()).map_err(Error::from)
+}
+
+fn open_parent<'a>(path: &'a Path<'a>, rights: AccessRights) -> Result<(Dir, &'a str), Error> {
+    let (parent, name) = split_parent_name(path)?;
+    let dir = Dir::open_with_rights(&parent.as_path(), rights)?;
+    Ok((dir, name))
+}
+
+pub fn remove_file(path: &Path<'_>) -> Result<(), Error> {
+    let context = |error: Error| error.context(format_args!("cannot remove file '{}'", path.as_str()));
+    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
+
+    sys_unlink(parent.handle(), name).map_err(|error| context(error.into()))
+}
+
+pub fn remove_dir(path: &Path<'_>) -> Result<(), Error> {
+    let context = |error: Error| error.context(format_args!("cannot remove directory '{}'", path.as_str()));
+    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
+
+    sys_remove_dir(parent.handle(), name).map_err(|error| context(error.into()))
+}
+
+pub fn rename(from: &Path<'_>, to: &Path<'_>) -> Result<(), Error> {
+    let context = |error: Error| {
+        error.context(format_args!("cannot rename '{}' to '{}'", from.as_str(), to.as_str()))
+    };
+
+    let (source, source_name) = open_parent(from, AccessRights::REMOVE).map_err(context)?;
+    let (destination, destination_name) = match open_parent(to, AccessRights::CREATE | AccessRights::REMOVE) {
+        Err(error) if error.kind == ErrorKind::AccessDenied => {
+            open_parent(to, AccessRights::CREATE).map_err(context)?
+        },
+        result => result.map_err(context)?,
+    };
+
+    sys_rename(source.handle(), destination.handle(), source_name, destination_name)
+        .map_err(|error| context(error.into()))
+}
+
+pub fn set_permissions(path: &Path<'_>, permissions: Permissions) -> Result<(), Error> {
+    let context = |error: Error| {
+        error.context(format_args!("cannot set permissions on '{}'", path.as_str()))
+    };
+
+    let file = File::open_with_rights(path, AccessRights::MUTATE).map_err(context)?;
+    file.set_permissions(permissions).map_err(context)
+}
+
+pub fn set_owner(path: &Path<'_>, owner: UserID) -> Result<(), Error> {
+    let context = |error: Error| {
+        error.context(format_args!("cannot change owner of '{}'", path.as_str()))
+    };
+
+    let file = File::open_with_rights(path, AccessRights::MUTATE).map_err(context)?;
+    file.set_owner(owner).map_err(context)
+}
+
+pub fn remove(path: &Path<'_>) -> Result<(), Error> {
+    let context = |error: Error| error.context(format_args!("cannot remove '{}'", path.as_str()));
+    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
+    let res = parent.remove_child(name);
+    res.map_err(|error| context(error.into()))
 }

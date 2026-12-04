@@ -23,7 +23,12 @@ use crate::object::invoke::{
 };
 use crate::object::mount::mount;
 use crate::object::namespace::DirLocation;
-use crate::object::obj::KernelObject;
+use crate::object::help::RightsWrapper;
+use crate::object::obj::{
+    FileMetadataChange,
+    KernelFile,
+    KernelObject,
+};
 use crate::process::{
     Process,
     current_process,
@@ -145,12 +150,24 @@ pub fn proc_cpy_handle(
 
 #[derive(Debug)]
 pub struct FileDescription {
-    pub inner: Arc<dyn KernelObject>, // The globally shared Ext2File
-    pub cursor: AtomicUsize,          // The PER-PROCESS implicit cursor
+    inner: Arc<dyn KernelFile>,  // the globally shared file
+    cursor: AtomicUsize,         // per process cursor
+    opened_generation: u64,
 }
 
 impl FileDescription {
-    pub fn new(inner: Arc<dyn KernelObject>) -> Self { Self { inner, cursor: AtomicUsize::new(0) } }
+    pub fn new(inner: Arc<dyn KernelFile>) -> Self {
+        let opened_generation = inner.access_snapshot().ownership_generation;
+        Self { inner, cursor: AtomicUsize::new(0), opened_generation }
+    }
+
+    async fn change_metadata(
+        &self, change: FileMetadataChange, rights: AccessRights,
+    ) -> Result<usize, InvocationError> {
+        rights.err_if_no(AccessRights::MUTATE)?;
+        self.inner.change_metadata(change, self.opened_generation).await?;
+        Ok(0)
+    }
 }
 
 #[async_trait]
@@ -210,12 +227,29 @@ impl KernelObject for FileDescription {
                 self.cursor.store(new_cursor as usize, Ordering::SeqCst);
                 Ok(new_cursor as usize)
             },
+            Invocation::File(FileOp::ChangePermissions { new }) => {
+                self.change_metadata(FileMetadataChange::Permissions(*new), rights).await
+            },
+            Invocation::File(FileOp::ChangeOwner { new }) => {
+                self.change_metadata(FileMetadataChange::Owner(*new), rights).await
+            },
+            _ => self.inner.invoke(invocation, rights, ctx).await,
             // Transparently pass through GetVmo, Stat, etc. directly to Ext2File
             _ => self.inner.invoke(invocation, rights, ctx).await,
         }
     }
 
-    fn permissions(&self) -> Option<FilePermissions> { self.inner.permissions() }
+    fn permissions(&self) -> Option<FilePermissions> {
+        let snapshot = self.inner.access_snapshot();
+        let mut permissions = snapshot.permissions;
+
+        if snapshot.ownership_generation != self.opened_generation {
+            permissions.owner_rights = permissions.owner_rights.difference(AccessRights::MUTATE);
+            permissions.other_rights = permissions.other_rights.difference(AccessRights::MUTATE);
+        }
+
+        Some(permissions)
+    }
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
         self.inner.copy_file_into_vmo(offset, bytes, backing).await

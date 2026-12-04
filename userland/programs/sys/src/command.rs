@@ -88,7 +88,7 @@ pub fn info(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
 pub fn procs(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let entries = list_processes()?;
     let mut auth = AuthClient::connect()?;
-    let mut users: BTreeMap<u32, UserValue> = BTreeMap::new();
+    let mut users: BTreeMap<u16, UserValue> = BTreeMap::new();
     let mut rows = out.records(PROCESS)?;
 
     for entry in entries {

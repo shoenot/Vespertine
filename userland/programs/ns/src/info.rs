@@ -1,22 +1,23 @@
+use alloc::collections::btree_map::{BTreeMap, Entry};
 use vcli::args::{
     Command,
     Opt,
 };
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vstd::typed::DateTimeValue;
+use vstd::auth::AuthClient;
+use vstd::typed::{DateTimeValue, UserDisplay, UserValue, user_value};
 use vespertine_abi::{
     FileStat,
-    ObjectType,
+    ObjectType, UserID,
 };
 use vstd::fs::{
-    EntryKind,
-    stat,
+    EntryKind, remove, remove_file, stat
 };
 use vstd::packet::record::{
     DATETIME,
     Field,
     NUMBER,
-    TEXT,
+    TEXT, USER,
 };
 use vstd::packet::{
     PacketOutput,
@@ -37,8 +38,9 @@ const ENTRY: RecordDescriptor = RecordDescriptor {
         ("size_bytes", NUMBER),
         ("block_size", NUMBER),
         ("blocks", NUMBER),
-        ("owner", NUMBER),
-        ("mode", NUMBER),
+        ("owner", USER),
+        ("owner_rights", TEXT),
+        ("others_rights", TEXT),
         ("changed", DATETIME),
         ("modified", DATETIME),
     ],
@@ -60,7 +62,8 @@ pub fn list(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error
     let dir = Dir::open(&path)?;
     let entries = dir.list().map_err(|e| e.context(format_args!("cannot list '{}'", path.as_str())))?;
     let mut rows = out.records(ENTRY)?;
-
+    let mut auth = AuthClient::connect()?;
+    let mut owners: BTreeMap<u16, UserValue> = BTreeMap::new();
     for entry in entries {
         let entry = entry.map_err(|e| e.context(format_args!("listing '{}'", path.as_str())))?;
         if entry.name == "lost+found" || (entry.name.starts_with('.') && !matches.flag("all")) {
@@ -74,9 +77,20 @@ pub fn list(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error
         };
 
         let entry_path = PathBuf::from(path.as_str()).join(&Path::new(&entry.name));
-        let info = stat(&entry_path.as_path()).unwrap_or_else(|_| FileStat::zeroed());
-
-        emit_entry(&mut rows, &entry.name, kind, &info, true)?;
+        let (info, owner) = match stat(&entry_path.as_path()) {
+            Ok(info) => {
+                let owner = match owners.entry(info.user) {
+                    Entry::Occupied(slot) => slot.get().clone(),
+                    Entry::Vacant(slot) => {
+                        let owner = lookup_owner(&mut auth, info.user)?;
+                        slot.insert(owner).clone()
+                    },
+                };
+                (info, owner)
+            },
+            Err(_) => (FileStat::zeroed(), user_value(0)),
+        };
+        emit_entry(&mut rows, &entry.name, kind, &info, owner, true)?;
     }
 
     Ok(())
@@ -102,10 +116,14 @@ pub fn ns_stat(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
         _ => "Unknown",
     };
 
-    emit_entry(&mut out.records(ENTRY)?, name, kind, &info, false)
+    let mut auth = AuthClient::connect()?;
+    let owner = lookup_owner(&mut auth, info.user)?;
+    emit_entry(&mut out.records(ENTRY)?, name, kind, &info, owner, false)
 }
 
-fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &FileStat, compact: bool) -> Result<(), Error> {
+fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &FileStat, owner: UserValue, compact: bool) -> Result<(), Error> {
+    let owner_rights = format!("{}", AccessRights::from_file_mode_bits((info.mode >> 6) as u16));
+    let others_rights = format!("{}", AccessRights::from_file_mode_bits(info.mode as u16));
     rows.row(
         &[
             Field::Text(name),
@@ -113,12 +131,13 @@ fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &
             Field::Number(info.size),
             Field::Number(u64::from(info.block_size)),
             Field::Number(info.blocks),
-            Field::Number(u64::from(info.user)),
-            Field::Number(u64::from(info.mode)),
+            Field::User(owner),
+            Field::Text(&owner_rights),
+            Field::Text(&others_rights),
             Field::DateTime(timestamp(info.ctime_sec, info.ctime_nsec)?),
             Field::DateTime(timestamp(info.mtime_sec, info.mtime_nsec)?),
         ],
-        || compact.then(|| format!("{name:?}")),
+        || compact.then(|| name.escape_debug().collect()),
     )
 }
 
@@ -128,56 +147,10 @@ fn timestamp(unix_seconds: i64, nanos: i64) -> Result<DateTimeValue, Error> {
     DateTimeValue::from_utc(unix_seconds, nanos).map_err(|_| invalid())
 }
 
-pub fn mkdir(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns mkdir [--help] <path>...";
-    const OPTIONS: &[Opt] = &[HELP_OPTION];
-
-    let matches = Command::new("mkdir").options(OPTIONS).parse(args).map_err(Error::from)?;
-    if matches.flag("help") {
-        return out.emit_text(USAGE);
+fn lookup_owner(auth: &mut AuthClient, uid: u16) -> Result<UserValue, Error> {
+    match auth.lookup_id(UserID(uid)) {
+        Ok(account) => Ok(account.user),
+        Err(error) if error.kind == ErrorKind::NotFound => Ok(user_value(uid)),
+        Err(error) => Err(error),
     }
-    if matches.positionals().is_empty() {
-        return Err(Error::invalid_argument(USAGE.into()));
-    }
-
-    for &path in matches.positionals() {
-        Dir::create_dir(&Path::new(path))?;
-    }
-    Ok(())
-}
-
-pub fn touch(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns touch [--help] <file>...";
-    const OPTIONS: &[Opt] = &[HELP_OPTION];
-
-    let matches = Command::new("touch").options(OPTIONS).parse(args).map_err(Error::from)?;
-    if matches.flag("help") {
-        return out.emit_text(USAGE);
-    }
-    if matches.positionals().is_empty() {
-        return Err(Error::invalid_argument(USAGE.into()));
-    }
-
-    for &path in matches.positionals() {
-        File::create(&Path::new(path))?;
-    }
-    Ok(())
-}
-
-pub fn delete(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
-    const USAGE: &str = "usage: ns delete [--help] <path>...";
-    const OPTIONS: &[Opt] = &[HELP_OPTION];
-
-    let matches = Command::new("delete").options(OPTIONS).parse(args).map_err(Error::from)?;
-    if matches.flag("help") {
-        return out.emit_text(USAGE);
-    }
-    if matches.positionals().is_empty() {
-        return Err(Error::invalid_argument(USAGE.into()));
-    }
-
-    for &path in matches.positionals() {
-        Dir::remove(&Path::new(path))?;
-    }
-    Ok(())
 }

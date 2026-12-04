@@ -52,7 +52,7 @@ pub async fn mount_ext2_rootfs(raw_block_device: Arc<dyn AsyncBlockDevice>) -> A
     let root_inode_data = ext2_fs.read_inode(2).await.expect("Failed to read the ext2 root inode");
     let root_blocks = ext2_fs.directory_block_count(&root_inode_data).expect("Invalid ext2 root directory");
     assert!(root_blocks != 0 && root_inode_data.links_count >= 2, "Invalid ext2 root inode");
-    let root_dir_object = Arc::new(Ext2Directory { fs: Arc::clone(&ext2_fs), inode_num: 2, inode_data: RwLock::new(root_inode_data) });
+    let root_dir_object = Arc::new(Ext2Directory::new(Arc::clone(&ext2_fs), 2, root_inode_data));
 
     ext2_fs.active_dirs.lock().insert(2, Arc::downgrade(&root_dir_object));
 

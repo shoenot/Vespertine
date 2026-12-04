@@ -185,7 +185,7 @@ impl BlockCache {
     /// The edit callback runs under the cache lock and must be infallible.
     pub(crate) async fn update_blocks(&self, blocks: &[usize], mut edit: impl FnMut(usize, &mut [u8]) + Send) -> Result<(), ()> {
         let mut inner = self.inner.lock().await;
-        let mut reserved = [0; 4];
+        let mut reserved = [0; 8];
         if blocks.len() > inner.entries.len() || blocks.len() > reserved.len() {
             return Err(());
         }
