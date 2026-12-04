@@ -1,0 +1,153 @@
+use alloc::format;
+
+use vespertine_abi::AccessRights;
+use vstd::{Namespace, NamespaceBinding, NamespaceSource, env};
+use vstd::fs::{Dir, File, Path, resolve_from};
+use vstd::{Error, ErrorKind};
+use vespertine_abi::HandleID;
+
+pub fn namespace_create() -> Result<(), Error> {
+    let executable = File::open(&Path::new("/Programs/vtest.app/bin/vtest"))?;
+    let root = Dir::open(&Path::new("/"))?;
+
+    let file_binding = |ceiling| NamespaceBinding {
+        destination: "/Fixtures/vtest",
+        source: NamespaceSource::Object(executable.handle()),
+        ceiling,
+    };
+
+    let view = Namespace::create(&[
+        file_binding(AccessRights::READ),
+        NamespaceBinding {
+            destination: "/Fixtures/metadata-only",
+            source: NamespaceSource::Object(executable.handle()),
+            ceiling: AccessRights::new(),
+        },
+        NamespaceBinding {
+            destination: "/Fixtures/projects/nested/marker",
+            source: NamespaceSource::Object(executable.handle()),
+            ceiling: AccessRights::READ,
+        },
+    ]).map_err(|error| error.context("create namespace with file bindings"))?;
+
+    expect_error(
+        Namespace::create(&[file_binding(AccessRights::READ | AccessRights::WRITE)]),
+        ErrorKind::AccessDenied,
+        "write ceiling on a read-only handle",
+    )?;
+
+    expect_error(
+        Namespace::create(&[NamespaceBinding {
+            destination: "/Work",
+            source: NamespaceSource::Subtree(root.handle()),
+            ceiling: AccessRights::TRAVERSE | AccessRights::LIST,
+        }]),
+        ErrorKind::InvalidArgument,
+        "directory handle used as a subtree grant",
+    )?;
+
+    expect_error(
+        Namespace::create(&[
+            file_binding(AccessRights::READ),
+            file_binding(AccessRights::READ),
+        ]),
+        ErrorKind::InvalidArgument,
+        "duplicate binding destination",
+    )?;
+    drop(executable);
+
+    let resolve_file = |path| {
+        resolve_from(
+            &Path::new(path),
+            view.handle(),
+            root.handle(), // The legacy root is deliberately passed as the unused start.
+            AccessRights::READ,
+        ).map(File::from_handle)
+    };
+
+    let bound = resolve_file("/Fixtures/vtest")
+        .map_err(|error| error.context("resolve executable through private namespace"))?;
+
+    expect_error(
+        resolve_file("/Fixtures/metadata-only"),
+        ErrorKind::AccessDenied,
+        "read through a binding with an empty ceiling",
+    )?;
+
+    expect_error(
+        resolve_file("/Programs/vtest.app/bin/vtest"),
+        ErrorKind::NotFound,
+        "original executable path in the private namespace",
+    )?;
+
+    let cwd = Dir::from_handle(resolve_from(
+        &Path::new("/Fixtures/projects/nested"),
+        view.handle(),
+        root.handle(),
+        AccessRights::TRAVERSE,
+    )?);
+
+    let bound_from_cwd = File::from_handle(resolve_from(
+        &Path::new("../../vtest"),
+        view.handle(),
+        cwd.handle(),
+        AccessRights::READ,
+    )?);
+
+    let climbed_root = Dir::from_handle(resolve_from(
+        &Path::new("../../../.."),
+        view.handle(),
+        cwd.handle(),
+        AccessRights::TRAVERSE,
+    )?);
+
+    File::from_handle(resolve_from(
+        &Path::new("Fixtures/vtest"),
+        view.handle(),
+        climbed_root.handle(),
+        AccessRights::READ,
+    )?);
+
+    let other_view = Namespace::create(&[])?;
+    expect_error(
+        resolve_from(
+            &Path::new("."),
+            other_view.handle(),
+            cwd.handle(),
+            AccessRights::TRAVERSE,
+        ).map(Dir::from_handle),
+        ErrorKind::AccessDenied,
+        "cwd from a different private namespace",
+    )?;
+
+    expect_error(
+        resolve_from(
+            &Path::new("."),
+            view.handle(),
+            root.handle(),
+            AccessRights::TRAVERSE,
+        ).map(Dir::from_handle),
+        ErrorKind::InvalidArgument,
+        "legacy directory used as a private cwd",
+    )?;
+
+    drop(view);
+
+    let mut magic = [0; 4];
+    if bound.read_at(&mut magic, 0)? != magic.len() || magic != *b"\x7fELF" {
+        return Err(Error::unknown("bound file did not contain ELF magic".into()));
+    }
+    Ok(())
+}
+
+fn expect_error<T>(result: Result<T, Error>, expected: ErrorKind, case: &str) -> Result<(), Error> {
+    match result {
+        Err(error) if error.kind == expected => Ok(()),
+        Err(error) => Err(Error::unknown(format!(
+            "{case} returned {:?}, expected {expected:?}",
+            error.kind,
+        ))),
+        Ok(_) => Err(Error::unknown(format!("{case} unexpectedly succeeded"))),
+    }
+}
+

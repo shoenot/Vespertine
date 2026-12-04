@@ -286,6 +286,10 @@ impl KernelObject for DirLocation {
                     .await?;
                 Ok(0)
             },
+            op @ Invocation::Directory(DirectoryOp::RemoveDir { .. }) => {
+                let _paths = NAMESPACE_PATH_LOCK.lock().await;
+                self.directory().invoke(op, calling_rights, ctx).await
+            },
             other => self.directory().invoke(other, calling_rights, ctx).await,
         }
     }
@@ -416,6 +420,6 @@ fn report_resolve_denial(path: &str, step: &str, reqd: AccessRights, namespace: 
 }
 
 #[cfg(feature = "diagnostics")]
-pub(crate) fn run_diagnostic_tests() {
-    view::run_diagnostic_tests();
+pub(crate) async fn run_ext2_diagnostic_tests() {
+    view::test_ext2_bindings().await.expect("ext2 namespace bindings");
 }

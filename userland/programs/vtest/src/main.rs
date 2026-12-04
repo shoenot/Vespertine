@@ -40,6 +40,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "interrupt" => return tests::interrupt_probe(),
         "keyboard" => return tests::keyboard_probe(),
         "threads-probe" => return tests::threads_probe(),
+        "namespace-create" => tests::namespace_create()?,
 
         _ => return Err(Error::invalid_argument("vtest needs a test to run".into())),
     }

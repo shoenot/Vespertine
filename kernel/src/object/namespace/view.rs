@@ -2,9 +2,10 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 
 use alloc::{boxed::Box, collections::btree_map::{BTreeMap, Entry}, sync::Arc};
 use async_trait::async_trait;
-use vespertine_abi::{AccessRights, Invocation, ObjectType};
+use vespertine_abi::{AccessRights, DirectoryOp, Invocation, ObjectType, UserID};
+use vespertine_common::path::{Component, Components};
 
-use crate::object::{fs::directory::{self, validate_child_name}, invoke::{InvocationError, InvokeContext}, obj::KernelObject};
+use crate::{object::{fs::directory::{self, validate_child_name}, help::RightsWrapper, invoke::{InvocationError, InvokeContext}, namespace::{NAMESPACE_PATH_LOCK, copy_path}, obj::KernelObject}, process::current_process};
 
 use super::PATH_MAX;
 
@@ -41,26 +42,24 @@ struct SyntheticDir {
     entries: BTreeMap<Box<str>, ViewEntry>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum DirectoryNode {
     Synthetic(Arc<SyntheticDir>),
     Backing(Arc<dyn KernelObject>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum ParentEdge {
     Virtual(Arc<ViewDir>),
     Physical(Arc<ViewDir>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ViewDir {
     view_id: usize,
     node: DirectoryNode,
     ceiling: AccessRights,
     parent: Option<ParentEdge>,
-
-    // set at a subtree binding and inherited by its physical descendants
     binding_id: Option<usize>,
 }
 
@@ -181,6 +180,74 @@ impl NamespaceView {
             }) 
         }))
     }
+
+    async fn walk_locked(&self, start: Arc<ViewDir>, path: &str, user: UserID) -> Result<ViewTarget, InvocationError> {
+        let mut target = ViewTarget::Directory(start);
+        for component in Components::new(path) {
+            if matches!(component, Component::Root) { continue };
+            let ViewTarget::Directory(directory) = &target else {
+                return Err(InvocationError::NotDirectory);
+            };
+
+            directory.available_rights(user).err_if_no(AccessRights::TRAVERSE)?;
+            target = match component {
+                Component::Current => ViewTarget::Directory(directory.clone()),
+                Component::Parent => {
+                    ViewTarget::Directory(
+                        directory.parent_location().unwrap_or_else(|| directory.clone()),
+                    )
+                },
+                Component::Normal(name) => directory.lookup_visible(name).await?,
+                Component::Root => unreachable!(),
+            };
+        }
+
+        if path.ends_with('/') && !matches!(target, ViewTarget::Directory(_)) {
+            return Err(InvocationError::NotDirectory);
+        }
+
+        Ok(target)
+    }
+
+    // cwd under /Work/projects validates physical edges up to /Work and then switches to the
+    // virtual / namespace root
+    async fn validate_start_locked(&self, start: &ViewDir, user: UserID) -> Result<(), InvocationError> {
+        if start.view_id != self.root.view_id {
+            return Err(InvocationError::AccessDenied);
+        }
+
+        start.available_rights(user).err_if_no(AccessRights::TRAVERSE)?;
+
+        let mut current = start;
+        loop {
+            match &current.parent {
+                Some(ParentEdge::Virtual(parent)) => {
+                    current = parent.as_ref();
+                },
+                Some(ParentEdge::Physical(parent)) => {
+                    let (DirectoryNode::Backing(child), DirectoryNode::Backing(backing_parent)) =
+                        (&current.node, &parent.node)
+                    else {
+                        return Err(InvocationError::InvalidArgument);
+                    };
+
+                    child.as_directory()
+                        .ok_or(InvocationError::NotDirectory)?
+                        .validate_parent(backing_parent.as_ref())
+                        .await?;
+
+                    current = parent.as_ref();
+                },
+                None => {
+                    return if core::ptr::eq(current, self.root.as_ref()) {
+                        Ok(())
+                    } else {
+                        Err(InvocationError::AccessDenied)
+                    };
+                },
+            }
+        }
+    }
 }
 
 #[derive(Debug)] 
@@ -232,10 +299,47 @@ impl ViewDir {
             binding_id: self.binding_id,
         })
     }
+
+    fn available_rights(&self, user: UserID) -> AccessRights {
+        match &self.node {
+            DirectoryNode::Synthetic(_) => self.ceiling,
+            DirectoryNode::Backing(backing) => {
+                self.ceiling & object_rights(backing.as_ref(), user)
+            },
+        }
+    }
+
+    async fn lookup_visible(
+        self: &Arc<Self>,
+        name: &str,
+    ) -> Result<ViewTarget, InvocationError> {
+        let DirectoryNode::Backing(backing) = &self.node else {
+            return self.lookup_synthetic(name);
+        };
+
+        validate_child_name(name)?;
+        let directory = backing.as_directory().ok_or(InvocationError::NotDirectory)?;
+        let child = directory.lookup_child(name).await?;
+
+        if child.object_type() == ObjectType::Directory {
+            Ok(ViewTarget::Directory(self.physical_child(child)))
+        } else {
+            Ok(ViewTarget::Object { object: child, ceiling: self.ceiling })
+        }
+    }
+
+    fn parent_location(&self) -> Option<Arc<Self>> {
+        match &self.parent {
+            Some(ParentEdge::Virtual(parent) | ParentEdge::Physical(parent)) => {
+                Some(parent.clone())
+            },
+            None => None,
+        }
+    }
 }
 
 #[derive(Debug)]
-pub(crate) struct SubtreeGrant {
+pub struct SubtreeGrant {
     backing: Arc<dyn KernelObject>,
 }
 
@@ -267,6 +371,59 @@ impl KernelObject for NamespaceView {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        match invocation {
+            Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights }) => {
+                calling_rights.err_if_no(AccessRights::TRAVERSE)?;
+                let path = copy_path(path_ptr, path_len, ctx)?;
+                if path.is_empty() { return Err(InvocationError::InvalidArgument) };
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let user = process.credentials.user();
+                let target = {
+                    let _paths = NAMESPACE_PATH_LOCK.lock().await;
+
+                    let start = if path.starts_with('/') {
+                        self.root.clone()
+                    } else {
+                        let object = {
+                            let handles = process.handles.read();
+                            handles.resolve(start, AccessRights::TRAVERSE)?
+                        };
+
+                        let location = object.as_any()
+                            .downcast_ref::<ViewDir>()
+                            .ok_or(InvocationError::InvalidArgument)?;
+
+                        self.validate_start_locked(location, user).await?;
+
+                        if location.parent.is_none() {
+                            self.root.clone()
+                        } else {
+                            Arc::new(location.clone())
+                        }
+                    };
+
+                    let target = self.walk_locked(start, &path, user).await?;
+                    target.available_rights(user).err_if_no(rights)?;
+                    target
+                };
+
+                let handle = process.handles.write().insert(target.into_object(), rights);
+                Ok(handle.0)
+            },
+            _ => Err(InvocationError::UnsupportedOperation),
+        }
+    }
+}
+
+#[async_trait]
+impl KernelObject for ViewDir {
+    fn type_name(&self) -> &'static str { "Directory" }
+
+    fn object_type(&self) -> ObjectType { ObjectType::Directory }
+
+    fn as_any(&self) -> &dyn core::any::Any { self }
+
     async fn invoke(
         &self,
         _invocation: Invocation,
@@ -274,5 +431,29 @@ impl KernelObject for NamespaceView {
         _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
         Err(InvocationError::UnsupportedOperation)
+    }
+}
+
+fn object_rights(object: &dyn KernelObject, user: UserID) -> AccessRights {
+    object.permissions()
+        .map(|permissions| permissions.permitted_handle_rights_for(user))
+        .unwrap_or_else(AccessRights::all)
+}
+
+impl ViewTarget {
+    fn available_rights(&self, user: UserID) -> AccessRights {
+        match self {
+            Self::Directory(location) => location.available_rights(user),
+            Self::Object { object, ceiling } => {
+                *ceiling & object_rights(object.as_ref(), user)
+            },
+        }
+    }
+
+    fn into_object(self) -> Arc<dyn KernelObject> {
+        match self {
+            Self::Directory(location) => location,
+            Self::Object { object, .. } => object,
+        }
     }
 }

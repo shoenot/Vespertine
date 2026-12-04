@@ -33,7 +33,6 @@ pub(crate) fn run_pre_vfs_tests() {
     futex::run();
     crate::drivers::virtio::blk::run_diagnostic_tests();
     memory::run();
-    crate::object::namespace::run_diagnostic_tests();
     crate::klogln!(Info, "Tests", "Pre-VFS diagnostics passed");
 }
 
