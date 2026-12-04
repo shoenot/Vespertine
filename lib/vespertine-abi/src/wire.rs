@@ -246,6 +246,10 @@ fn decode_procman(op: &[u8]) -> Result<ProcManOp, SysError> {
         0 => decode_spawn(b),
         1 => Ok(ProcManOp::List { request_id: u32_at(b, 0)?, offset: word(b, 8)?, sink: handle(b, 16)? }),
         2 => Ok(ProcManOp::Open { pid: word(b, 0)?, rights: rights(b, 8)? }),
+        3 => Ok(ProcManOp::CreateNamespace {
+            bindings_ptr: word(b, 0)?,
+            bindings_len: word(b, 8)?,
+        }),
         _ => Err(BAD),
     }
 }

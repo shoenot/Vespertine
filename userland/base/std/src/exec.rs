@@ -2,22 +2,7 @@ use alloc::format;
 
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    PROC_NAME_LEN_MAX,
-    ProcInfo,
-    ProcManOp,
-    ProcOp,
-    ProcSignal,
-    ProcState,
-    ProcTermReason,
-    Signal,
-    SpawnCredentials,
-    UserID,
-    WaitOp,
+    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SUBTREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcState, ProcTermReason, Signal, SpawnCredentials, UserID, WaitOp
 };
 use vpacket::packet::record::{
     Field,
@@ -30,9 +15,7 @@ use alloc::vec::Vec;
 
 use vrt::once::OnceCell;
 use vsys::{
-    sys_close,
-    sys_invoke,
-    sys_send_signal,
+    SysError, sys_close, sys_invoke, sys_send_signal
 };
 
 use crate::broker::Broker;
@@ -429,4 +412,64 @@ fn encode_env(env: &BTreeMap<String, String>) -> Result<Vec<u8>, Error> {
         bytes.push(0);
     }
     Ok(bytes)
+}
+
+pub enum NamespaceSource {
+    Object(HandleID),
+    Subtree(HandleID),
+}
+
+pub struct NamespaceBinding<'a> {
+    pub destination: &'a str,
+    pub source: NamespaceSource,
+    pub ceiling: AccessRights,
+}
+
+pub struct Namespace(HandleID);
+
+impl Namespace {
+    pub fn create(bindings: &[NamespaceBinding<'_>]) -> Result<Self, Error> {
+        let mut bytes = Vec::new();
+
+        for binding in bindings {
+            let path = binding.destination.as_bytes();
+            let path_len = u16::try_from(path.len())
+                .map_err(|_| Error::from(SysError::NameTooLong))?;
+
+            let record_len = NAMESPACE_BINDING_HEADER_LEN + path.len();
+            if record_len > NAMESPACE_BINDINGS_MAX_BYTES - bytes.len() {
+                return Err(Error::from(SysError::InvalidArgument));
+            }
+
+            let (source, kind) = match &binding.source {
+                NamespaceSource::Object(handle) => (*handle, NAMESPACE_BINDING_OBJECT),
+                NamespaceSource::Subtree(handle) => (*handle, NAMESPACE_BINDING_SUBTREE),
+            };
+
+            bytes.try_reserve(record_len)
+                .map_err(|_| Error::from(SysError::OutOfMemory))?;
+            bytes.extend_from_slice(&(source.0 as u64).to_le_bytes());
+            bytes.push(kind);
+            bytes.push(binding.ceiling.0);
+            bytes.extend_from_slice(&path_len.to_le_bytes());
+            bytes.extend_from_slice(path);
+        }
+
+        let manager = process_manager()?;
+        let invocation = Invocation::ProcessManager(ProcManOp::CreateNamespace {
+            bindings_ptr: bytes.as_ptr() as usize,
+            bindings_len: bytes.len(),
+        });
+
+        let id = sys_invoke(manager.handle, &invocation).map_err(Error::from)?;
+        Ok(Self(HandleID(id)))
+    }
+
+    pub fn handle(&self) -> HandleID { self.0 }
+}
+
+impl Drop for Namespace {
+    fn drop(&mut self) {
+        let _ = sys_close(self.0);
+    }
 }

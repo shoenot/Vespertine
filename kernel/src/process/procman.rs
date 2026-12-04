@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 use core::ptr::null;
@@ -12,16 +13,7 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    PROC_NAME_LEN_MAX,
-    ProcInfo,
-    ProcessInitPackage,
-    SpawnCredentials,
-    SysError,
+    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SUBTREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SpawnCredentials, SysError
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -56,6 +48,7 @@ use crate::object::ipc::stream::{
     write_list_frame,
     write_list_reply,
 };
+use crate::object::namespace::{Binding, NamespaceView, SubtreeGrant};
 use crate::object::obj::KernelObject;
 use crate::process::{
     ProcessControlBlock,
@@ -359,7 +352,79 @@ impl KernelObject for ProcessManager {
                 let handle = caller.handles.write().insert(process, granted);
                 Ok(handle.0)
             },
+            Invocation::ProcessManager(ProcManOp::CreateNamespace { bindings_ptr, bindings_len }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                if bindings_len > NAMESPACE_BINDINGS_MAX_BYTES {
+                    return Err(InvocationError::InvalidArgument);
+                }
+
+                let bytes = unsafe { copy_spawn_buffer(ctx, bindings_ptr, bindings_len)? };
+                let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let bindings = {
+                    let handles = proc.handles.read();
+                    namespace_bindings_construct(&bytes, &handles)?
+                };
+                let view = NamespaceView::from_bindings(bindings)?;
+                let handle = proc.handles.write().insert(view, AccessRights::TRAVERSE);
+                Ok(handle.0)
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
+}
+
+fn namespace_bindings_construct<'a>(bytes: &'a [u8], handles: &HandleTable) -> Result<Vec<(&'a str, Binding)>, InvocationError> {
+    let mut remaining = bytes;
+    let mut bindings = Vec::new();
+
+    while !remaining.is_empty() {
+        let (header, tail) = remaining
+            .split_at_checked(NAMESPACE_BINDING_HEADER_LEN)
+            .ok_or(InvocationError::InvalidArgument)?;
+
+        let source = u64::from_le_bytes(header[..8].try_into().unwrap());
+        let source = HandleID(
+            usize::try_from(source).map_err(|_| InvocationError::InvalidArgument)?,
+        );
+        let kind = header[8];
+        let ceiling = AccessRights(header[9]);
+        let path_len = usize::from(u16::from_le_bytes([header[10], header[11]]));
+
+        let (path_bytes, rest) = tail
+            .split_at_checked(path_len)
+            .ok_or(InvocationError::InvalidArgument)?;
+        let path = core::str::from_utf8(path_bytes)
+            .map_err(|_| InvocationError::InvalidEncoding)?;
+
+        let entry = handles.resolve_entry(source, ceiling)?;
+        let binding = match kind {
+            NAMESPACE_BINDING_OBJECT => {
+                let object = entry.object.as_any();
+                if object.is::<SubtreeGrant>() || object.is::<NamespaceView>() {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                Binding::Object {
+                    object: entry.object.clone(),
+                    ceiling,
+                }
+            },
+            NAMESPACE_BINDING_SUBTREE => {
+                let grant = entry.object.as_any()
+                    .downcast_ref::<SubtreeGrant>()
+                    .ok_or(InvocationError::InvalidArgument)?;
+
+                Binding::Subtree {
+                    backing: grant.backing(),
+                    ceiling,
+                }
+            },
+            _ => return Err(InvocationError::InvalidArgument),
+        };
+
+        bindings.try_reserve(1).map_err(|_| InvocationError::OutOfMemory)?;
+        bindings.push((path, binding));
+        remaining = rest;
+    }
+
+    Ok(bindings)
 }

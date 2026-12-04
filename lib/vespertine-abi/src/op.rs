@@ -186,6 +186,13 @@ pub enum ThreadOp {
 }
 
 pub const PROC_NAME_LEN_MAX: usize = 128;
+pub const NAMESPACE_BINDINGS_MAX_BYTES: usize = 16 * 1024;
+
+// Each record is [handle: u64 LE][kind: u8][rights: u8][path_len: u16 LE]
+// followed by path_len UTF-8 bytes. There is no padding between records.
+pub const NAMESPACE_BINDING_HEADER_LEN: usize = 12;
+pub const NAMESPACE_BINDING_OBJECT: u8 = 0;
+pub const NAMESPACE_BINDING_SUBTREE: u8 = 1;
 
 #[repr(C)]
 #[derive(Debug)]
@@ -225,6 +232,10 @@ pub enum ProcManOp {
         pid: usize,
         rights: AccessRights,
     },
+    CreateNamespace {
+        bindings_ptr: usize,
+        bindings_len: usize,
+    }
 }
 
 #[repr(C)]

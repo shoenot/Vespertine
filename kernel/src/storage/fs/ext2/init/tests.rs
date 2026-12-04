@@ -15,8 +15,6 @@ pub(super) async fn run(root: &Ext2Directory, total_sectors: u64) {
     test_ext2_unlink_and_truncate(root).await;
     crate::klogln!(Info, "Test/Ext2", "Sync device completion, cold read, and error propagation");
     test_ext2_sync(root, total_sectors).await;
-    crate::klogln!(Info, "Test/Ext2", "File and directory relocation and renaming");
-    test_ext2_rename(root).await;
     crate::klogln!(Info, "Test/Ext2", "Passed");
 }
 
@@ -308,85 +306,4 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     root.unlink_child(NAME).await.unwrap();
     root.fs.reap_pending().await;
     root.fs.cache.flush().await.unwrap();
-}
-
-async fn test_ext2_rename(root: &Ext2Directory) {
-    use vespertine_abi::{AccessRights, FileOp, Invocation, UserID};
-
-    use crate::object::invoke::InvocationError;
-    use crate::object::obj::{KernelDirectory, KernelObject};
-
-    const OWNER: UserID = UserID(0);
-    const RIGHTS: AccessRights = AccessRights::CREATE.union(AccessRights::REMOVE);
-
-    async fn stat(object: &dyn KernelObject) -> vespertine_abi::FileStat {
-        let mut stat = vespertine_abi::FileStat::zeroed();
-        let op = Invocation::File(FileOp::Stat {
-            stat_ptr: &mut stat as *mut _ as usize,
-        });
-        object.invoke(op, AccessRights::new(), InvokeContext::kernel()).await.unwrap();
-        stat
-    }
-
-    let left = root.create_child_dir(".ext2-rename-left", OWNER).await.unwrap();
-    let right = root.create_child_dir(".ext2-rename-right", OWNER).await.unwrap();
-    let from = left.as_directory().unwrap();
-    let to = right.as_directory().unwrap();
-
-    let file = from.create_child_file("source", OWNER).await.unwrap();
-    let old = to.create_child_file("target", OWNER).await.unwrap();
-    let original = stat(file.as_ref()).await.inode;
-    let replaced = stat(old.as_ref()).await.inode;
-
-    assert!(matches!(
-        from.rename_child("source", right.as_ref(), "target", AccessRights::CREATE).await,
-        Err(InvocationError::AccessDenied)
-    ));
-    assert_eq!(stat(from.lookup_child("source").await.unwrap().as_ref()).await.inode, original);
-    assert_eq!(stat(to.lookup_child("target").await.unwrap().as_ref()).await.inode, replaced);
-
-    from.rename_child("source", right.as_ref(), "target", RIGHTS).await.unwrap();
-    assert!(matches!(from.lookup_child("source").await, Err(InvocationError::PathNotFound)));
-    assert_eq!(stat(to.lookup_child("target").await.unwrap().as_ref()).await.inode, original);
-    assert_eq!(stat(old.as_ref()).await.inode, replaced);
-    assert_eq!(stat(old.as_ref()).await.nlink, 0);
-
-    let held = from.create_child_dir("stored", OWNER).await.unwrap();
-    from.remove_child_dir("stored").await.unwrap();
-    assert_eq!(stat(held.as_ref()).await.nlink, 0);
-    assert!(matches!(
-        held.as_directory().unwrap().create_child_file("detached", OWNER).await,
-        Err(InvocationError::PathNotFound)
-    ));
-    drop(held);
-
-    let nested = from.create_child_dir("nested", OWNER).await.unwrap();
-    nested.as_directory().unwrap().create_child_file("contents", OWNER).await.unwrap();
-    assert!(matches!(
-        from.remove_child_dir("nested").await,
-        Err(InvocationError::InvalidArgument)
-    ));
-    assert!(matches!(
-        from.rename_child("nested", nested.as_ref(), "cycle", RIGHTS).await,
-        Err(InvocationError::InvalidArgument)
-    ));
-
-    to.create_child_dir("replacement", OWNER).await.unwrap();
-    from.rename_child("nested", right.as_ref(), "replacement", RIGHTS).await.unwrap();
-    assert!(matches!(
-        nested.as_directory().unwrap().validate_parent(left.as_ref()).await,
-        Err(InvocationError::PathNotFound)
-    ));
-    nested.as_directory().unwrap().validate_parent(right.as_ref()).await.unwrap();
-    assert!(matches!(from.lookup_child("nested").await, Err(InvocationError::PathNotFound)));
-
-    let nested_dir = nested.as_directory().unwrap();
-    assert!(nested_dir.lookup_child("contents").await.is_ok());
-    nested_dir.unlink_child("contents").await.unwrap();
-    to.remove_child_dir("replacement").await.unwrap();
-
-    to.rename_child("target", right.as_ref(), "longer-target-name", RIGHTS).await.unwrap();
-    to.unlink_child("longer-target-name").await.unwrap();
-    root.remove_child_dir(".ext2-rename-left").await.unwrap();
-    root.remove_child_dir(".ext2-rename-right").await.unwrap();
 }

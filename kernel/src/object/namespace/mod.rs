@@ -1,3 +1,5 @@
+mod view;
+
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -35,6 +37,8 @@ use crate::security::permissions::{
     FilePermissions,
     filesystem_rights,
 };
+
+pub use view::{Binding, NamespaceView, SubtreeGrant};
 
 static NEXT_LOCATION_ID: AtomicUsize = AtomicUsize::new(1);
 
@@ -409,4 +413,9 @@ fn report_resolve_denial(path: &str, step: &str, reqd: AccessRights, namespace: 
          need {reqd}, namespace missing {namespace_missing}, \
          filesystem missing {filesystem_missing}"
     );
+}
+
+#[cfg(feature = "diagnostics")]
+pub(crate) fn run_diagnostic_tests() {
+    view::run_diagnostic_tests();
 }

@@ -74,6 +74,7 @@ impl Invocation {
             Invocation::ProcessManager(ProcManOp::Spawn { .. }) => AccessRights::CREATE,
             Invocation::ProcessManager(ProcManOp::List { .. }) => AccessRights::LIST,
             Invocation::ProcessManager(ProcManOp::Open { .. }) => AccessRights::READ,
+            Invocation::ProcessManager(ProcManOp::CreateNamespace { .. }) => AccessRights::CREATE,
             Invocation::MemoryManager(MemManOp::CreatePool { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::AllocateVmo { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::CreateSubPool { .. }) => AccessRights::CREATE,
