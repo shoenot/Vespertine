@@ -171,8 +171,30 @@ impl KernelObject for ProcessManager {
 
                 let executable = parent_proc.handles.read().resolve(exec_handle, AccessRights::READ | AccessRights::EXECUTE)?;
 
-                let new_proc_root = parent_proc.handles.read().resolve(root_handle, root_rights)?;
-                let new_proc_cwd = parent_proc.handles.read().resolve(cwd_handle, cwd_rights)?;
+                let (new_proc_root, new_proc_cwd) = {
+                    let handles = parent_proc.handles.read();
+                    (handles.resolve(root_handle, root_rights)?, handles.resolve(cwd_handle, cwd_rights)?)
+                };
+
+                let child_credentials = match credentials {
+                    SpawnCredentials::Inherit => parent_proc.credentials,
+                    SpawnCredentials::User { user } => {
+                        if !parent_proc.credentials.is_system() {
+                            return Err(InvocationError::AccessDenied);
+                        }
+                        Credentials::new(user)
+                    }
+                };
+
+                let private_namespace = match new_proc_root.as_any().downcast_ref::<NamespaceView>() {
+                    Some(view) => {
+                        root_rights.err_if_no(AccessRights::TRAVERSE)?;
+                        cwd_rights.err_if_no(AccessRights::TRAVERSE)?;
+                        view.validate_spawn_cwd(new_proc_cwd.as_ref(), child_credentials.user()).await?;
+                        true
+                    },
+                    None => false,
+                };
 
                 let grant_bytes = capabilities_len.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
 
@@ -186,7 +208,7 @@ impl KernelObject for ProcessManager {
 
                 let mut new_proc_table = HandleTable::new(); // create a blank table
 
-                // root handle at 1
+                // root handle at 0
                 new_proc_table.insert_at(HandleID(0), new_proc_root, root_rights);
 
                 // source handle at 2
@@ -218,18 +240,6 @@ impl KernelObject for ProcessManager {
                     child_capabilities.push(CapabilityGrant { id, rights, capability });
                 }
 
-                // create the process
-                let child_credentials = match credentials {
-                    SpawnCredentials::Inherit => parent_proc.credentials,
-                    SpawnCredentials::User { user } => {
-                        if !parent_proc.credentials.is_system() {
-                            return Err(InvocationError::AccessDenied);
-                        }
-
-                        Credentials::new(user)
-                    },
-                };
-
                 if name_len == 0 || name_len > PROC_NAME_LEN_MAX {
                     return Err(InvocationError::InvalidArgument);
                 }
@@ -249,9 +259,10 @@ impl KernelObject for ProcessManager {
                 let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, name_str, child_credentials)?;
 
                 // load_elf uses the parent's executable_handle since we are in the parent's context
-                let load_result = load_elf(executable, &new_proc, ctx).await.map_err(|error| match error {
+                let load_result = load_elf(executable, &new_proc, ctx, private_namespace).await.map_err(|error| match error {
                     LoaderError::OutOfMemory => InvocationError::OutOfMemory,
                     LoaderError::Terminating => InvocationError::Terminating,
+                    LoaderError::PrivateInterpreterUnsupported => InvocationError::UnsupportedOperation,
                     _ => InvocationError::InvalidHandle,
                 })?;
 
@@ -414,7 +425,7 @@ fn namespace_bindings_construct<'a>(bytes: &'a [u8], handles: &HandleTable) -> R
                     .ok_or(InvocationError::InvalidArgument)?;
 
                 Binding::Subtree {
-                    backing: grant.backing(),
+                    backing: grant.clone(),
                     ceiling,
                 }
             },

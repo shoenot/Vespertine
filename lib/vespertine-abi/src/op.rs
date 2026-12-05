@@ -302,3 +302,15 @@ pub enum IoQueueOp {
 pub enum InfoOp {
     GetSnapshot { buffer_ptr: usize, len: usize },
 }
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum VolumeOp {
+    Mount { ceiling: AccessRights },
+    ExportSubtree {
+        namespace: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        ceiling: AccessRights,
+    }
+}

@@ -16,3 +16,5 @@ pub mod obj;
 pub mod system;
 pub mod vfs;
 pub mod vmo;
+pub mod volume;
+

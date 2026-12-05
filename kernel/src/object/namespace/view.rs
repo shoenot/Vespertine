@@ -12,6 +12,7 @@ use crate::object::fs::directory::{Filename, start_directory_list, validate_chil
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{InvocationError, InvokeContext};
 use crate::object::obj::{KernelDirectory, KernelObject};
+use crate::object::volume::VolumeIdentity;
 use crate::process::current_process;
 
 use super::{NAMESPACE_PATH_LOCK, PATH_MAX, copy_path};
@@ -34,7 +35,7 @@ pub struct NamespaceView {
 enum ViewEntry {
     Directory(Arc<SyntheticDir>),
     Subtree {
-        backing: Arc<dyn KernelObject>,
+        backing: SubtreeGrant,
         ceiling: AccessRights,
         binding_id: usize,
     },
@@ -52,7 +53,7 @@ struct SyntheticDir {
 #[derive(Debug, Clone)]
 enum DirectoryNode {
     Synthetic(Arc<SyntheticDir>),
-    Backing(Arc<dyn KernelObject>),
+    Backing(SubtreeGrant),
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +73,7 @@ struct ViewDir {
 
 pub enum Binding {
     Subtree {
-        backing: Arc<dyn KernelObject>,
+        backing: SubtreeGrant,
         ceiling: AccessRights,
     },
     Object {
@@ -160,7 +161,7 @@ impl NamespaceView {
         for (path, binding) in bindings {
             match &binding {
                 Binding::Subtree { backing, .. } => {
-                    if backing.as_directory().is_none() {
+                    if backing.directory.as_directory().is_none() {
                         return Err(InvocationError::NotDirectory);
                     }
                 },
@@ -222,13 +223,56 @@ impl NamespaceView {
         }
         start.available_rights(user).err_if_no(AccessRights::TRAVERSE)?;
 
-        // Direct lookup can copy a location. Its synthetic layout still identifies the same root.
         let root = start.checked_root_locked().await?;
         match (&root.node, &self.root.node) {
             (DirectoryNode::Synthetic(actual), DirectoryNode::Synthetic(expected))
                 if Arc::ptr_eq(actual, expected) => Ok(()),
             _ => Err(InvocationError::AccessDenied),
         }
+    }
+
+    pub(crate) async fn validate_spawn_cwd(&self, cwd: &dyn KernelObject, user: UserID) -> Result<(), InvocationError> {
+        let cwd = cwd.as_any()
+            .downcast_ref::<ViewDir>()
+            .ok_or(InvocationError::InvalidArgument)?;
+
+        let _paths = NAMESPACE_PATH_LOCK.lock().await;
+        self.validate_start_locked(cwd, user).await?;
+
+        let mut parent = cwd.parent_location();
+        while let Some(directory) = parent {
+            directory.available_rights(user).err_if_no(AccessRights::TRAVERSE)?;
+            parent = directory.parent_location();
+        }
+
+        Ok(())
+    }
+
+
+    pub(crate) async fn export_subtree(&self, path: &str, requested: AccessRights, user: UserID, volume: &Arc<VolumeIdentity>) -> Result<SubtreeGrant, InvocationError> {
+        let relative = path.strip_prefix('/')
+            .ok_or(InvocationError::InvalidArgument)?;
+        for name in relative.split('/') {
+            validate_child_name(name)?;
+        }
+
+        let _paths = NAMESPACE_PATH_LOCK.lock().await;
+        let target = self.walk_locked(self.root.clone(), path, user).await?;
+        let ViewTarget::Directory(location) = target else {
+            return Err(InvocationError::NotDirectory);
+        };
+
+        location.available_rights(user).err_if_no(AccessRights::TRAVERSE)?;
+        location.ceiling.err_if_no(requested)?;
+
+        let DirectoryNode::Backing(grant) = &location.node else {
+            return Err(InvocationError::InvalidArgument);
+        };
+        if !Arc::ptr_eq(&grant.volume, volume) {
+            return Err(InvocationError::AccessDenied);
+        }
+
+        Ok(grant.clone())
     }
 }
 
@@ -272,39 +316,42 @@ impl ViewDir {
         })))
     }
 
-    fn physical_child(self: &Arc<Self>, backing: Arc<dyn KernelObject>) -> Arc<Self> {
-        Arc::new(Self { 
-            view_id: self.view_id, 
-            node: DirectoryNode::Backing(backing),
-            ceiling: self.ceiling, 
-            parent: Some(ParentEdge::Physical(self.clone())), 
+    fn physical_child(self: &Arc<Self>, directory: Arc<dyn KernelObject>) -> Result<Arc<Self>, InvocationError> {
+        let DirectoryNode::Backing(parent) = &self.node else { return Err(InvocationError::NotDirectory) };
+        Ok(Arc::new(Self {
+            view_id: self.view_id,
+            node: DirectoryNode::Backing(parent.child(directory)),
+            ceiling: self.ceiling,
+            parent: Some(ParentEdge::Physical(self.clone())),
             binding_id: self.binding_id,
-        })
+        }))
+    }
+
+    fn backing_object(&self) -> Result<&Arc<dyn KernelObject>, InvocationError> {
+        match &self.node {
+            DirectoryNode::Backing(grant) => Ok(&grant.directory),
+            DirectoryNode::Synthetic(_) => Err(InvocationError::AccessDenied),
+        }
     }
 
     fn available_rights(&self, user: UserID) -> AccessRights {
         match &self.node {
             DirectoryNode::Synthetic(_) => self.ceiling,
-            DirectoryNode::Backing(backing) => {
-                self.ceiling & object_rights(backing.as_ref(), user)
+            DirectoryNode::Backing(grant) => {
+                self.ceiling & object_rights(grant.directory.as_ref(), user)
             },
         }
     }
 
-    async fn lookup_visible(
-        self: &Arc<Self>,
-        name: &str,
-    ) -> Result<ViewTarget, InvocationError> {
+    async fn lookup_visible(self: &Arc<Self>, name: &str) -> Result<ViewTarget, InvocationError> {
         let DirectoryNode::Backing(backing) = &self.node else {
             return self.lookup_synthetic(name);
         };
-
         validate_child_name(name)?;
-        let directory = backing.as_directory().ok_or(InvocationError::NotDirectory)?;
+        let directory = backing.directory.as_directory().ok_or(InvocationError::NotDirectory)?;
         let child = directory.lookup_child(name).await?;
-
         if child.object_type() == ObjectType::Directory {
-            Ok(ViewTarget::Directory(self.physical_child(child)))
+            Ok(ViewTarget::Directory(self.physical_child(child)?))
         } else {
             Ok(ViewTarget::Object { object: child, ceiling: self.ceiling })
         }
@@ -326,13 +373,6 @@ impl ViewDir {
         }
     }
 
-    fn backing_object(&self) -> Result<&Arc<dyn KernelObject>, InvocationError> {
-        match &self.node {
-            DirectoryNode::Backing(object) => Ok(object),
-            DirectoryNode::Synthetic(_) => Err(InvocationError::AccessDenied),
-        }
-    }
-
     fn backing_dir(&self) -> Result<&dyn KernelDirectory, InvocationError> {
         self.backing_object()?.as_directory().ok_or(InvocationError::NotDirectory)
     }
@@ -347,14 +387,25 @@ impl ViewDir {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct SubtreeGrant {
-    backing: Arc<dyn KernelObject>,
+    volume: Arc<VolumeIdentity>,
+    directory: Arc<dyn KernelObject>,
 }
 
 impl SubtreeGrant {
-    pub(crate) fn backing(&self) -> Arc<dyn KernelObject> {
-        self.backing.clone()
+    pub(crate) fn new(
+        volume: Arc<VolumeIdentity>,
+        directory: Arc<dyn KernelObject>,
+    ) -> Self {
+        Self { volume, directory }
+    }
+
+    fn child(&self, directory: Arc<dyn KernelObject>) -> Self {
+        Self {
+            volume: self.volume.clone(),
+            directory,
+        }
     }
 }
 
@@ -477,7 +528,7 @@ impl KernelObject for ViewDir {
                         start_directory_list(sink, request_id, entries)
                     },
                     DirectoryNode::Backing(backing) => {
-                        backing.invoke(
+                        backing.directory.invoke(
                             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }),
                             rights,
                             ctx,
@@ -499,7 +550,7 @@ impl KernelObject for ViewDir {
             DirectoryOp::CreateDir { name, name_len } => {
                 let name = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let backing = self.backing_dir()?.create_child_dir(&name.name, user).await?;
-                let child = Arc::new(self.clone()).physical_child(backing);
+                let child = Arc::new(self.clone()).physical_child(backing)?;
                 let result_rights = rights & child.available_rights(user);
                 Ok(process.handles.write().insert(child, result_rights).0)
             },
@@ -628,12 +679,14 @@ pub(super) async fn test_ext2_bindings() -> Result<(), InvocationError> {
 
     let read_only = AccessRights::TRAVERSE | AccessRights::LIST | AccessRights::READ;
     let writable = read_only | AccessRights::WRITE | AccessRights::CREATE | AccessRights::REMOVE;
+    let fixture_volume = VolumeIdentity::new();
+
     let work_grant = kernel_register_obj(
-        Arc::new(SubtreeGrant { backing: work_object.clone() }),
+        Arc::new(SubtreeGrant::new(fixture_volume.clone(), work_object.clone())),
         writable,
     );
     let reference_grant = kernel_register_obj(
-        Arc::new(SubtreeGrant { backing: reference_object.clone() }),
+        Arc::new(SubtreeGrant::new(fixture_volume, reference_object.clone())),
         read_only,
     );
     let manager = kernel_register_obj(Arc::new(ProcessManager {}), AccessRights::CREATE);
@@ -650,20 +703,32 @@ pub(super) async fn test_ext2_bindings() -> Result<(), InvocationError> {
         bindings.extend_from_slice(path.as_bytes());
     }
     let ctx = InvokeContext::kernel();
-    let view = HandleID(kernel_invoke(
-        manager,
-        Invocation::ProcessManager(ProcManOp::CreateNamespace {
-            bindings_ptr: bindings.as_ptr() as usize,
-            bindings_len: bindings.len(),
-        }),
-        ctx,
-    ).await?);
-    kernel_close(manager)?;
+    let create_view = || {
+        kernel_invoke(
+            manager,
+            Invocation::ProcessManager(ProcManOp::CreateNamespace {
+                bindings_ptr: bindings.as_ptr() as usize,
+                bindings_len: bindings.len(),
+            }),
+            ctx,
+        )
+    };
+    let view = HandleID(create_view().await?);
+    #[cfg(feature = "host-diagnostics")]
+    let spawn_view = HandleID(create_view().await?);
     kernel_close(work_grant)?;
     kernel_close(reference_grant)?;
 
     let traverse = AccessRights::TRAVERSE;
-    let cwd = resolve(view, HandleID(0), "/Work/projects/vespertine", traverse).await?;
+    let cwd_path = "/Work/projects/vespertine";
+    let cwd = resolve(view, HandleID(0), cwd_path, traverse).await?;
+    #[cfg(feature = "host-diagnostics")]
+    {
+        let spawn_cwd = resolve(spawn_view, HandleID(0), cwd_path, traverse).await?;
+        test_private_spawn(manager, spawn_view, spawn_cwd, cwd, PAYLOAD).await?;
+    }
+    kernel_close(manager)?;
+
     let bound = resolve(view, cwd, "../../somefile", AccessRights::READ | AccessRights::WRITE).await?;
     let mut bytes = [0; PAYLOAD.len()];
     let count = kernel_invoke(
@@ -748,5 +813,125 @@ pub(super) async fn test_ext2_bindings() -> Result<(), InvocationError> {
     fixture.remove_child_dir("reference").await?;
     root.remove_child_dir(FIXTURE).await?;
 
+    Ok(())
+}
+
+
+#[cfg(feature = "host-diagnostics")]
+async fn test_private_spawn(
+    manager: vespertine_abi::HandleID,
+    view: vespertine_abi::HandleID,
+    cwd: vespertine_abi::HandleID,
+    other_cwd: vespertine_abi::HandleID,
+    payload: &[u8],
+) -> Result<(), InvocationError> {
+    use vespertine_abi::packet::{
+        END, FrameHeader, HEADER_LEN, KIND_BYTES, START, START_PREFIX_LEN, StartPrefix,
+    };
+    use vespertine_abi::{
+        FileOp, HandleID, ProcInfo, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, WaitOp,
+    };
+
+    use crate::object::ipc::pipeline::PacketPipeEnd;
+    use crate::object::vfs::{kernel_close, kernel_invoke, kernel_register_obj, kernel_walk};
+
+    let ctx = InvokeContext::kernel();
+    let executable = kernel_walk(
+        "/Programs/vtest.app/bin/vtest",
+        HandleID(0),
+        AccessRights::READ | AccessRights::EXECUTE,
+        ctx,
+    ).await?;
+    let (source_end, sink_end) = PacketPipeEnd::new_pair()?;
+    let output = kernel_register_obj(source_end, AccessRights::READ);
+    let sink = kernel_register_obj(sink_end, AccessRights::WRITE);
+
+    let child_user = UserID(1000);
+    let name = "vtest-private-spawn";
+    let args = b"vtest\0namespace-spawn-child\0";
+    let spawn = |cwd_handle, root_rights, cwd_rights| {
+        kernel_invoke(
+            manager,
+            Invocation::ProcessManager(ProcManOp::Spawn {
+                name_ptr: name.as_ptr() as usize,
+                name_len: name.len(),
+                exec_handle: executable,
+                root_handle: view,
+                root_rights,
+                cwd_handle,
+                cwd_rights,
+                source: HandleID(usize::MAX),
+                sink,
+                credentials: SpawnCredentials::User { user: child_user },
+                capabilities_ptr: 0,
+                capabilities_len: 0,
+                args_buffer_ptr: args.as_ptr() as usize,
+                args_buffer_len: args.len(),
+                env_buffer_ptr: 0,
+                env_buffer_len: 0,
+                start_suspended: true,
+            }),
+            ctx,
+        )
+    };
+
+    let traverse = AccessRights::TRAVERSE;
+    let no_rights = AccessRights::new();
+    assert_eq!(spawn(other_cwd, traverse, traverse).await, Err(InvocationError::AccessDenied));
+    assert_eq!(spawn(cwd, no_rights, traverse).await, Err(InvocationError::AccessDenied));
+    assert_eq!(spawn(cwd, traverse, no_rights).await, Err(InvocationError::AccessDenied));
+    assert_eq!(spawn(HandleID(0), traverse, traverse).await, Err(InvocationError::InvalidArgument));
+    let child = HandleID(spawn(cwd, traverse, traverse).await?);
+
+    for handle in [cwd, view, sink, executable] {
+        kernel_close(handle)?;
+    }
+
+    let mut bytes = [0; 128];
+    assert_eq!(
+        kernel_invoke(
+            output,
+            Invocation::Socket(SocketOp::TryRead {
+                buffer_ptr: bytes.as_mut_ptr() as usize,
+                len: bytes.len(),
+            }),
+            ctx,
+        ).await,
+        Err(InvocationError::WouldBlock),
+    );
+    kernel_invoke(child, Invocation::Proc(ProcOp::Resume), ctx).await?;
+
+    let count = kernel_invoke(
+        output,
+        Invocation::File(FileOp::Read {
+            offset: usize::MAX,
+            buffer_ptr: bytes.as_mut_ptr() as usize,
+            len: bytes.len(),
+        }),
+        ctx,
+    ).await?;
+
+    let payload_offset = HEADER_LEN + START_PREFIX_LEN;
+    let header = FrameHeader::new(KIND_BYTES, START | END, (START_PREFIX_LEN + payload.len()) as u32)
+        .expect("namespace probe frame");
+    let prefix = StartPrefix { payload_len: payload.len() as u64, display_len: None };
+    assert_eq!(count, payload_offset + payload.len());
+    assert_eq!(&bytes[..HEADER_LEN], &header.encode());
+    assert_eq!(&bytes[HEADER_LEN..payload_offset], &prefix.encode());
+    assert_eq!(&bytes[payload_offset..count], payload);
+
+    kernel_invoke(child, Invocation::Wait(WaitOp::One(Signal::TERMINATED)), ctx).await?;
+    let mut info = ProcInfo::zeroed();
+    kernel_invoke(
+        child,
+        Invocation::Proc(ProcOp::GetInfo { info_ptr: (&mut info as *mut ProcInfo) as usize }),
+        ctx,
+    ).await?;
+    assert_eq!(info.user, child_user);
+    assert!(info.successful(), "private vtest exited with code {}", info.term_code);
+
+    kernel_close(child)?;
+    kernel_close(output)?;
+    crate::klogln!(Info, "Test/Guest", "Private child resolved ../../somefile after launcher close");
     Ok(())
 }

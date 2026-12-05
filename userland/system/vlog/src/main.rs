@@ -9,8 +9,7 @@ use core::str;
 use core::task::Poll;
 
 use vespertine_abi::tag::{
-    CAP_LOGGER,
-    CAP_SERIAL_WRITE,
+    CAP_LOGGER, CAP_SERIAL_WRITE, CAP_SERVICE_PUBLISH,
 };
 use vespertine_abi::{
     MAX_LOG_PAYLOAD_BYTES,
@@ -40,20 +39,20 @@ const MAX_RECORD_BYTES: usize = 4096;
 const RETAIN_BOOT_COUNT: usize = 8;
 
 fn publish_log() -> Result<Socket, Error> {
-    let services = resolve(&Path::new("/System/Services"), AccessRights::CREATE)?;
-    let res = (|| {
-        let factory = PortalFactory::request()?;
-        let (portal, accept) = factory.create(CAP_LOGGER, AccessRights::WRITE)?;
-        let accept = Socket::from_handle(accept);
+    let publisher = env::capability(CAP_SERVICE_PUBLISH)
+        .ok_or_else(|| Error::access_denied(
+            "vlog requires a service publication handle".into(),
+        ))?;
 
-        let linked = link_object(services, "Log", portal);
-        let _ = sys_close(portal);
-        linked?;
-        Ok(accept)
-    })();
+    let factory = PortalFactory::request()?;
+    let (portal, accept) = factory.create(CAP_LOGGER, AccessRights::WRITE)?;
+    let accept = Socket::from_handle(accept);
 
-    let _ = sys_close(services);
-    res
+    let linked = link_object(publisher.id, "Log", portal);
+    let _ = sys_close(portal);
+    linked.map_err(|e| e.context("publishing /System/Services/Log"))?;
+
+    Ok(accept)
 }
 
 struct Client {

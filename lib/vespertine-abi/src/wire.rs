@@ -1,28 +1,5 @@
 use crate::{
-    AccessRights,
-    BrokerOp,
-    CapabilityID,
-    ClockOp,
-    DirectoryOp,
-    FileOp,
-    HandleID,
-    InfoOp,
-    Invocation,
-    IoQueueOp,
-    MemManOp,
-    MemPoolOp,
-    NotificationOp,
-    PortalOp,
-    ProcManOp,
-    ProcOp,
-    Signal,
-    SocketOp,
-    SpawnCredentials,
-    SysError,
-    ThreadOp,
-    UserID,
-    VmoOp,
-    WaitOp,
+    AccessRights, BrokerOp, CapabilityID, ClockOp, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, MemManOp, MemPoolOp, NotificationOp, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp,
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 152;
@@ -89,6 +66,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         15 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
         16 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
         17 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
+        18 => Invocation::Volume(decode_volume(op)?),
         _ => return Err(BAD),
     })
 }
@@ -293,6 +271,15 @@ fn decode_wait(op: &[u8]) -> Result<WaitOp, SysError> {
         1 => WaitOp::Many { items_ptr: word(b, 0)?, count: word(b, 8)? },
         3 => WaitOp::ManyUntil { items_ptr: word(b, 0)?, count: word(b, 8)?, deadline_ns: word(b, 16)? },
         2 => WaitOp::ManyTimed { items_ptr: word(b, 0)?, count: word(b, 8)?, timeout_ns: word(b, 16)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_volume(op: &[u8]) -> Result<VolumeOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => VolumeOp::Mount { ceiling: rights(b, 0)? },
+        1 => VolumeOp::ExportSubtree { namespace: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, ceiling: rights(b, 24)? },
         _ => return Err(BAD),
     })
 }

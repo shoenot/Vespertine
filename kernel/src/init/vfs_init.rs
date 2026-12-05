@@ -1,16 +1,11 @@
 use alloc::sync::Arc;
 
+use alloc::vec::Vec;
 use vespertine_abi::tag::{
-    CAP_CLOCK,
-    CAP_PORTAL_FACTORY,
-    CAP_PROCMAN,
-    CAP_SOCKFAC,
-    CAP_SYSINFO,
+    CAP_BOOT_CLOCK_BROKER, CAP_BOOT_FRAMEBUFFER, CAP_BOOT_MEMORY_MANAGER, CAP_BOOT_PORTAL_BROKER, CAP_BOOT_SERVICES_TREE, CAP_BOOT_SOCKET_BROKER, CAP_BOOT_SYSINFO_BROKER, CAP_BOOT_VOLUME, CAP_CLOCK, CAP_PORTAL_FACTORY, CAP_PROCMAN, CAP_SERVICE_PUBLISH, CAP_SOCKFAC, CAP_SYSINFO,
 };
 use vespertine_abi::{
-    AccessRights,
-    CapabilityID,
-    HandleID,
+    AccessRights, CapabilityGrant, CapabilityID, HandleID,
 };
 
 use crate::drivers::video::init_framebuffer;
@@ -24,8 +19,7 @@ use crate::object::ipc::socket::SocketFactory;
 use crate::object::memman::MemoryManager;
 use crate::object::mount::mount;
 use crate::object::namespace::{
-    kernel_namespace_authority,
-    resolve_kernel_object,
+    SubtreeGrant, kernel_namespace_authority, resolve_kernel_object,
 };
 use crate::object::obj::KernelObject;
 use crate::object::system::System;
@@ -35,88 +29,87 @@ use crate::object::vfs::{
     link_kernel_object,
     mount_kernel_object,
 };
+use crate::object::volume::{Volume, VolumeIdentity};
 use crate::process::procman::ProcessManager;
 use crate::storage::blockdev::AsyncBlockDevice;
 use crate::storage::fs::{
-    FilesystemStats,
-    mount_ext2_rootfs,
+    Ext2Backend, FilesystemStats, mount_ext2_rootfs,
 };
+use crate::storage::partition::gpt::{GptPartition, GptTable};
 use crate::sync::KernelOnceCell;
 
 pub static BLOCK_DEVICE: KernelOnceCell<Arc<dyn AsyncBlockDevice>> = KernelOnceCell::new();
 pub static ROOTFS_STATS: KernelOnceCell<Arc<dyn FilesystemStats>> = KernelOnceCell::new();
 
-pub async fn init_vfs() {
-    let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
-    let block_root = mount_ext2_rootfs(blockdev.clone()).await;
-    let root_location = kernel_root_location();
-    let bootstrap_root = root_location.directory();
-    ROOTFS_STATS.get_or_init(|| block_root.fs.clone());
+pub struct BootVolumes {
+    pub system: HandleID,
+    pub workspace: Option<HandleID>,
+}
 
-    mount(bootstrap_root, block_root).expect("[FATAL] Failed to mount disk root");
+fn boot_grant(capability: CapabilityID, object: Arc<dyn KernelObject>, rights: AccessRights) -> CapabilityGrant {
+    CapabilityGrant { id: kernel_register_obj(object, rights), rights, capability }
+}
 
-    klogln!(Info, "Filesystem", "ext2 root mounted at /");
-    let root_dir = root_location.directory();
+pub async fn init_vfs() -> Vec<CapabilityGrant> {
+    let root = kernel_root_location().directory();
+    let system = Arc::new(Directory::new());
+    let services = Arc::new(Directory::new());
 
-    let authority = kernel_namespace_authority();
-
-    let sys_dir = resolve_kernel_object(&authority, root_location, "/System").await.expect("[FATAL] /System directory missing");
-
-    let dev_dir = Arc::new(Directory::new());
-    let srv_dir = Arc::new(Directory::new());
-
-    // mount all dirs
-    mount_kernel_object(root_dir, "Devices", dev_dir.clone()).await.expect("Failed to mount /Devices");
-    mount_kernel_object(sys_dir.clone(), "Services", srv_dir.clone()).await.expect("Failed to mount /System/Services");
-
-    let proc_man = Arc::new(ProcessManager {});
-    let mut proc_man_broker = Broker::new();
-    proc_man_broker.publish(CAP_PROCMAN, proc_man, AccessRights::READ | AccessRights::LIST | AccessRights::CREATE | AccessRights::EXECUTE);
-    link_kernel_object(srv_dir.clone(), "ProcManager", Arc::new(proc_man_broker)).await.expect("Failed to mount ProcManager");
-
-    let mem_man = Arc::new(MemoryManager {});
-    link_kernel_object(srv_dir.clone(), "MemoryManager", mem_man).await.expect("Failed to mount MemoryManager");
-
-    let clock = Arc::new(Clock {});
-    let mut clock_broker = Broker::new();
-    clock_broker.publish(CAP_CLOCK, clock, AccessRights::READ | AccessRights::WRITE);
-    link_kernel_object(srv_dir.clone(), "Clock", Arc::new(clock_broker)).await.expect("Failed to mount Clock");
-
-    init_service(Arc::new(System {}), "System", CAP_SYSINFO, AccessRights::READ, AccessRights::READ)
+    // bootstrapping so hesper can have procmanager to spawn processes
+    link_kernel_object(root.clone(), "System", system.clone())
         .await
-        .expect("Failed to mount System service");
+        .expect("Failed to link /System");
+    link_kernel_object(system, "Services", services.clone())
+        .await
+        .expect("Failed to link /System/Services");
 
-    let socket_fac = Arc::new(SocketFactory {});
-    let mut sockfac_broker = Broker::new();
-    sockfac_broker.publish(CAP_SOCKFAC, socket_fac, AccessRights::CREATE);
-    link_kernel_object(srv_dir.clone(), "Socket", Arc::new(sockfac_broker)).await.expect("Failed to mount Socket");
+    let mut procman_broker = Broker::new();
+    procman_broker.publish(
+        CAP_PROCMAN,
+        Arc::new(ProcessManager {}),
+        AccessRights::READ | AccessRights::LIST | AccessRights::CREATE | AccessRights::EXECUTE,
+    );
+    link_kernel_object(services.clone(), "ProcManager", Arc::new(procman_broker))
+        .await
+        .expect("Failed to publish ProcManager");
 
-    let mut portal_broker = Broker::new();
-    portal_broker.publish(CAP_PORTAL_FACTORY, Arc::new(PortalFactory), AccessRights::CREATE);
-    link_kernel_object(srv_dir.clone(), "Portal", Arc::new(portal_broker)).await.expect("Failed to mount Portal");
+    // discover system partition
+    let blockdev = BLOCK_DEVICE.get()
+        .expect("[FATAL] No block device found for primary storage");
+    let gpt = GptTable::parse(blockdev.clone())
+        .await
+        .expect("[FATAL] Failed to read the GPT partition table");
+    let partition = gpt.partitions.into_iter().next()
+        .expect("[FATAL] No system partition");
 
-    let fb_obj = Arc::new(init_framebuffer());
-    link_kernel_object(dev_dir, "Framebuffer", fb_obj).await.expect("Failed to mount Framebuffer");
-}
+    let backend = Arc::new(Ext2Backend::new(partition));
+    let volume = Volume::new(backend, AccessRights::all());
 
-pub async fn init_service(
-    service: Arc<dyn KernelObject>, name: &'static str, capability: CapabilityID, public_rights: AccessRights, private_rights: AccessRights,
-) -> Result<HandleID, InvocationError> {
-    let authority = kernel_namespace_authority();
-    let services = resolve_kernel_object(&authority, kernel_root_location(), "/System/Services").await?;
+    let mut clock = Broker::new();
+    clock.publish(CAP_CLOCK, Arc::new(Clock {}), AccessRights::READ | AccessRights::WRITE);
 
-    let mut service_broker = Broker::new();
-    service_broker.publish(capability, service.clone(), public_rights);
-    link_kernel_object(services, name, Arc::new(service_broker)).await?;
+    let mut sysinfo = Broker::new();
+    sysinfo.publish(CAP_SYSINFO, Arc::new(System {}), AccessRights::READ);
 
-    Ok(kernel_register_obj(service, private_rights))
-}
+    let mut socket = Broker::new();
+    socket.publish(CAP_SOCKFAC, Arc::new(SocketFactory {}), AccessRights::CREATE);
 
-pub async fn init_device(device: Arc<dyn KernelObject>, name: &'static str, rights: AccessRights) -> Result<HandleID, InvocationError> {
-    let authority = kernel_namespace_authority();
-    let devices = resolve_kernel_object(&authority, kernel_root_location(), "/Devices").await?;
+    let mut portal = Broker::new();
+    portal.publish(CAP_PORTAL_FACTORY, Arc::new(PortalFactory), AccessRights::CREATE);
 
-    link_kernel_object(devices, name, device.clone()).await?;
+    let service_dir = Arc::new(Directory::new());
+    let service_tree = Arc::new(SubtreeGrant::new(VolumeIdentity::new(), service_dir.clone()));
+    let service_lookup = AccessRights::TRAVERSE | AccessRights::LIST | AccessRights::READ;
 
-    Ok(kernel_register_obj(device, rights))
+    alloc::vec![
+        boot_grant(CAP_BOOT_VOLUME, volume, AccessRights::CREATE),
+        boot_grant(CAP_BOOT_CLOCK_BROKER, Arc::new(clock), AccessRights::READ),
+        boot_grant(CAP_BOOT_SYSINFO_BROKER, Arc::new(sysinfo), AccessRights::READ),
+        boot_grant(CAP_BOOT_SOCKET_BROKER, Arc::new(socket), AccessRights::READ),
+        boot_grant(CAP_BOOT_PORTAL_BROKER, Arc::new(portal), AccessRights::READ),
+        boot_grant(CAP_BOOT_MEMORY_MANAGER, Arc::new(MemoryManager {}), AccessRights::all()),
+        boot_grant(CAP_BOOT_FRAMEBUFFER, Arc::new(init_framebuffer()), AccessRights::all()),
+        boot_grant(CAP_BOOT_SERVICES_TREE, service_tree, service_lookup),
+        boot_grant(CAP_SERVICE_PUBLISH, service_dir, AccessRights::CREATE),
+    ]
 }

@@ -204,6 +204,12 @@ impl Exec {
         self
     }
 
+    pub fn private_namespace(self, namespace: &Namespace, cwd: HandleID, cwd_rights: AccessRights) -> Self {
+        self.root(namespace.handle())
+            .namespace_rights(NamespaceRights::from_access_rights(AccessRights::TRAVERSE))
+            .cwd(cwd, cwd_rights)
+    }
+
     pub fn source(mut self, handle: HandleID) -> Self {
         self.source = handle;
         self

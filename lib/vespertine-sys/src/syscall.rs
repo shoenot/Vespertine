@@ -2,7 +2,7 @@ use core::arch::asm;
 
 pub use vespertine_abi::SysError;
 use vespertine_abi::{
-    ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, WaitItem, WaitOp
+    AccessRights, ClockOp, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
 
 //----------------------------------------------------------//
@@ -301,5 +301,22 @@ pub fn sys_get_time(clock_handle: HandleID) -> (usize, usize) {
 }
 
 //----------------------------------------------------------//
-//---------------------- SYSTEM HELPERS --------------------//
+//---------------------- VOLUME HELPERS --------------------//
 //----------------------------------------------------------//
+
+// returns the subtree handle id
+pub fn sys_mount_volume(volume: HandleID, ceiling: AccessRights) -> Result<HandleID, SysError>{
+    let op = VolumeOp::Mount { ceiling };
+    sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))
+}
+
+pub fn sys_export_subtree(
+    volume: HandleID, 
+    namespace: HandleID, 
+    path_ptr: *const u8, 
+    path_len: usize, 
+    ceiling: AccessRights
+) -> Result<HandleID, SysError> {
+    let op = VolumeOp::ExportSubtree { namespace, path_ptr: path_ptr as usize, path_len, ceiling };
+    sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))
+}

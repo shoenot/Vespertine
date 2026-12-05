@@ -1,15 +1,24 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use alloc::boxed::Box;
+use async_trait::async_trait;
+use vespertine_abi::{AccessRights, Invocation};
 
 use crate::executor::Executor;
+use crate::executor::async_mutex::AsyncMutex;
 use crate::executor::async_sleep::sleep_async;
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::InvocationError;
+use crate::object::obj::KernelObject;
+use crate::object::volume::VolumeBackend;
 use crate::storage::blockdev::AsyncBlockDevice;
 use crate::storage::fs::ext2::Ext2FileSystem;
+use crate::storage::fs::ext2::mount::Ext2MountError;
 use crate::storage::fs::ext2::obj::{
     Ext2Directory,
     Ext2File,
 };
-use crate::storage::partition::gpt::GptTable;
+use crate::storage::partition::gpt::{GptPartition, GptTable};
 use crate::sync::RwLock;
 
 #[cfg(feature = "diagnostics")]
@@ -39,26 +48,60 @@ async fn ext2_writeback_daemon(fs: Arc<Ext2FileSystem>) {
     }
 }
 
-pub async fn mount_ext2_rootfs(raw_block_device: Arc<dyn AsyncBlockDevice>) -> Arc<Ext2Directory> {
+pub async fn mount_ext2_rootfs(partition: GptPartition) -> Arc<Ext2Directory> {
     #[cfg(feature = "diagnostics")]
-    crate::klogln!(Debug, "Filesystem", "Reading GPT for the root disk");
-    let gpt = GptTable::parse(raw_block_device).await.expect("Failed to read the GPT partition table");
-    let partition = gpt.partitions.into_iter().next().expect("No partition available for the ext2 root");
-    let total_sectors = partition.total_sectors;
-    #[cfg(feature = "diagnostics")]
-    crate::klogln!(Debug, "Filesystem", "Probing ext2 at LBA {}", partition.start_sector);
-    let ext2_fs = Arc::new(Ext2FileSystem::mount(Arc::new(partition), total_sectors).await.expect("Failed to mount the ext2 root"));
+    let sectors = partition.total_sectors;
 
-    let root_inode_data = ext2_fs.read_inode(2).await.expect("Failed to read the ext2 root inode");
-    let root_blocks = ext2_fs.directory_block_count(&root_inode_data).expect("Invalid ext2 root directory");
-    assert!(root_blocks != 0 && root_inode_data.links_count >= 2, "Invalid ext2 root inode");
-    let root_dir_object = Arc::new(Ext2Directory::new(Arc::clone(&ext2_fs), 2, root_inode_data));
-
-    ext2_fs.active_dirs.lock().insert(2, Arc::downgrade(&root_dir_object));
+    let root = open_ext2_partition(Arc::new(partition))
+        .await
+        .expect("Failed to open the ext2 root");
 
     #[cfg(feature = "diagnostics")]
-    tests::run(&root_dir_object, total_sectors).await;
+    tests::run(&root, sectors).await;
 
-    Executor::new().spawn(ext2_writeback_daemon(ext2_fs));
-    root_dir_object
+    Executor::new().spawn(ext2_writeback_daemon(root.fs.clone()));
+    root
+}
+
+async fn open_ext2_partition(partition: Arc<GptPartition>) -> Result<Arc<Ext2Directory>, InvocationError> {
+    let sectors = partition.total_sectors;
+    let fs = Arc::new(
+        Ext2FileSystem::mount(partition, sectors)
+            .await
+            .map_err(|e| match e {
+                Ext2MountError::OutOfMemory => InvocationError::OutOfMemory,
+                Ext2MountError::BlockRead => InvocationError::Io,
+                Ext2MountError::UnsupportedFeatures { .. } => InvocationError::UnsupportedOperation,
+                _ => InvocationError::InvalidArgument,
+            })?
+    );
+
+    let inode = fs.read_inode(2).await?;
+    if fs.directory_block_count(&inode)? == 0 || inode.links_count < 2 {
+        return Err(InvocationError::InvalidArgument);
+    }
+
+    let root = Arc::new(Ext2Directory::new(fs.clone(), 2, inode));
+    fs.active_dirs.lock().insert(2, Arc::downgrade(&root));
+    Ok(root)
+}
+
+#[derive(Debug)]
+pub struct Ext2Backend {
+    partition: Arc<GptPartition>,
+}
+
+impl Ext2Backend {
+    pub(crate) fn new(partition: GptPartition) -> Self {
+        Self { partition: Arc::new(partition) }
+    }
+}
+
+#[async_trait]
+impl VolumeBackend for Ext2Backend {
+    async fn open_root(&self) -> Result<Arc<dyn KernelObject>, InvocationError> {
+        let root = open_ext2_partition(self.partition.clone()).await?;
+        Executor::new().spawn(ext2_writeback_daemon(root.fs.clone()));
+        Ok(root)
+    }
 }

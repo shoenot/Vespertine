@@ -22,6 +22,7 @@ pub enum Invocation {
     Notification(NotificationOp),
     IoQueue(IoQueueOp),
     SetEvent { signals: crate::Signal },
+    Volume(VolumeOp),
 }
 
 impl Invocation {
@@ -92,6 +93,7 @@ impl Invocation {
             Invocation::Broker(BrokerOp::Request { .. }) => AccessRights::READ,
             Invocation::Notification(NotificationOp::TakeNotification) => AccessRights::READ,
             Invocation::IoQueue(IoQueueOp::Pop { .. }) => AccessRights::READ,
+            Invocation::Volume(VolumeOp::Mount { .. } | VolumeOp::ExportSubtree { .. }) => AccessRights::CREATE,
         }
     }
 }

@@ -29,3 +29,4 @@ pub mod system;
 pub mod term;
 pub mod typed;
 pub mod vreg;
+pub mod volume;

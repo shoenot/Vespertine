@@ -52,6 +52,7 @@ pub enum LoaderError {
     FileReadError,
     Terminating,
     OutOfMemory,
+    PrivateInterpreterUnsupported,
 }
 
 impl fmt::Display for LoaderError {
@@ -67,6 +68,7 @@ impl fmt::Display for LoaderError {
             LoaderError::Terminating => write!(f, "Calling thread is terminating"),
             LoaderError::FileReadError => write!(f, "File read or map error"),
             LoaderError::OutOfMemory => write!(f, "Out of memory"),
+            LoaderError::PrivateInterpreterUnsupported => write!(f, "Private interpreter unsupported"),
         }
     }
 }
@@ -215,7 +217,7 @@ async fn map_elf_segments(
     Ok(phdr_addr)
 }
 
-pub async fn load_elf(file_obj: Arc<dyn KernelObject>, proc: &Process, ctx: InvokeContext<'_>) -> Result<ElfLoadResult, LoaderError> {
+pub async fn load_elf(file_obj: Arc<dyn KernelObject>, proc: &Process, ctx: InvokeContext<'_>, private_namespace: bool) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
 
     // check if there is an interpreter (PT_INTERP) segment
@@ -223,6 +225,9 @@ pub async fn load_elf(file_obj: Arc<dyn KernelObject>, proc: &Process, ctx: Invo
     let mut interpreter_path: Option<String> = None;
     for ph in ph_iter {
         if ph.p_type == P_Type::PT_INTERP as u32 {
+            if private_namespace {
+                return Err(LoaderError::PrivateInterpreterUnsupported);
+            }
             let interp_offset = ph.p_offset as usize;
             let interp_len = ph.p_filesz as usize;
             if interp_offset + interp_len <= file_bytes.len() {

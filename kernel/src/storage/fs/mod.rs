@@ -3,6 +3,7 @@ use core::fmt::Debug;
 
 use async_trait::async_trait;
 pub use ext2::init::mount_ext2_rootfs;
+pub use ext2::init::Ext2Backend;
 
 use crate::object::invoke::InvocationError;
 

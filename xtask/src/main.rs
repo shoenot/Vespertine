@@ -163,6 +163,7 @@ fn run() -> Result<(), String> {
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
+            build_userland(&root, Some("hesper"), None, &assets_disk)?;
             build_iso(&root, &iso)
         },
         Commands::Prep => {
@@ -407,6 +408,8 @@ fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
 
     let kernel_elf = root.join("target").join(TARGET_NAME).join("release/kernel");
     copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
+    let hesper_elf = root.join("target").join(TARGET_NAME).join("release/hesper");
+    copy_file(&hesper_elf, &iso_root.join("boot/vespertine.initrd"))?;
     copy_file(
         &root.join("assets/limine.conf"),
         &iso_root.join("boot/limine/limine.conf"),

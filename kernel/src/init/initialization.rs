@@ -2,8 +2,7 @@ use alloc::sync::Arc;
 
 use vespertine_abi::op::ProcManOp;
 use vespertine_abi::tag::{
-    CAP_PROCMAN,
-    CAP_SERIAL_WRITE,
+    CAP_BOOT_VOLUME, CAP_PROCMAN, CAP_SERIAL_WRITE,
 };
 use vespertine_abi::{
     AccessRights,
@@ -24,9 +23,9 @@ use crate::executor::{
     executor_thread,
 };
 use crate::init::vfs_init::{
-    init_device,
     init_vfs,
 };
+use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
 use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::vfs::{
@@ -66,11 +65,14 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
 
     let executor = Executor::new();
     executor.spawn(async move {
-        init_vfs().await;
-
-        let serial_opener = init_device(Arc::new(SerialDevice), "Serial", AccessRights::READ | AccessRights::CREATE)
-            .await
-            .expect("Failed to publish /Devices/Serial");
+        let mut capabilities = init_vfs().await;
+        let serial_rights = AccessRights::READ | AccessRights::CREATE;
+        let serial_handle = kernel_register_obj(Arc::new(SerialDevice), serial_rights);
+        capabilities.push(CapabilityGrant {
+            id: serial_handle,
+            rights: serial_rights,
+            capability: CAP_SERIAL_WRITE,
+        });
 
         #[cfg(feature = "diagnostics")]
         tests::run_post_vfs_tests().await;
@@ -91,30 +93,19 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             .await
             .expect("[FATAL] Failed to request Process Manager capability"),
         );
-
         let _ = kernel_close(pm_broker_handle);
 
         #[cfg(feature = "host-diagnostics")]
         tests::run_guest_smoke(pm_handle, kbd_source_handle).await;
+        let image = hal::boot::initrd().expect("[FATAL] Expected one boot module containing Hesper");
+        assert!(image.starts_with(b"\x7fELF"), "[FATAL] Hesper initrd does not contain an ELF");
 
-        // userspace init proc
-        let screen_writer = Arc::new(ScreenWriter {});
-        let screen_handle = kernel_register_obj(screen_writer, AccessRights::WRITE);
-
-        // init package
-        let exec_handle =
-            kernel_walk("/System/Core/hesper", HandleID(0), AccessRights::READ | AccessRights::EXECUTE, InvokeContext::kernel())
-                .await
-                .expect("[FATAL] No program found");
-        let root_handle = HandleID(0);
-        let root_rights = AccessRights::all();
-        let source = kbd_source_handle;
-        let sink = screen_handle;
-
-        let capabilities =
-            [CapabilityGrant { id: serial_opener, rights: AccessRights::READ | AccessRights::CREATE, capability: CAP_SERIAL_WRITE }];
+        let exec_handle = kernel_register_obj(Arc::new(FileObj::new(image.as_ptr(), image.len())), AccessRights::READ | AccessRights::EXECUTE);
+        let screen_handle = kernel_register_obj(Arc::new(ScreenWriter {}), AccessRights::WRITE);
 
         let name = "Hesper";
+        let root_handle = HandleID(0);
+        let root_rights = AccessRights::all();
 
         let spawn_op = ProcManOp::Spawn {
             name_len: name.len(),
@@ -124,8 +115,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             root_rights,
             cwd_handle: root_handle,
             cwd_rights: root_rights,
-            source,
-            sink,
+            source: kbd_source_handle,
+            sink: screen_handle,
             credentials: SpawnCredentials::User { user: SYSTEM_USER },
             capabilities_ptr: capabilities.as_ptr() as usize,
             capabilities_len: capabilities.len(),
@@ -136,12 +127,26 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             start_suspended: false,
         };
 
-        kernel_invoke(pm_handle, Invocation::ProcessManager(spawn_op), InvokeContext::kernel())
+        let hesper_handle = HandleID(
+            kernel_invoke(
+                pm_handle,
+                Invocation::ProcessManager(spawn_op),
+                InvokeContext::kernel(),
+            )
             .await
-            .expect("Failed to spawn userspace init");
-        let _ = kernel_close(serial_opener);
-        klogln!(Info, "Boot", "Hesper started");
-    });
+            .expect("[FATAL] Failed to spawn Hesper from initrd"),
+        );
 
+        for grant in capabilities {
+            kernel_close(grant.id).expect("close initializer's startup grant");
+        }
+        kernel_close(exec_handle).expect("close initializer's Hesper executable");
+        kernel_close(screen_handle).expect("close initializer's screen handle");
+        kernel_close(kbd_source_handle).expect("close initializer's keyboard source");
+        kernel_close(pm_handle).expect("close initializer's ProcManager handle");
+        kernel_close(hesper_handle).expect("close initializer's Hesper process handle");
+
+        klogln!(Info, "Boot", "Spawned Hesper from initrd");
+    });
     terminate_thread!();
 }

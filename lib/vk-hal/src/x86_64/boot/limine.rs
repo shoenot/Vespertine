@@ -126,6 +126,14 @@ pub fn framebuffer() -> Option<BootFramebuffer> {
     })
 }
 
+pub fn initrd() -> Option<&'static [u8]> {
+    let response = MODULE_REQUEST.response()?;
+    let [module] = response.modules() else {
+        return None;
+    };
+    Some(module.data())
+}
+
 fn convert_memory_kind(kind: u64) -> BootMemoryKind {
     match kind {
         limine::memmap::MEMMAP_USABLE => BootMemoryKind::Usable,

@@ -9,6 +9,7 @@ use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{PacketOutput, PacketRef, Presentation};
 use vstd::socket::Socket;
 use vstd::{Error, env};
+use vstd::fs::{File, Path};
 
 #[vapp::main]
 fn main() {
@@ -41,6 +42,12 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "keyboard" => return tests::keyboard_probe(),
         "threads-probe" => return tests::threads_probe(),
         "namespace-create" => tests::namespace_create()?,
+        "namespace-spawn-child" => {
+            let file = File::open(&Path::new("../../somefile"))?;
+            let mut bytes = [0; 64];
+            let count = file.read_at(&mut bytes, 0)?;
+            return out.write_bytes(&bytes[..count]);
+        },
 
         _ => return Err(Error::invalid_argument("vtest needs a test to run".into())),
     }

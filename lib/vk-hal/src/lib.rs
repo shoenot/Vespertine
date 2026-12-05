@@ -70,6 +70,7 @@ pub mod boot {
         direct_map_offset,
         for_each_memory_region,
         framebuffer,
+        initrd,
     };
 }
 

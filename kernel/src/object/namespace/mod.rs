@@ -306,7 +306,7 @@ fn resolve_location(handle: HandleID, required_rights: AccessRights) -> Result<(
     Ok((location.arc_clone(), entry.rights))
 }
 
-fn copy_path(path_ptr: usize, path_len: usize, ctx: InvokeContext<'_>) -> Result<String, InvocationError> {
+pub fn copy_path(path_ptr: usize, path_len: usize, ctx: InvokeContext<'_>) -> Result<String, InvocationError> {
     if path_len > PATH_MAX {
         return Err(InvocationError::NameTooLong);
     }
