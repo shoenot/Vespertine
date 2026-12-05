@@ -1,10 +1,9 @@
 use alloc::format;
 
 use vespertine_abi::AccessRights;
-use vstd::{Namespace, NamespaceBinding, NamespaceSource, env};
+use vstd::{Namespace, NamespaceBinding, NamespaceSource};
 use vstd::fs::{Dir, File, Path, resolve_from};
 use vstd::{Error, ErrorKind};
-use vespertine_abi::HandleID;
 
 pub fn namespace_create() -> Result<(), Error> {
     let executable = File::open(&Path::new("/Programs/vtest.app/bin/vtest"))?;
@@ -65,8 +64,8 @@ pub fn namespace_create() -> Result<(), Error> {
         ).map(File::from_handle)
     };
 
-    let bound = resolve_file("/Fixtures/vtest")
-        .map_err(|error| error.context("resolve executable through private namespace"))?;
+    drop(resolve_file("/Fixtures/vtest")
+        .map_err(|error| error.context("resolve executable through private namespace"))?);
 
     expect_error(
         resolve_file("/Fixtures/metadata-only"),
@@ -87,12 +86,12 @@ pub fn namespace_create() -> Result<(), Error> {
         AccessRights::TRAVERSE,
     )?);
 
-    let bound_from_cwd = File::from_handle(resolve_from(
+    drop(File::from_handle(resolve_from(
         &Path::new("../../vtest"),
         view.handle(),
         cwd.handle(),
         AccessRights::READ,
-    )?);
+    )?));
 
     let climbed_root = Dir::from_handle(resolve_from(
         &Path::new("../../../.."),
@@ -131,10 +130,33 @@ pub fn namespace_create() -> Result<(), Error> {
         "legacy directory used as a private cwd",
     )?;
 
-    drop(view);
+    let private_root = Dir::from_handle(resolve_from(
+        &Path::new("/"),
+        view.handle(),
+        root.handle(),
+        AccessRights::LIST | AccessRights::TRAVERSE,
+    )?);
+    let mut entries = private_root.list()?;
+    let first = entries.next().transpose()?;
+    if first.as_ref().map(|entry| entry.name.as_str()) != Some("Fixtures")
+        || entries.next().transpose()?.is_some()
+    {
+        return Err(Error::unknown("private root should contain only Fixtures".into()));
+    }
+
+    // A directory reached through direct lookup still belongs to this view.
+    let fixtures = private_root.subdir("Fixtures")?;
+    let direct_cwd_file = File::from_handle(resolve_from(
+        &Path::new("vtest"),
+        view.handle(),
+        fixtures.handle(),
+        AccessRights::READ,
+    )?);
+
+    drop((private_root, fixtures, climbed_root, cwd, view));
 
     let mut magic = [0; 4];
-    if bound.read_at(&mut magic, 0)? != magic.len() || magic != *b"\x7fELF" {
+    if direct_cwd_file.read_at(&mut magic, 0)? != magic.len() || magic != *b"\x7fELF" {
         return Err(Error::unknown("bound file did not contain ELF magic".into()));
     }
     Ok(())
