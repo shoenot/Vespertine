@@ -4,6 +4,8 @@ mod threads;
 pub use threads::*;
 mod chunks;
 pub use chunks::*;
+mod namespace;
+pub use namespace::*;
 
 use vstd::Error;
 

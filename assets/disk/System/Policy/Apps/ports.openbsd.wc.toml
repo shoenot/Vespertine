@@ -1,0 +1,4 @@
+app = "ports.openbsd.wc"
+
+[arguments]
+rights = ["read"]

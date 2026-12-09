@@ -1,0 +1,4 @@
+app = "core.vespertine.stream"
+
+[arguments]
+rights = ["read", "write", "create"]

@@ -3,10 +3,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod diagnostics;
 mod disk;
 mod ports;
-use disk::ensure_disk_layout;
+use disk::{ensure_disk_layout, preserve_users};
 
 use clap::{Parser, Subcommand};
 
@@ -16,7 +15,7 @@ const PART_SECTORS: u64 = 260_063;
 
 const CORE_DAEMONS: &[&str] = &[
     "auth",
-	"hesper",
+	"dawn",
 	"vreg",
 	"vlog",
     "posixer",
@@ -92,8 +91,6 @@ enum Commands {
     },
     /// build everything
     Prep,
-    /// run diagnostics and a native guest smoke test on one and four vCPUs
-    Diagnostics,
     Run {
         /// launch QEMU with gdb stub and interrupt logging
         #[arg(long)]
@@ -163,6 +160,7 @@ fn run() -> Result<(), String> {
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
+            build_userland(&root, Some("dawn"), None, &assets_disk)?;
             build_iso(&root, &iso)
         },
         Commands::Prep => {
@@ -177,7 +175,6 @@ fn run() -> Result<(), String> {
         Commands::Run { debug, smp, mem, no_kvm } => {
             run_qemu(&root, debug, smp, &mem, no_kvm)
         },
-        Commands::Diagnostics => diagnostics::run(&root),
         Commands::Clean => clean(&root),
     }
 }
@@ -334,10 +331,6 @@ fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
     cp.arg("-a").arg(format!("{}/.", assets.display())).arg(stage);
     run_cmd(cp, "mirroring assets/disk to staging tree")?;
 
-    fs::create_dir_all(stage.join("Devices"))
-        .map_err(|err| format!("creating devices directory: {err}"))?;
-    fs::create_dir_all(stage.join("System/Services"))
-        .map_err(|err| format!("creating system services directory: {err}"))?;
     fs::create_dir_all(stage.join("System/Logs"))
         .map_err(|err| format!("creating system logs directory: {err}"))?;
     let account_root = stage.join(DEV_USER_ROOT);
@@ -351,6 +344,7 @@ fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
 
 fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
     let partition_img = disk_img.with_extension("partition.img");
+    preserve_users(disk_img, stage)?;
     ensure_disk_layout(disk_img)?;
 
     let mut dd_zero = Command::new("dd");
@@ -407,6 +401,8 @@ fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
 
     let kernel_elf = root.join("target").join(TARGET_NAME).join("release/kernel");
     copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
+    let dawn_elf = root.join("target").join(TARGET_NAME).join("release/dawn");
+    copy_file(&dawn_elf, &iso_root.join("boot/vespertine.initrd"))?;
     copy_file(
         &root.join("assets/limine.conf"),
         &iso_root.join("boot/limine/limine.conf"),

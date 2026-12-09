@@ -1,6 +1,7 @@
 pub mod ast;
 
 use alloc::vec::IntoIter;
+use vstd::launcher::Access;
 use core::iter::Peekable;
 
 use ast::*;
@@ -29,11 +30,26 @@ impl Parser {
         let node = match cmd.unwrap() {
             Token::Word(exec) => match exec.as_str() {
                 "run" => {
-                    let exec_tok = self.advance().ok_or(ShellError::ExpectedToken)?;
-                    let Token::Word(exec) = exec_tok else {
-                        return Err(ShellError::InvalidToken);
+                    let mut grants = Vec::new();
+                    let exec = loop {
+                        let Some(Token::Word(word)) = self.advance() else {
+                            return Err(ShellError::ExpectedToken);
+                        };
+                        let access = match word.as_str() {
+                            "-r" => Access::Read,
+                            "-w" => Access::Write,
+                            "--" => match self.advance() {
+                                Some(Token::Word(exec)) => break exec,
+                                _ => return Err(ShellError::ExpectedToken),
+                            },
+                            _ => break word,
+                        };
+                        let Some(Token::Word(path)) = self.advance() else {
+                            return Err(ShellError::ExpectedToken);
+                        };
+                        grants.push(Grant { access, path });
                     };
-                    CommandNode::Run { exec, args: self.collect_args()? }
+                    CommandNode::Run { exec, args: self.collect_args()?, grants }
                 },
                 "cd" => match self.advance() {
                     None => CommandNode::ChangeDir { path: PathBuf::root() },
@@ -59,7 +75,7 @@ impl Parser {
                     _ => return Err(ShellError::InvalidToken),
                 },
                 "autopsy" => CommandNode::Autopsy,
-                _ => CommandNode::Run { exec, args: self.collect_args()? },
+                _ => CommandNode::Run { exec, args: self.collect_args()?, grants: Vec::new() },
             },
             _ => return Err(ShellError::InvalidToken),
         };

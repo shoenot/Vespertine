@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::ptr;
 
 use async_trait::async_trait;
@@ -12,7 +13,6 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::init::vfs_init::ROOTFS_STATS;
 use crate::memory::mem_stats;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
@@ -20,6 +20,7 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::obj::KernelObject;
+use crate::object::volume::Volume;
 use crate::time::get_uptime_ns;
 use crate::{
     KERNEL_ARCHITECTURE,
@@ -30,10 +31,14 @@ use crate::{
 };
 
 #[derive(Debug)]
-pub struct System {}
+pub struct System {
+    system_volume: Arc<Volume>,
+}
 
 impl System {
-    pub const fn start() -> Self { Self {} }
+    pub fn new(system_volume: Arc<Volume>) -> Self {
+        Self { system_volume }
+    }
 }
 
 fn encode_string<const N: usize>(value: &str) -> Option<([u8; N], u32)> {
@@ -50,8 +55,9 @@ impl KernelObject for System {
 
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len: _ }) => {
+            Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
+                if len < SYSINFO_SNAPSHOT_SIZE { return Err(InvocationError::InvalidArgument); }
                 let (kernel_version, kernel_version_len) = encode_string::<64>(KERNEL_VERSION).unwrap();
                 let (kernel_commit, kernel_commit_len) =
                     if let Some(c) = KERNEL_COMMIT { encode_string::<64>(c).unwrap() } else { ([0; 64], 0) };
@@ -67,7 +73,7 @@ impl KernelObject for System {
                 let managed_memory_bytes = (memory.total_frames * 4096) as u64;
                 let free_memory_bytes = (memory.free_frames * 4096) as u64;
 
-                let root_disk_stats = ROOTFS_STATS.get().expect("root fs stats not initialized").disk_usage();
+                let root_disk_stats = self.system_volume.disk_usage().await?;
 
                 let info = SysInfoSnapshot {
                     abi_version: 1,

@@ -2,11 +2,12 @@
 name = "neatvi"
 id = "ports.aligrudi.neatvi"
 version = "20"
-launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "vi"
 
-[permissions]
-filesystem = "mutable-exec"
-capabilities = ["term-control", "runtime-libc"]
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

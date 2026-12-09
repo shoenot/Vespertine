@@ -13,12 +13,9 @@ use vespertine_abi::app::vreg::{
     VREG_RELOAD_REQUEST,
     VREG_RESOLVE_REQUEST,
 };
-use vespertine_abi::tag::CAP_VREG_CONNECT;
+use vespertine_abi::tag::{CAP_VREG_CONNECT, CAP_SERVICE_PUBLISH};
 use vrt::thread as rt_thread;
-use vstd::fs::{
-    link_object,
-    resolve,
-};
+use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
 use vstd::packet::{
@@ -28,7 +25,7 @@ use vstd::packet::{
     decode_request,
     encode_u64_value,
 };
-use vstd::portal::PortalFactory;
+use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::sync::RwLock;
@@ -37,7 +34,6 @@ use vstd::vreg::{
     MAX_APP_NAME,
     status_from_error,
 };
-use vsys::sys_close;
 
 use crate::registry::AppRegistry;
 
@@ -98,6 +94,7 @@ fn handle_request(
         },
         VREG_RELOAD_REQUEST => match AppRegistry::load() {
             Ok(loaded) => {
+                report_skipped(&loaded, log);
                 registry.replace(loaded);
                 let _ = log.write_string("vreg registry reloaded".into());
                 replies.success(id, &[])
@@ -133,13 +130,19 @@ fn spawn_vreg_session(handle: HandleID, registry: SharedRegistry) -> Result<(), 
 }
 
 fn publish_service() -> Result<Socket, Error> {
-    let portal_factory = PortalFactory::request()?;
-    let (portal, accept) = portal_factory.create(CAP_VREG_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    let services = resolve(&Path::new("/System/Services"), AccessRights::CREATE)?;
-    link_object(services, "VRegistry", portal)?;
-    sys_close(portal).map_err(Error::from)?;
-    sys_close(services).map_err(Error::from)?;
-    Ok(Socket::from_handle(accept))
+    let publisher = env::capability(CAP_SERVICE_PUBLISH)
+        .ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
+    let (portal, accept) = create_portal(CAP_VREG_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
+    link_object(publisher.id, "VRegistry", portal.handle())?;
+    vstd::ready::announce()?;
+    Ok(accept)
+}
+
+fn report_skipped(registry: &AppRegistry, log: &SystemLog) {
+    for (app_id, error) in &registry.skipped {
+        println!("[WARN] vreg skipped {app_id}: {error}");
+        let _ = log.write_string(format!("vreg skipped {app_id}: {error}"));
+    }
 }
 
 #[vapp::main]
@@ -153,7 +156,10 @@ fn main() -> Result<(), Error> {
     log.write_string("vreg loading registry".into())?;
 
     let registry = match AppRegistry::load() {
-        Ok(registry) => Arc::new(RwLock::new(registry)),
+        Ok(registry) => {
+            report_skipped(&registry, &log);
+            Arc::new(RwLock::new(registry))
+        },
         Err(error) => {
             println!("[ERROR] vreg registry load failed: {:?}", error);
             let _ = log.write_string(format!("vreg registry load failed: {:?}", error));

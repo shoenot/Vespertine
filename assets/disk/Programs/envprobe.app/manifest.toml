@@ -1,10 +1,6 @@
 [application]
 name = "envprobe"
 id = "core.vespertine.envprobe"
-launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "envprobe"
-
-[permissions]
-capabilities = ["runtime-libc"]

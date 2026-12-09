@@ -19,7 +19,7 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     MAX_FRAME_BODY,
 };
-use vstd::clock::Time;
+use vstd::time::Time;
 use vstd::packet::{
     PacketOutput,
     PacketReader,
@@ -74,7 +74,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         .map_err(|_| Error::invalid_argument("invalid timezone".into()))?;
 
     if command == "now" {
-        let (seconds, nanos) = Time::now();
+        let (seconds, nanos) = Time::now()?;
         let seconds = i64::try_from(seconds).map_err(|_| Error::invalid_argument("clock timestamp out of range".into()))?;
         let nanos = u32::try_from(nanos).map_err(|_| Error::invalid_argument("clock nanoseconds out of range".into()))?;
 

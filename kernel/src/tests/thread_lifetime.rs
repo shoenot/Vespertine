@@ -160,7 +160,12 @@ fn make_suspended_child(name: &str, entry: extern "C" fn(usize) -> !) -> Process
     ENTRY_CALLS.store(0, Ordering::Relaxed);
     MAY_EXIT.store(false, Ordering::Relaxed);
 
-    let child = ProcessControlBlock::new_unregistered(HandleTable::new(), name.into(), Credentials::system())
+    let child = ProcessControlBlock::new_unregistered(
+        HandleTable::new(),
+        name.into(),
+        Credentials::system(),
+        Arc::new(crate::object::mempool::MemPool::new(None, None)),
+    )
         .expect("cannot create suspended test process");
 
     // use a tiny kernel entry point so we can count execution directly.
@@ -364,7 +369,12 @@ fn test_smp_address_space_reap() {
     const ROUNDS: usize = 4;
     crate::klogln!(Info, "Test/Thread", "SMP address-space reap ({ROUNDS} rounds)");
     for _ in 0..ROUNDS {
-        let child = ProcessControlBlock::new_unregistered(HandleTable::new(), "smp-address-space-reap".into(), Credentials::system())
+        let child = ProcessControlBlock::new_unregistered(
+            HandleTable::new(),
+            "smp-address-space-reap".into(),
+            Credentials::system(),
+            Arc::new(MemPool::new(None, None)),
+        )
             .expect("create SMP test process");
 
         let handle = kernel_register_obj(child.clone(), AccessRights::READ | AccessRights::WRITE);

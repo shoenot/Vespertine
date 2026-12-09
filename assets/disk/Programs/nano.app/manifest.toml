@@ -2,11 +2,16 @@
 name = "GNU nano"
 id = "ports.gnu.nano"
 version = "9.3"
-launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "nano"
 
-[permissions]
-filesystem = "mutable-exec"
-capabilities = ["term-control", "runtime-libc"]
+[[bind]]
+tree = "/System/POSIX/share/terminfo"
+rights = ["traverse", "list", "read"]
+
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

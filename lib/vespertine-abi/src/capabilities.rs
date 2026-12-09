@@ -13,5 +13,12 @@ pub struct CapabilityID(pub usize);
 pub struct CapabilityGrant {
     pub id: HandleID,
     pub rights: AccessRights,
+    pub descendant_rights: AccessRights,
     pub capability: CapabilityID,
+}
+
+impl CapabilityGrant {
+    pub const fn direct(id: HandleID, rights: AccessRights, capability: CapabilityID) -> Self {
+        Self { id, rights, descendant_rights: AccessRights::new(), capability }
+    }
 }

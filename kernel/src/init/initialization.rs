@@ -1,43 +1,49 @@
 use alloc::sync::Arc;
 
+use alloc::vec::Vec;
 use vespertine_abi::op::ProcManOp;
 use vespertine_abi::tag::{
-    CAP_PROCMAN,
     CAP_SERIAL_WRITE,
 };
 use vespertine_abi::{
-    AccessRights,
-    BrokerOp,
-    CapabilityGrant,
-    HandleID,
-    Invocation,
-    SYSTEM_USER,
-    SpawnCredentials,
+    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, Invocation, SYSTEM_USER, SpawnCredentials
 };
+use vespertine_abi::tag::*;
+use vespertine_common::once::KernelOnceCell;
 
 use crate::cpu::current_core_mut;
 use crate::drivers::keyboard::kbd_processor_thread;
 use crate::drivers::logger::ScreenWriter;
-use crate::drivers::serial::SerialDevice;
+use crate::drivers::serial::create_serial_sink;
+use crate::drivers::video::init_framebuffer;
 use crate::executor::{
     Executor,
     executor_thread,
 };
-use crate::init::vfs_init::{
-    init_device,
-    init_vfs,
-};
+use crate::object::HandleEntry;
+use crate::object::fs::directory::Directory;
+use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
 use crate::object::ipc::socket::init_ipc_pipeline;
+use crate::object::memman::MemoryManager;
+use crate::object::mempool::MemPool;
+use crate::object::namespace::resolver::adapter::BackingGrant;
+use crate::object::system::System;
 use crate::object::vfs::{
     kernel_close,
     kernel_invoke,
     kernel_register_obj,
-    kernel_walk,
 };
+use crate::object::volume::Volume;
+use crate::process::{INIT_PID, ProcessControlBlock, current_process};
+use crate::process::procman::ProcessManager;
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::reap::reaper_daemon;
+use crate::storage::blockdev::AsyncBlockDevice;
+use crate::storage::fs::Ext2Backend;
+use crate::storage::fs::backing::Rights;
+use crate::storage::partition::gpt::GptTable;
 #[cfg(feature = "diagnostics")]
 use crate::tests;
 use crate::{
@@ -46,10 +52,10 @@ use crate::{
     terminate_thread,
 };
 
-// Kernel initialization tasks
+pub static BLOCK_DEVICE: KernelOnceCell<Arc<dyn AsyncBlockDevice>> = KernelOnceCell::new();
 
-// Init function dispatcher
 pub extern "C" fn initializer(_arg: usize) -> ! {
+    let init_pool = kernel_register_obj(Arc::new(MemPool::new(None, None)), R::WRITE);
     #[cfg(feature = "diagnostics")]
     tests::run_pre_vfs_tests();
 
@@ -66,55 +72,28 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
 
     let executor = Executor::new();
     executor.spawn(async move {
-        init_vfs().await;
-
-        let serial_opener = init_device(Arc::new(SerialDevice), "Serial", AccessRights::READ | AccessRights::CREATE)
-            .await
-            .expect("Failed to publish /Devices/Serial");
-
+        let procman = Arc::new(ProcessManager {});
+        let pm_handle = kernel_register_obj(procman.clone(), R::READ | R::CREATE | R::EXECUTE);
+        let mut capabilities = init_vfs(procman).await;
+        capabilities.push(boot_grant(
+            CAP_SERIAL_WRITE,
+            HandleEntry::direct(create_serial_sink(), R::WRITE),
+        ));
         #[cfg(feature = "diagnostics")]
-        tests::run_post_vfs_tests().await;
+        {
+            let volume = capabilities.iter().find(|grant| grant.capability == CAP_BOOT_VOLUME).expect("boot volume grant").id;
+            tests::run_post_vfs_tests(pm_handle, volume).await;
+        }
 
-        let pm_broker_handle = kernel_walk("/System/Services/ProcManager", HandleID(0), AccessRights::READ, InvokeContext::kernel())
-            .await
-            .expect("[FATAL] No Process Manager broker found");
+        let image = hal::boot::initrd().expect("[FATAL] Expected one boot module containing Dawn");
+        assert!(image.starts_with(b"\x7fELF"), "[FATAL] Dawn initrd does not contain an ELF");
 
-        let pm_handle = HandleID(
-            kernel_invoke(
-                pm_broker_handle,
-                Invocation::Broker(BrokerOp::Request {
-                    capability: CAP_PROCMAN,
-                    requested_rights: AccessRights::CREATE | AccessRights::READ | AccessRights::WRITE | AccessRights::EXECUTE,
-                }),
-                InvokeContext::kernel(),
-            )
-            .await
-            .expect("[FATAL] Failed to request Process Manager capability"),
-        );
+        let exec_handle = kernel_register_obj(Arc::new(FileObj::new(image.as_ptr(), image.len())), R::READ | R::EXECUTE);
+        let screen_handle = kernel_register_obj(Arc::new(ScreenWriter {}), R::WRITE);
 
-        let _ = kernel_close(pm_broker_handle);
-
-        #[cfg(feature = "host-diagnostics")]
-        tests::run_guest_smoke(pm_handle, kbd_source_handle).await;
-
-        // userspace init proc
-        let screen_writer = Arc::new(ScreenWriter {});
-        let screen_handle = kernel_register_obj(screen_writer, AccessRights::WRITE);
-
-        // init package
-        let exec_handle =
-            kernel_walk("/System/Core/hesper", HandleID(0), AccessRights::READ | AccessRights::EXECUTE, InvokeContext::kernel())
-                .await
-                .expect("[FATAL] No program found");
+        let name = "Dawn";
         let root_handle = HandleID(0);
-        let root_rights = AccessRights::all();
-        let source = kbd_source_handle;
-        let sink = screen_handle;
-
-        let capabilities =
-            [CapabilityGrant { id: serial_opener, rights: AccessRights::READ | AccessRights::CREATE, capability: CAP_SERIAL_WRITE }];
-
-        let name = "Hesper";
+        let root_rights = R::TRAVERSE | R::LIST;
 
         let spawn_op = ProcManOp::Spawn {
             name_len: name.len(),
@@ -122,10 +101,13 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             exec_handle,
             root_handle,
             root_rights,
-            cwd_handle: root_handle,
+            root_descendant_rights: R::new(),
+            cwd_handle: HandleID(5),
             cwd_rights: root_rights,
-            source,
-            sink,
+            cwd_descendant_rights: R::new(),
+            source: kbd_source_handle,
+            sink: screen_handle,
+            report: screen_handle,
             credentials: SpawnCredentials::User { user: SYSTEM_USER },
             capabilities_ptr: capabilities.as_ptr() as usize,
             capabilities_len: capabilities.len(),
@@ -133,15 +115,85 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             args_buffer_len: 0,
             env_buffer_ptr: 0,
             env_buffer_len: 0,
-            start_suspended: false,
+            start_suspended: true,
+            has_descendant_grants: true,
+            pool: init_pool,
+            interpreter: HandleID::NONE,
         };
 
-        kernel_invoke(pm_handle, Invocation::ProcessManager(spawn_op), InvokeContext::kernel())
+        let dawn_handle = HandleID(
+            kernel_invoke(
+                pm_handle,
+                Invocation::ProcessManager(spawn_op),
+                InvokeContext::kernel(),
+            )
             .await
-            .expect("Failed to spawn userspace init");
-        let _ = kernel_close(serial_opener);
-        klogln!(Info, "Boot", "Hesper started");
-    });
+            .expect("[FATAL] Failed to spawn Dawn from initrd"),
+        );
 
+        {
+            let proc = current_process().expect("boot process").handles.read()
+                .resolve(dawn_handle, R::READ)
+                .expect("init process handle");
+            let proc = proc.as_any().downcast_ref::<ProcessControlBlock>().expect("spawn returns a process");
+            INIT_PID.get_or_init(|| proc.proc_id);
+            proc.resume_initial_thread();
+        }
+
+        for grant in capabilities {
+            kernel_close(grant.id).expect("close initializer's startup grant");
+        }
+        kernel_close(exec_handle).expect("close initializer's Dawn executable");
+        kernel_close(screen_handle).expect("close initializer's screen handle");
+        kernel_close(kbd_source_handle).expect("close initializer's keyboard source");
+        kernel_close(pm_handle).expect("close initializer's ProcManager handle");
+        kernel_close(dawn_handle).expect("close initializer's Dawn process handle");
+        kernel_close(init_pool).expect("close initializer's init pool");
+
+        klogln!(Info, "Boot", "Spawned Dawn from initrd");
+    });
     terminate_thread!();
+}
+
+pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
+    // discover system partition
+    let blockdev = BLOCK_DEVICE.get()
+        .expect("[FATAL] No block device found for primary storage");
+    let gpt = GptTable::parse(blockdev.clone())
+        .await
+        .expect("[FATAL] Failed to read the GPT partition table");
+    let partition = gpt.partitions.into_iter().next()
+        .expect("[FATAL] No system partition");
+
+    let backend = Arc::new(Ext2Backend::new(partition));
+    let volume = Volume::new(backend, R::all());
+
+    let system = Arc::new(System::new(volume.clone()));
+    let services = Arc::new(Directory::new());
+    let devices = Arc::new(Directory::new());
+    let directory_ops = R::TRAVERSE | R::LIST;
+
+    let services_tree = BackingGrant::issued(&services, SYSTEM_USER, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
+        .await.expect("boot services tree");
+    let devices_tree = BackingGrant::issued(&devices, SYSTEM_USER, None, Rights::new(directory_ops, R::WRITE))
+        .await.expect("boot devices tree");
+
+    alloc::vec![
+        boot_grant(CAP_BOOT_VOLUME, HandleEntry::direct(volume, R::READ | R::CREATE)),
+        boot_grant(CAP_BOOT_MEMORY_MANAGER, HandleEntry::direct(Arc::new(MemoryManager {}), R::all())),
+        boot_grant(CAP_BOOT_FRAMEBUFFER, HandleEntry::direct(Arc::new(init_framebuffer()), R::all())),
+        boot_grant(CAP_BOOT_SERVICES_TREE, services_tree.into_entry()),
+        boot_grant(CAP_BOOT_DEVICES_TREE, devices_tree.into_entry()),
+        boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE)),
+        boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE)),
+        boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE)),
+        boot_grant(CAP_SYSINFO, HandleEntry::direct(system, R::READ)),
+    ]
+}
+
+pub fn boot_grant(capability: CapabilityID, entry: HandleEntry) -> CapabilityGrant {
+    let rights = entry.rights;
+    let descendant_rights = entry.descendant_rights;
+    let id = current_process().expect("boot process").handles.write().insert_entry(entry);
+    CapabilityGrant { id, rights, descendant_rights, capability }
 }

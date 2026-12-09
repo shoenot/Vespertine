@@ -1,9 +1,0 @@
-[application]
-id = "core.vespertine.vtest"
-bundle = "vtest"
-archetype = "mutable-coreutil"
-
-[grants]
-namespace-rights = ["execute"]
-cwd-rights = []
-capabilities = []

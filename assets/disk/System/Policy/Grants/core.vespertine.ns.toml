@@ -1,9 +1,0 @@
-[application]
-id = "core.vespertine.ns"
-bundle = "ns"
-archetype = "mutable-coreutil"
-
-[grants]
-namespace-rights = []
-cwd-rights = []
-capabilities = []

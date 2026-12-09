@@ -1,4 +1,4 @@
-use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::object::obj::{
     FileAccessSnapshot,
@@ -6,6 +6,7 @@ use crate::object::obj::{
     KernelFile,
     KernelObject,
 };
+use crate::object::vfs::WRITE_AT_END;
 
 use alloc::boxed::Box;
 use alloc::sync::{
@@ -33,13 +34,10 @@ use crate::memory::vmo::{
     FilePageWriteback,
     FileVmo,
     MappingPage,
-    PagedBackingStore,
+    PagedBackingStore, PrivateFileVmo,
 };
 use crate::memory::{
-    DIRECT_MAP_OFFSET,
-    Frame4K,
-    PAGE_SIZE_4K,
-    PageSize,
+    self, DIRECT_MAP_OFFSET, Frame4K, PAGE_SIZE_4K, PageSize
 };
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_file_stat;
@@ -54,10 +52,9 @@ use crate::object::io_queue::{
 use crate::object::vmo::{
     VmoObject,
     install_private_file_vmo,
-    new_private_file_vmo,
+    new_private_file_vmo, reserve_private_file_mapping,
 };
 use crate::process::current_process;
-use crate::security::permissions::FilePermissions;
 use crate::storage::blockdev::BlockFlushError;
 use crate::storage::fs::ext2::permissions::file_permissions;
 use crate::storage::fs::ext2::structs::DiskInode;
@@ -111,6 +108,8 @@ impl KernelObject for Ext2File {
 
     fn object_type(&self) -> ObjectType { ObjectType::File }
 
+    fn page_cache(&self) -> Option<Arc<FileVmo>> { Some(Arc::clone(&self.file_vmo)) }
+
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => self.read_bytes_async(offset, buffer_ptr, len, ctx).await,
@@ -155,15 +154,10 @@ impl KernelObject for Ext2File {
                 Ok(0)
             },
             Invocation::File(FileOp::GetPrivateVmo { offset, len }) => {
-                let _guard = self.file_vmo.io_lock.lock().await;
                 let file_size = self.inode_data.read().size as usize;
-                let backing = new_private_file_vmo(offset, len, file_size)?;
-
-                let page = PageSize::Size4K.bytes();
-                let rounded_len = len.div_ceil(page).saturating_mul(page);
-                let bytes = rounded_len.min(file_size - offset);
-
-                self.copy_pages_into_vmo_locked(offset, bytes, &backing).await?;
+                let reservation = reserve_private_file_mapping(offset, len, file_size)?;
+                let size = len.div_ceil(PageSize::Size4K.bytes()) * PageSize::Size4K.bytes();
+                let backing = PrivateFileVmo::new(Arc::clone(&self.file_vmo), offset, size, size, Some(reservation)).ok_or(InvocationError::Io)?;
                 install_private_file_vmo(backing, calling_rights)
             },
             Invocation::File(FileOp::Sync) => {
@@ -184,7 +178,6 @@ impl KernelObject for Ext2File {
         }
     }
 
-    fn permissions(&self) -> Option<FilePermissions> { Some(self.access_snapshot().permissions) }
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
         let _guard = self.file_vmo.io_lock.lock().await;
@@ -268,15 +261,14 @@ impl Ext2File {
         Ok(copied)
     }
 
-    async fn read_bytes_async(
-        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
+    async fn read_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let available = (self.inode_data.read().size as usize).saturating_sub(offset).min(len);
+        memory::fault_in_user(buffer_ptr, available, true).await;
         self.read_chunks(offset, len, ctx, |copied, src, count| {
             let dst = buffer_ptr.checked_add(copied).ok_or(InvocationError::InvalidPointer)?;
             let bytes = unsafe { core::slice::from_raw_parts(src as *const u8, count) };
-            unsafe { ctx.write_buffer(dst, bytes) }
-        })
-        .await
+            memory::without_fault_sleep(|| unsafe { ctx.write_buffer(dst, bytes) })
+        }).await
     }
 
     fn submit_read_at(
@@ -313,14 +305,12 @@ impl Ext2File {
         Ok(0)
     }
 
-    async fn write_bytes_async(
-        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
-        if len == 0 {
-            return Ok(0);
-        };
-
-        validate_write_range(offset, len)?;
+    async fn write_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        if len == 0 { return Ok(0) };
+        // an append's offset is only known under the io lock
+        if offset != WRITE_AT_END {
+            validate_write_range(offset, len)?;
+        }
         buffer_ptr.checked_add(len).ok_or(InvocationError::InvalidPointer)?;
 
         let mut staging = Vec::new();
@@ -328,6 +318,7 @@ impl Ext2File {
         staging.try_reserve_exact(staging_len).map_err(|_| InvocationError::OutOfMemory)?;
         staging.resize(staging_len, 0);
         let source = WriteSource::Pointer { address: buffer_ptr, staging, ctx };
+        memory::fault_in_user(buffer_ptr, len, false).await;
         let outcome = self.write_chunks(offset, len, source).await;
 
         if let Some(error) = outcome.inode_error {
@@ -345,6 +336,15 @@ impl Ext2File {
         let old_size = inode.size as usize;
         let linked = inode.links_count != 0;
         let mut outcome = WriteOutcome::default();
+        if self.file_vmo.is_executing() {
+            outcome.chunk_error = Some(InvocationError::TextBusy);
+            return outcome;
+        }
+        let offset = if offset == WRITE_AT_END { old_size } else { offset };
+        if let Err(error) = validate_write_range(offset, len) {
+            outcome.chunk_error = Some(error);
+            return outcome;
+        }
 
         while outcome.bytes < len {
             let written = outcome.bytes;
@@ -354,7 +354,7 @@ impl Ext2File {
             let count = (len - written).min(PAGE_SIZE_4K - in_page);
 
             let chunk = async {
-                source.stage(written, count)?;
+                memory::without_fault_sleep(|| source.stage(written, count))?;
                 let frame = self.file_vmo.get_frame_locked(page_offset, old_size).await?;
                 self.file_vmo.mark_dirty(page_offset).map_err(|_| InvocationError::Io)?;
                 source.copy_into_cache(written, frame.virt() + in_page, count);
@@ -412,6 +412,9 @@ impl Ext2File {
     async fn truncate(&self, new_size: usize) -> Result<(), InvocationError> {
         let size = u32::try_from(new_size).map_err(|_| InvocationError::InvalidArgument)?;
         let _guard = self.file_vmo.io_lock.lock().await;
+        if self.file_vmo.is_executing() {
+            return Err(InvocationError::TextBusy);
+        }
         let mut inode = *self.inode_data.read();
         if inode.mode & 0xf000 != 0x8000 || inode.dir_acl != 0 {
             return Err(InvocationError::UnsupportedOperation);
@@ -604,14 +607,8 @@ impl KernelFile for Ext2File {
                 None
             },
             FileMetadataChange::Owner(new) => {
-                let caller = current_process()
-                    .ok_or(InvocationError::InvalidHandle)?
-                    .credentials
-                    .user();
-
-                if caller.0 != inode.uid {
-                    return Err(InvocationError::AccessDenied);
-                }
+                // MUTATE was issued from the owner class and the description's
+                // ownership generation was checked under this same metadata lock.
                 if new.0 == inode.uid {
                     return Ok(());
                 }

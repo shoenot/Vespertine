@@ -46,9 +46,9 @@ impl MemPool {
 impl KernelObject for MemPool {
     fn type_name(&self) -> &'static str { "MemPool" }
 
-    async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
+    fn as_any(&self) -> &dyn core::any::Any { self }
+
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
@@ -73,12 +73,6 @@ impl KernelObject for MemPool {
             Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes }) => {
                 calling_rights.err_if_no(AccessRights::MUTATE)?;
                 self.state.request_expansion(additional_bytes)
-            },
-            Invocation::MemPool(MemPoolOp::CreateEvent) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let event = crate::object::event::Event::new(self.state())?;
-                Ok(process.handles.write().insert(Arc::new(event), AccessRights::READ | AccessRights::MUTATE).0)
             },
             Invocation::MemPool(MemPoolOp::CreateIoQueue { entries }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;

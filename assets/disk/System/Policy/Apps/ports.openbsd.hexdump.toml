@@ -1,0 +1,4 @@
+app = "ports.openbsd.hexdump"
+
+[arguments]
+rights = ["read"]

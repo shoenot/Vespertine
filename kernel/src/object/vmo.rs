@@ -10,6 +10,7 @@ use vespertine_abi::{
     Invocation,
 };
 
+use crate::memory::pool::PoolReservation;
 use crate::memory::vmm::{
     CachePolicy,
     MapBehavior,
@@ -119,10 +120,19 @@ pub fn new_private_file_vmo(offset: usize, len: usize, file_size: usize) -> Resu
     proc.default_pool.allocate_backing(len)
 }
 
-pub fn install_private_file_vmo(backing: Arc<AnonymousVmo>, file_rights: AccessRights) -> Result<usize, InvocationError> {
+pub fn install_private_file_vmo(backing: Arc<dyn PagedBackingStore>, file_rights: AccessRights) -> Result<usize, InvocationError> {
     let rights = AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE | (file_rights & AccessRights::EXECUTE);
 
     let proc = current_process().ok_or(InvocationError::UnsupportedOperation)?;
     let handle = proc.handles.write().insert(Arc::new(VmoObject::new(backing)), rights);
     Ok(handle.0)
+}
+
+pub fn reserve_private_file_mapping(offset: usize, len: usize, file_size: usize) -> Result<PoolReservation, InvocationError> {
+    let page = PageSize::Size4K.bytes();
+    if len == 0 || offset % page != 0 || offset >= file_size || len.div_ceil(page) > (file_size - offset).div_ceil(page) {
+        return Err(InvocationError::InvalidArgument);
+    }
+    let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
+    proc.default_pool.state().reserve(len)
 }

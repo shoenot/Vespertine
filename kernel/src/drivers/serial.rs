@@ -1,32 +1,19 @@
 #![allow(dead_code)]
 
-use alloc::boxed::Box;
+use alloc::sync::Arc;
 use core::hint::spin_loop;
 
-use async_trait::async_trait;
 use hal::io::{
     inb,
     outb,
 };
-use vespertine_abi::tag::CAP_SERIAL_WRITE;
-use vespertine_abi::{
-    AccessRights,
-    BrokerOp,
-    Invocation,
-    SYSTEM_USER,
-};
 
 use crate::executor::Executor;
 use crate::executor::async_sleep::sleep_async;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
-    InvokeContext,
 };
 use crate::object::ipc::socket::SocketEndpoint;
-use crate::object::obj::KernelObject;
-use crate::process::current_process;
-use crate::security::permissions::FilePermissions;
 use crate::sync::IrqTicketLock;
 
 //////////////
@@ -112,51 +99,17 @@ pub fn log_u64_to_serial(mut n: u64) {
     log_to_serial(&numstr);
 }
 
-/////////////////////
-/// KERNEL OBJECT ///
-/////////////////////
+pub(crate) fn create_serial_sink() -> Arc<SocketEndpoint> {
+    let (client, driver) = SocketEndpoint::new_pair(None).expect("kernel socket pair");
 
-#[derive(Debug)]
-pub struct SerialDevice;
+    Executor::new().spawn(async move {
+        let mut buf = [0u8; 128];
+        while let Ok(1..) = drain_serial(&driver, &mut buf).await {}
+    });
 
-#[async_trait]
-impl KernelObject for SerialDevice {
-    fn type_name(&self) -> &'static str { "Serial" }
-
-    fn permissions(&self) -> Option<FilePermissions> {
-        Some(FilePermissions { owner: SYSTEM_USER, owner_rights: AccessRights::READ, other_rights: AccessRights::READ })
-    }
-
-    async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
-        match invocation {
-            Invocation::Broker(BrokerOp::Request { capability, requested_rights }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-
-                if capability != CAP_SERIAL_WRITE {
-                    return Err(InvocationError::InvalidArgument);
-                }
-
-                if requested_rights != AccessRights::WRITE {
-                    return Err(InvocationError::AccessDenied);
-                }
-
-                let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let (client, driver) = SocketEndpoint::new_pair();
-                let handle = caller.handles.write().insert(client, AccessRights::WRITE);
-
-                Executor::new().spawn(async move {
-                    let mut buf = [0u8; 128];
-                    while let Ok(1..) = drain_serial(&driver, &mut buf).await {}
-                });
-
-                Ok(handle.0)
-            },
-            _ => Err(InvocationError::UnsupportedOperation),
-        }
-    }
+    client
 }
+
 
 async fn drain_serial(driver: &SocketEndpoint, buf: &mut [u8]) -> Result<usize, InvocationError> {
     let count = driver.read_internal(buf).await?;

@@ -24,10 +24,15 @@ pub struct AnonymousVmo {
     size: usize,
     pages: IrqTicketLock<BTreeMap<usize, Arc<Frame4K>>>,
     _reservation: Option<PoolReservation>,
+    touch_pool: Option<Arc<PoolState>>,
 }
 
 impl AnonymousVmo {
     pub fn new(size: usize) -> Arc<Self> { Self::with_reservation(size, None) }
+
+    pub fn new_charged_on_touch(size: usize, pool: &Arc<PoolState>) -> Arc<Self> {
+        Arc::new(Self { size, pages: IrqTicketLock::new(BTreeMap::new()), _reservation: None, touch_pool: Some(Arc::clone(pool)) })
+    }
 
     pub fn new_in_pool(size: usize, pool: &Arc<PoolState>) -> Result<Arc<Self>, InvocationError> {
         let reservation = pool.reserve(size)?;
@@ -35,7 +40,7 @@ impl AnonymousVmo {
     }
 
     fn with_reservation(size: usize, reservation: Option<PoolReservation>) -> Arc<Self> {
-        Arc::new(Self { size, pages: IrqTicketLock::new(BTreeMap::new()), _reservation: reservation })
+        Arc::new(Self { size, pages: IrqTicketLock::new(BTreeMap::new()), _reservation: reservation, touch_pool: None })
     }
 
     pub fn get_page(&self, offset: usize) -> Result<Arc<Frame4K>, ()> {
@@ -50,7 +55,16 @@ impl AnonymousVmo {
             return Ok(Arc::clone(frame));
         }
 
-        let frame = Arc::new(Frame4K::allocate_zeroed().ok_or(())?);
+        if let Some(pool) = &self.touch_pool {
+            pool.try_allocate(PAGE_SIZE_4K).map_err(|_| ())?;
+        }
+        let Some(frame) = Frame4K::allocate_zeroed() else {
+            if let Some(pool) = &self.touch_pool {
+                pool.release(PAGE_SIZE_4K);
+            }
+            return Err(());
+        };
+        let frame = Arc::new(frame);
         pages.insert(page_index, Arc::clone(&frame));
         Ok(frame)
     }
@@ -98,4 +112,12 @@ impl PagedBackingStore for AnonymousVmo {
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> { self.get_page(offset).map(MappingPage::Owned) }
 
     fn as_anonymous(&self) -> Option<&AnonymousVmo> { Some(self) }
+}
+
+impl Drop for AnonymousVmo {
+    fn drop(&mut self) {
+        if let Some(pool) = &self.touch_pool {
+            pool.release(self.pages.lock().len() * PAGE_SIZE_4K);
+        }
+    }
 }

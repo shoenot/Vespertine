@@ -1,7 +1,0 @@
-[application]
-id = "ports.fastfetch-cli.fastfetch"
-bundle = "fastfetch"
-
-[grants]
-namespace-rights = ["create", "write", "remove", "execute"]
-capabilities = ["runtime-libc"]

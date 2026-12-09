@@ -5,6 +5,9 @@ id = "ports.madler.minigzip"
 [entrypoints.main]
 binary = "minigzip"
 
-[permissions]
-filesystem = "mutable"
-capabilities = ["runtime-libc"]
+[arguments]
+rights = ["read", "write", "create", "remove"]
+
+# the output file is named after the input, so compressing in place needs the directory
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove"]

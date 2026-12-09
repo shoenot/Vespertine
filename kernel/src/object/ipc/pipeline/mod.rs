@@ -17,20 +17,23 @@ use vespertine_abi::{
 };
 
 use crate::{
-    executor::waiter::{AsyncWaiter, WaiterList, wake_all},
-    object::{
+    executor::waiter::{AsyncWaiter, WaiterList, wake_all}, memory::pool::PoolReservation, object::{
         help::RightsWrapper,
         invoke::{InvocationError, InvokeContext},
         obj::{KernelObject, ObjectWaitFuture},
-    },
-    sync::Mutex,
+    }, process::current_process, sync::Mutex
 };
+
+struct Queued {
+    bytes: Vec<u8>,
+    _charge: PoolReservation,
+}
 
 const PIPE_SLOTS: usize = 64;
 const READ_SLICE: usize = 2048;
 
 struct Queue {
-    items: VecDeque<Vec<u8>>,
+    items: VecDeque<Queued>,
     front_offset: usize,
     used_bytes: usize,
     reserved_slots: usize,
@@ -85,9 +88,8 @@ impl Queue {
 
     fn discard_front(&mut self) {
         let item = self.items.pop_front().expect("committed item");
-        let charge = item.capacity();
+        self.used_bytes -= item.bytes.capacity();
         drop(item);
-        self.used_bytes -= charge;
         self.front_offset = 0;
     }
 }
@@ -130,23 +132,20 @@ impl<'a> PacketReservation<'a> {
         .await
     }
 
-    fn commit(mut self, bytes: Vec<u8>, ctx: InvokeContext<'_>) -> Result<(), InvocationError> {
+    fn commit(mut self, bytes: Vec<u8>, charge: PoolReservation, ctx: InvokeContext<'_>) -> Result<(), InvocationError> {
         debug_assert_eq!(bytes.len(), self.charge);
         debug_assert_eq!(bytes.capacity(), self.charge);
 
         let mut state = self.queue.lock();
-        let result = if state.reader_closed {
-            Err(InvocationError::BrokenPipe)
-        } else {
-            ctx.check_termination()
-        };
+        let result = if state.reader_closed { Err(InvocationError::BrokenPipe) } else { ctx.check_termination() };
         if let Err(error) = result {
             drop(state);
             drop(bytes);
+            drop(charge);
             return Err(error);
         }
 
-        state.items.push_back(bytes);
+        state.items.push_back(Queued { bytes, _charge: charge });
         state.reserved_slots -= 1;
         self.active = false;
         let waiters = state.changed.take_wakers();
@@ -224,8 +223,10 @@ async fn publish(
 
     let nonblocking = flags & PUBLISH_NONBLOCK != 0;
     let reservation = PacketReservation::acquire(queue, wire_len, nonblocking, ctx).await?;
+    // charge only once a slot is held, so a blocked writer holds no charge while it waits
+    let charge = current_process().ok_or(InvocationError::InvalidHandle)?.default_pool.state().reserve(wire_len)?;
 
-    // On error, drop the private buffer before refunding the reservation.
+    // on error, drop the private buffer before refunding the reservation
     let mut bytes = Vec::new();
     bytes.try_reserve_exact(wire_len).map_err(|_| InvocationError::OutOfMemory)?;
     if bytes.capacity() != wire_len {
@@ -270,7 +271,7 @@ async fn publish(
         ctx.wait(core::future::pending::<Result<(), InvocationError>>()).await?;
     }
 
-    reservation.commit(bytes, ctx)?;
+    reservation.commit(bytes, charge, ctx)?;
 
     #[cfg(feature = "diagnostics")]
     if pause == Some(PublishPause::AfterCommit) {
@@ -329,7 +330,7 @@ async fn read(
     let count = {
         let state = queue.lock();
         let head = state.items.front().expect("claimed committed item");
-        let remaining = &head[state.front_offset..];
+        let remaining = &head.bytes[state.front_offset..];
         let count = remaining.len().min(len).min(scratch.len());
         scratch[..count].copy_from_slice(&remaining[..count]);
         count
@@ -341,7 +342,7 @@ async fn read(
     {
         let mut state = queue.lock();
         state.front_offset += count;
-        let head_len = state.items.front().expect("claimed committed item").len();
+        let head_len = state.items.front().expect("claimed committed item").bytes.len();
         if state.front_offset == head_len {
             state.discard_front();
         }

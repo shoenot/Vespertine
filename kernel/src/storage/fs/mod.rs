@@ -2,11 +2,12 @@ use alloc::boxed::Box;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
-pub use ext2::init::mount_ext2_rootfs;
+pub use ext2::init::Ext2Backend;
 
 use crate::object::invoke::InvocationError;
 
-mod ext2;
+pub(crate) mod ext2;
+pub(crate) mod backing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VfsNodeType {
@@ -44,11 +45,12 @@ pub trait VfsNode: Send + Sync + Debug {
     fn node_type(&self) -> VfsNodeType;
 }
 
+#[derive(Debug)]
 pub struct DiskUsage {
     pub total_bytes: u64,
     pub used_bytes: u64,
 }
 
-pub trait FilesystemStats: Send + Sync {
+pub trait FilesystemStats: Send + Sync + Debug {
     fn disk_usage(&self) -> DiskUsage;
 }

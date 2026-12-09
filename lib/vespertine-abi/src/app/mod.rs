@@ -1,4 +1,4 @@
 pub mod auth;
-pub mod hesper;
+pub mod launcher;
 pub mod termios;
 pub mod vreg;

@@ -1,7 +1,6 @@
 extern crate alloc;
 
 use vespertine_abi::packet::{PUBLISH_HAS_DISPLAY, PUBLISH_NONBLOCK};
-use vespertine_abi::tag::CAP_SOCKFAC;
 use vespertine_abi::{AccessRights, HandleID, Signal};
 use vpacket::packet::PacketRef;
 use vrt::once::OnceCell;
@@ -10,7 +9,6 @@ use vsys::{
 };
 
 use crate::Error;
-use crate::broker::Broker;
 use crate::fs::{
     Path,
     resolve,
@@ -20,48 +18,21 @@ use crate::io::{
     Write,
 };
 
-pub struct SocketFactory {
-    handle: HandleID,
-}
-
-impl SocketFactory {
-    pub fn request() -> Result<Self, Error> {
-        let broker_handle = resolve(&Path::new("/System/Services/Socket"), AccessRights::READ).map_err(Error::from)?;
-        let broker = Broker::from_handle(broker_handle);
-        let handle = broker.request(CAP_SOCKFAC, AccessRights::CREATE)?;
-        Ok(Self { handle })
-    }
-
-    pub fn new_pair(&self) -> Result<(Socket, Socket), Error> {
-        let (h1, h2) = sys_create_socket(self.handle).map_err(Error::from)?;
-        Ok((Socket { handle: Some(h1), owned: true }, Socket { handle: Some(h2), owned: true }))
-    }
-
-    pub fn new_packet_pipe(&self) -> Result<(Socket, Socket), Error> {
-        let (source, sink) = sys_create_packet_pipe(self.handle).map_err(Error::from)?;
-        Ok((Socket::from_handle(source), Socket::from_handle(sink)))
-    }
-}
-
-impl Drop for SocketFactory {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
-}
-
-static SOCKET_FACTORY: OnceCell<SocketFactory> = OnceCell::new();
-
-fn socket_factory() -> Result<&'static SocketFactory, Error> { 
-    SOCKET_FACTORY.get_or_try_init(SocketFactory::request) 
-}
-
 pub struct Socket {
     handle: Option<HandleID>,
     owned: bool,
 }
 
 impl Socket {
-    pub fn new_pair() -> Result<(Socket, Socket), Error> { socket_factory()?.new_pair() }
+    pub fn new_pair() -> Result<(Socket, Socket), Error> { 
+        let (h1, h2) = sys_create_socket()?;
+        Ok((Socket::from_handle(h1), Socket::from_handle(h2)))
+    }
 
-    pub fn new_packet_pipe() -> Result<(Socket, Socket), Error> { socket_factory()?.new_packet_pipe() }
+    pub fn new_packet_pipe() -> Result<(Socket, Socket), Error> { 
+        let (source, sink) = sys_create_packet_pipe()?;
+        Ok((Socket::from_handle(source), Socket::from_handle(sink)))
+    }
 
     pub fn from_handle(handle: HandleID) -> Self { Socket { handle: Some(handle), owned: true } }
 

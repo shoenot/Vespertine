@@ -1,4 +1,9 @@
-use vstd::prelude::*;
+use vstd::{launcher::Access, prelude::*};
+
+pub struct Grant {
+    pub access: Access,
+    pub path: String,
+}
 
 pub enum BaseNode {
     Cmd(CommandNode),
@@ -6,7 +11,7 @@ pub enum BaseNode {
 }
 
 pub enum CommandNode {
-    Run { exec: String, args: Vec<String> },
+    Run { exec: String, args: Vec<String>, grants: Vec<Grant> },
     ChangeDir { path: PathBuf },
     ClearScreen,
     GetMetadata { app: String },

@@ -6,7 +6,7 @@ use vespertine_abi::{
     HandleID, UserID,
 };
 use vsys::{
-    sys_change_owner, sys_change_permissions, sys_close, sys_create_file, sys_file_sync, sys_read, sys_seek, sys_stat, sys_write
+    sys_change_owner, sys_change_permissions, sys_close, sys_file_sync, sys_read, sys_seek, sys_stat, sys_write
 };
 
 use crate::auth::AuthClient;
@@ -70,13 +70,8 @@ impl File {
     pub fn create(path: &Path<'_>) -> Result<Self, Error> {
         let context = |error: Error| error.context(format_args!("cannot create file '{}'", path.as_str()));
 
-        let (parent_path, dir_name) = split_parent_name(path).map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE).map_err(context)?;
-
-        let res = sys_create_file(parent, dir_name).map(File::from_handle);
-        let _ = sys_close(parent);
-
-        res.map_err(|error| context(error.into()))
+        super::edit_path(path, vespertine_abi::PathEdit::CreateFile)
+            .map(|id| File::from_handle(HandleID(id))).map_err(context)
     }
 
     pub fn read_at(&self, buf: &mut [u8], offset: usize) -> Result<usize, Error> {

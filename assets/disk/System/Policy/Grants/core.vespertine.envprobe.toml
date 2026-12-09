@@ -1,9 +1,0 @@
-[application]
-id = "core.vespertine.envprobe"
-bundle = "envprobe"
-archetype = "mutable-coreutil"
-
-[grants]
-namespace-rights = ["execute"]
-cwd-rights = []
-capabilities = ["runtime-libc"]

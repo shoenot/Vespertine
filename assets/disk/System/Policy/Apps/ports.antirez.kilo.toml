@@ -1,0 +1,7 @@
+app = "ports.antirez.kilo"
+
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

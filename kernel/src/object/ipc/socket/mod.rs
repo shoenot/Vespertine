@@ -17,11 +17,7 @@ use vespertine_abi::op::{
     SocketOp,
 };
 use vespertine_abi::{
-    AccessRights,
-    HandleID,
-    Invocation,
-    Signal,
-    WaitOp,
+    AccessRights, HandleID, Invocation, Signal, WaitOp
 };
 
 use crate::executor::waiter::{
@@ -29,17 +25,16 @@ use crate::executor::waiter::{
     WaiterList,
     wake_all,
 };
+use crate::memory::pool::{PoolReservation, PoolState};
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::ipc::pipeline::PacketPipeEnd;
 use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
 };
-use crate::process::current_process;
 use crate::sync::Mutex;
 
 #[cfg(feature = "diagnostics")]
@@ -98,10 +93,12 @@ pub struct SocketBusInner {
 pub struct SocketBus {
     pub inner: Mutex<SocketBusInner>,
     pub is_closed: AtomicBool,
+    /// pays for this bus's ring buffer. released when the last endpoint drops. 
+    _charge: Option<PoolReservation>,
 }
 
 impl SocketBus {
-    pub fn new() -> Self {
+    pub fn new(charge: Option<PoolReservation>) -> Self {
         Self {
             inner: Mutex::new(SocketBusInner {
                 buffer: RingBuffer::new(),
@@ -112,6 +109,7 @@ impl SocketBus {
                 reader_closed: false,
             }),
             is_closed: AtomicBool::new(false),
+            _charge: charge,
         }
     }
 
@@ -342,15 +340,15 @@ impl Drop for SocketEndpoint {
 }
 
 impl SocketEndpoint {
-    pub fn new_pair() -> (Arc<SocketEndpoint>, Arc<SocketEndpoint>) {
-        let bus1 = Arc::new(SocketBus::new());
-        let bus2 = Arc::new(SocketBus::new());
+    /// pool pays for both buffers. None is only for kernel-internal pairs.
+    pub fn new_pair(pool: Option<&Arc<PoolState>>) -> Result<(Arc<Self>, Arc<Self>), InvocationError> {
+        let charge = || pool.map(|pool| pool.reserve(size_of::<SocketBus>())).transpose();
+        let bus1 = Arc::new(SocketBus::new(charge()?));
+        let bus2 = Arc::new(SocketBus::new(charge()?));
 
         let ep1 = Arc::new(SocketEndpoint { read_bus: bus1.clone(), write_bus: bus2.clone() });
-
         let ep2 = Arc::new(SocketEndpoint { read_bus: bus2, write_bus: bus1 });
-
-        (ep1, ep2)
+        Ok((ep1, ep2))
     }
 
     pub(crate) fn current_signals(&self) -> Signal {
@@ -428,51 +426,12 @@ impl SocketEndpoint {
     }
 }
 
-#[derive(Debug)]
-pub struct SocketFactory {}
-
-#[async_trait]
-impl KernelObject for SocketFactory {
-    fn type_name(&self) -> &'static str { "SocketFactory" }
-
-    async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
-        match invocation {
-            Invocation::Socket(SocketOp::Create) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-                let (ep1, ep2) = SocketEndpoint::new_pair();
-                let current_proc = current_process().ok_or(InvocationError::OutOfMemory)?;
-
-                let mut handles = current_proc.handles.write();
-                let h1 = handles.insert(ep1, AccessRights::all());
-                let h2 = handles.insert(ep2, AccessRights::all());
-
-                // Pack both handles into return value: low 32 = h1, high 32 = h2
-                Ok((h1.0 & 0xFFFFFFFF) | ((h2.0 & 0xFFFFFFFF) << 32))
-            },
-            Invocation::Socket(SocketOp::CreatePacketPipe) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-                let (source, sink) = PacketPipeEnd::new_pair()?;
-                let process = current_process()
-                    .ok_or(InvocationError::OutOfMemory)?;
-
-                let mut handles = process.handles.write();
-                let source = handles.insert(source, AccessRights::READ);
-                let sink = handles.insert(sink, AccessRights::READ | AccessRights::WRITE);
-                Ok((source.0 & 0xffff_ffff) | ((sink.0 & 0xffff_ffff) << 32))
-            },
-            _ => Err(InvocationError::UnsupportedOperation),
-        }
-    }
-}
-
 pub fn init_ipc_pipeline() -> (HandleID, HandleID) {
-    let (ep1, ep2) = SocketEndpoint::new_pair();
+    let (ep1, ep2) = SocketEndpoint::new_pair(None).expect("kernel socket pair");
     let current_proc = crate::process::current_process().expect("No current process during IPC init");
     let mut handles = current_proc.handles.write();
-    let h1 = handles.insert(ep1, AccessRights::all());
-    let h2 = handles.insert(ep2, AccessRights::all());
+    let h1 = handles.insert(ep1, AccessRights::READ | AccessRights::WRITE);
+    let h2 = handles.insert(ep2, AccessRights::READ | AccessRights::WRITE);
     (h1, h2)
 }
 

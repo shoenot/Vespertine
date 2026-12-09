@@ -9,22 +9,47 @@ use vsys::{SysError, sys_invoke, sys_publish_packet};
 
 use crate::get_init_pkg;
 
+#[derive(Clone, Copy)]
+pub enum Target {
+    Sink,
+    Report,
+}
+
 pub struct SinkWriter {
     buf: [u8; 1024],
     pos: usize,
+    target: Target,
 }
 
 impl SinkWriter {
-    pub const fn new() -> Self { Self { buf: [0u8; 1024], pos: 0 } }
+    pub const fn new() -> Self { Self::to(Target::Sink) }
+
+    /// writes to the report channel, or the sink if this process has none
+    pub const fn report() -> Self { Self::to(Target::Report) }
+
+    const fn to(target: Target) -> Self { Self { buf: [0u8; 1024], pos: 0, target } }
+
+    fn handle(&self) -> HandleID {
+        let pkg = get_init_pkg();
+        if pkg.is_null() {
+            return match self.target {
+                Target::Sink => HandleID(3),
+                Target::Report => HandleID(6),
+            };
+        }
+        let pkg = unsafe { &*pkg };
+        match self.target {
+            Target::Report if pkg.report_handle != HandleID::NONE => pkg.report_handle,
+            _ => pkg.sink_handle,
+        }
+    }
 
     fn flush(&mut self) {
         if self.pos == 0 {
             return;
         }
 
-        let pkg = get_init_pkg();
-        let handle = if pkg.is_null() { HandleID(3) } else { unsafe { (*pkg).sink_handle } };
-
+        let handle = self.handle();
         let buffer_ptr = self.buf.as_ptr() as usize;
         if sys_publish_packet(handle, KIND_BYTES, 0, 0, 0, buffer_ptr, self.pos) == Err(SysError::UnsupportedOperation) {
             let op = FileOp::Write { offset: 0, buffer_ptr, len: self.pos };
@@ -73,4 +98,19 @@ macro_rules! print {
 #[macro_export]
 macro_rules! println {
 ($($arg:tt)*) => { $crate::print!("{}\n", format_args!($($arg)*)) };
+}
+
+#[macro_export]
+macro_rules! eprint {
+($($arg:tt)*) => {
+    {
+        let mut writer = $crate::sink::SinkWriter::report();
+        let _ = core::fmt::write(&mut writer, core::format_args!($($arg)*));
+    }
+};
+}
+
+#[macro_export]
+macro_rules! eprintln {
+($($arg:tt)*) => { $crate::eprint!("{}\n", format_args!($($arg)*)) };
 }

@@ -3,7 +3,9 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vstd::hesper::Launcher;
+use vrt::thread::{self, JoinHandle};
+use vstd::fs::{File, Path, resolve_from};
+use vstd::launcher::{Designated, Launcher, MAX_DESIGNATED, Place, Program, Stdio, designate, grant};
 use vstd::socket::Socket;
 use vstd::{
     Error,
@@ -16,10 +18,9 @@ use crate::error::{
     pipeline_launch_error,
 };
 use crate::parser::ast::{
-    BaseNode,
-    CommandNode,
+    BaseNode, CommandNode, Grant,
 };
-use crate::render::render;
+use crate::render::{render, render_report};
 use crate::runtime::env::ShellContext;
 use crate::sys::ShellResult;
 use crate::terminal::{
@@ -31,21 +32,18 @@ use vespertine_abi::{AccessRights, BrokerOp, HandleID, Invocation};
 use vespertine_abi::tag::CAP_TERM_CONNECT;
 use vstd::{Read, Write, env};
 use vstd::portal::accept_handle;
-use vsys::sys_invoke;
 
 
 fn open_job_input() -> Result<(Socket, Socket), Error> {
     let connector = env::capability(CAP_TERM_CONNECT)
         .ok_or_else(|| Error::access_denied("terminal connector missing".into()))?;
 
-    let id = sys_invoke(
+    let id = vstd::portal::connect(
         connector.id,
-        &Invocation::Broker(BrokerOp::Request {
-            capability: CAP_TERM_CONNECT,
-            requested_rights: AccessRights::READ | AccessRights::WRITE,
-        }),
+        CAP_TERM_CONNECT,
+        AccessRights::READ | AccessRights::WRITE,
     )?;
-    let session = Socket::from_handle(HandleID(id));
+    let session = Socket::from_handle(id);
 
     let mut bytes = [0u8; 8];
     session.read_exact(&mut bytes)?;
@@ -65,12 +63,13 @@ fn release_job_input(session: Socket) -> Result<(), Error> {
 struct Stage {
     name: String,
     args: Vec<String>,
+    grants: Vec<Grant>,
 }
 
 type Child = (String, Arc<Process>);
 
-pub fn launch_command(name: &str, args: &[String], context: &ShellContext) -> ShellResult {
-    run(vec![Stage { name: name.into(), args: args.to_vec() }], context)
+pub fn launch_command(name: &str, args: &[String], grants: Vec<Grant>, context: &ShellContext) -> ShellResult {
+    run(vec![Stage { name: name.into(), args: args.to_vec(), grants }], context)
 }
 
 pub fn launch_base(base: BaseNode, context: &ShellContext) -> ShellResult {
@@ -83,8 +82,8 @@ pub fn launch_base(base: BaseNode, context: &ShellContext) -> ShellResult {
 
 fn collect_stages(node: BaseNode, stages: &mut Vec<Stage>) -> Result<(), Error> {
     match node {
-        BaseNode::Cmd(CommandNode::Run { exec, args }) => {
-            stages.push(Stage { name: exec, args });
+        BaseNode::Cmd(CommandNode::Run { exec, args, grants }) => {
+            stages.push(Stage { name: exec, args, grants });
             Ok(())
         },
         BaseNode::Pipe(left, right) => {
@@ -96,8 +95,17 @@ fn collect_stages(node: BaseNode, stages: &mut Vec<Stage>) -> Result<(), Error> 
 }
 
 fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket) -> ShellResult {
+    let mut reports = Vec::new();
+    let result = run_stages(stages, context, input, &mut reports);
+    for report in reports {
+        let _ = report.join();
+    }
+    result
+}
+
+fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, reports: &mut Vec<JoinHandle>) -> ShellResult {
     let mut children = Vec::new();
-    let final_input = match spawn_stages(stages, context, &mut children, input) {
+    let final_input = match spawn_stages(stages, context, &mut children, reports, input) {
         Ok(socket) => socket,
         Err(result) => {
             stop_children(&children);
@@ -135,27 +143,62 @@ fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
     result
 }
 
-fn spawn_stages(stages: Vec<Stage>, context: &ShellContext, children: &mut Vec<Child>, mut input: Socket) -> Result<Socket, ShellResult> {
+fn spawn_stages(
+    stages: Vec<Stage>, context: &ShellContext, children: &mut Vec<Child>, reports: &mut Vec<JoinHandle>, mut input: Socket,
+) -> Result<Socket, ShellResult> {
     let mut launcher = Launcher::connect().map_err(pipeline_launch_error)?;
 
-    let grants: Vec<_> = env::capabilities().iter().copied()
+    let capabilities: Vec<_> = env::capabilities().iter().copied()
         .filter(|grant| grant.capability != CAP_TERM_CONNECT)
         .collect();
 
-    for Stage { name, args } in stages {
+    for Stage { name, args, grants } in stages {
         let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
+        let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
 
+        // a command with a slash is a file, anything else is an app
+        let file = if name.contains('/') { Some(open_executable(&name, context)?) } else { None };
+        let program = match &file {
+            Some(file) => Program::File { name: file_name(&name), handle: file.handle() },
+            None => Program::App(&name),
+        };
+        let label = String::from(program.name());
+
+        let stdio = Stdio { source: input.handle(), sink: child_output.handle(), report: child_report.handle() };
+        let designated = designations(&name, &args, &grants, context)?;
         let process = launcher
-            .launch_with_capabilities(&name, &args, input.handle(), child_output.handle(), context.cwd_handle(), &grants)
+            .launch_with_capabilities(program, &args, stdio, Place::root(), context.cwd_place(), &designated, &capabilities)
             .map_err(|e| if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.clone()) } else { launch_error(&name, e) })?;
 
+        reports.push(watch_reports(label, report_input).map_err(|e| launch_error(&name, e))?);
         children.push((name, Arc::new(process)));
 
         drop(child_output);
+        drop(child_report);
         input = next_input;
     }
 
     Ok(input)
+}
+
+fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResult> {
+    if file_name(path).is_empty() {
+        return Err(ShellResult::NotFound(path.into()));
+    }
+    resolve_from(&Path::new(path), env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
+        .map(File::from_handle)
+        .map_err(|e| if e.kind == ErrorKind::NotFound { ShellResult::NotFound(path.into()) } else { launch_error(path, e) })
+}
+
+fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
+
+fn watch_reports(name: String, source: Socket) -> Result<JoinHandle, Error> {
+    thread::spawn(move || {
+        if let Err(e) = render_report(&name, source, &TerminalWriter) {
+            terminal_println!("dusk: cannot show messages from {name}: {e}");
+        }
+    })
+    .map_err(Error::from)
 }
 
 fn run_foreground(children: Vec<Child>, final_input: Socket) -> ShellResult {
@@ -195,4 +238,23 @@ fn stop_children(children: &[Child]) {
     for (_, process) in children {
         let _ = process.wait();
     }
+}
+
+fn designations(name: &str, args: &[String], grants: &[Grant], context: &ShellContext) -> Result<Vec<Designated>, ShellResult> {
+    let mut designated = Vec::with_capacity(grants.len());
+    for Grant { access, path } in grants {
+        let item = grant(path, *access, env::root(), context.cwd_handle())
+            .map_err(|e| launch_error(name, e.context(format_args!("cannot grant '{path}'"))))?;
+        designated.push(item);
+    }
+    if designated.len() > MAX_DESIGNATED {
+        return Err(launch_error(name, Error::invalid_argument("too many grants".into())));
+    }
+    let mut found: Vec<_> = designate(args, env::root(), context.cwd_handle())
+        .into_iter()
+        .filter(|found| !designated.iter().any(|granted| granted.path == found.path))
+        .collect();
+    found.truncate(MAX_DESIGNATED - designated.len());
+    designated.extend(found);
+    Ok(designated)
 }

@@ -15,7 +15,7 @@ use vespertine_abi::{
 };
 use vsys::sys_invoke;
 
-use crate::service::with_service;
+use crate::service::{resolve_path, with_service};
 
 fn read_snapshot(handle: HandleID) -> Result<SysInfoSnapshot, SysError> {
     let mut snapshot = SysInfoSnapshot::zeroed();
@@ -37,7 +37,13 @@ pub unsafe extern "C" fn vespertine_system_get_snapshot(out: *mut SysInfoSnapsho
     if out_size < size_of::<SysInfoSnapshot>() {
         return SysError::InvalidArgument as u32;
     };
-    let result = with_service("/System/Services/System", CAP_SYSINFO, AccessRights::READ, read_snapshot);
+    let rights = AccessRights::READ;
+    let result = with_service(
+        CAP_SYSINFO,
+        rights,
+        |package| resolve_path(package, "/Services/System", rights),
+        read_snapshot,
+    );
     match result {
         Ok(snapshot) => {
             unsafe { out.write(snapshot) };

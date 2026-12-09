@@ -1,0 +1,7 @@
+app = "ports.aligrudi.neatvi"
+
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

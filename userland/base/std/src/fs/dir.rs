@@ -1,4 +1,5 @@
 use core::fmt::Display;
+use alloc::vec;
 
 use vespertine_abi::{
     AccessRights,
@@ -12,14 +13,13 @@ use vpacket::packet::record::{
     decode_fields,
 };
 use vsys::{
-    sys_close, sys_create_dir, sys_invoke, sys_remove_dir, sys_stat, sys_unlink
+    sys_close, sys_invoke, sys_remove_dir, sys_stat, sys_unlink, sys_view_path
 };
 
 use crate::{Error, ErrorKind};
 use crate::fs::{
     Path,
     resolve,
-    split_parent_name,
 };
 use crate::packet::{
     CallResult,
@@ -134,21 +134,37 @@ impl Dir {
 
     pub fn list(&self) -> Result<ReadDir, Error> {
         let (read_end, write_end) = Socket::new_pair()?;
-
         let request_id = 1;
         let op = DirectoryOp::List { offset: 0, sink: write_end.handle(), request_id };
-
         sys_invoke(self.0, &Invocation::Directory(op)).map_err(Error::from)?;
-
         write_end.close();
-
         Ok(ReadDir { replies: ReplyReader::new(read_end, request_id), finished: false })
     }
 
+    pub fn export_tree(&self, rights: AccessRights, descendant_rights: AccessRights) -> Result<crate::volume::SubtreeGrant, Error> {
+        let op = DirectoryOp::ExportTree { rights, descendant_rights };
+        let id = sys_invoke(self.0, &Invocation::Directory(op))?;
+        Ok(crate::volume::SubtreeGrant(HandleID(id)))
+    }
+
+    pub fn open_beneath(
+        &self, path: &Path<'_>, rights: AccessRights, descendant_rights: AccessRights,
+    ) -> Result<HandleID, Error> {
+        path.validate().map_err(Error::from)?;
+        let op = DirectoryOp::OpenBeneath {
+            path_ptr: path.as_str().as_ptr() as usize,
+            path_len: path.as_str().len(),
+            rights, descendant_rights,
+        };
+        sys_invoke(self.0, &Invocation::Directory(op)).map(HandleID).map_err(Error::from)
+    }
+
     pub fn subdir(&self, name: &str) -> Result<Dir, Error> {
-        let op = DirectoryOp::Lookup { name: name.as_ptr() as usize, name_len: name.len() };
-        let handle = sys_invoke(self.0, &Invocation::Directory(op)).map_err(Error::from)?;
-        Ok(Dir::from_handle(HandleID(handle)))
+        if name.contains('/') || matches!(name, "." | "..") {
+            return Err(Error::invalid_argument("expected a child name".into()));
+        }
+        self.open_beneath(&Path::new(name), AccessRights::TRAVERSE, AccessRights::new())
+            .map(Self::from_handle)
     }
 
     pub fn lookup(&self, name: &str) -> Result<HandleID, Error> {
@@ -160,13 +176,8 @@ impl Dir {
     pub fn create_dir(path: &Path<'_>) -> Result<Self, Error> {
         let context = |error: Error| error.context(format_args!("cannot create directory '{}'", path.as_str()));
 
-        let (parent_path, dir_name) = split_parent_name(path).map_err(|error| context(error.into()))?;
-        let parent = resolve(&parent_path.as_path(), AccessRights::CREATE).map_err(context)?;
-
-        let res = sys_create_dir(parent, dir_name).map(Dir::from_handle);
-        let _ = sys_close(parent);
-
-        res.map_err(|error| context(error.into()))
+        super::edit_path(path, vespertine_abi::PathEdit::CreateDirectory)
+            .map(|id| Dir::from_handle(HandleID(id))).map_err(context)
     }
 
     pub fn remove(path: &Path<'_>) -> Result<(), Error> {
@@ -188,6 +199,13 @@ impl Dir {
 
     pub fn remove_child_dir(&self, name: &str) -> Result<(), Error> {
         sys_remove_dir(self.handle(), name).map_err(Error::from)
+    }
+
+    pub fn view_path(&self) -> Result<String, Error> {
+        let mut buffer = vec![0u8; 4096];
+        let len = sys_view_path(self.0, &mut buffer)?;
+        buffer.truncate(len);
+        String::from_utf8(buffer.into()).map_err(|_| Error::invalid_encoding("view path is not UTF-8".into()))
     }
 }
 

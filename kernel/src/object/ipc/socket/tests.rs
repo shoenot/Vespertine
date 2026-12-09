@@ -34,7 +34,7 @@ use crate::tests::support::counting_waker;
 fn poll<F: Future + Unpin>(future: &mut F, context: &mut Context<'_>) -> Poll<F::Output> { Pin::new(future).poll(context) }
 
 fn test_two_readers_are_woken() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let mut out1 = [0u8; 1];
     let mut out2 = [0u8; 1];
     let mut read1 = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, InvokeContext::kernel());
@@ -54,7 +54,7 @@ fn test_two_readers_are_woken() {
 }
 
 fn test_two_writers_are_woken() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     {
         let mut inner = writer.write_bus.inner.lock();
         inner.buffer.push_slice(&vec![1u8; BUFFER_SIZE - 1]);
@@ -79,7 +79,7 @@ fn test_two_writers_are_woken() {
 }
 
 fn test_dropped_reader_is_not_woken() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let mut out1 = [0u8; 1];
     let mut out2 = [0u8; 1];
     let mut dropped = SocketReadFuture::new(&reader, out1.as_mut_ptr() as usize, 1, InvokeContext::kernel());
@@ -97,7 +97,7 @@ fn test_dropped_reader_is_not_woken() {
 }
 
 fn test_endpoint_close_wakes_peer_waiters() {
-    let (closing, peer) = SocketEndpoint::new_pair();
+    let (closing, peer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let mut output = [0u8; 1];
     let mut read = SocketReadFuture::new(&peer, output.as_mut_ptr() as usize, 1, InvokeContext::kernel());
     let mut wait = ObjectWaitFuture::new(peer.as_ref(), Signal::PEER_CLOSED);
@@ -112,7 +112,7 @@ fn test_endpoint_close_wakes_peer_waiters() {
 }
 
 fn test_read_and_signal_waiters_coexist() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let mut output = [0u8; 1];
     let mut read = SocketReadFuture::new(&reader, output.as_mut_ptr() as usize, 1, InvokeContext::kernel());
     let mut wait = ObjectWaitFuture::new(reader.as_ref(), Signal::READABLE);
@@ -128,7 +128,7 @@ fn test_read_and_signal_waiters_coexist() {
 }
 
 fn test_shared_waiter_across_buses_wakes_once() {
-    let (endpoint, _) = SocketEndpoint::new_pair();
+    let (endpoint, _) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let waiter = AsyncWaiter::new();
     let (counter, waker) = counting_waker();
     endpoint.read_bus.inner.lock().readable_signal_waiters.register(&waiter, &waker);
@@ -140,7 +140,7 @@ fn test_shared_waiter_across_buses_wakes_once() {
 }
 
 fn test_readable_change_does_not_wake_blocked_writer() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let read_waiter = AsyncWaiter::new();
     let write_waiter = AsyncWaiter::new();
     let (read_counter, read_waker) = counting_waker();
@@ -156,7 +156,7 @@ fn test_readable_change_does_not_wake_blocked_writer() {
 }
 
 fn test_termination_only_wakes_its_own_socket_wait() {
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let stopped = TerminationToken::new();
     let live = TerminationToken::new();
     let readable = || Invocation::Wait(WaitOp::One(Signal::READABLE));

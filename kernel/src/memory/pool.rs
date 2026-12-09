@@ -32,7 +32,7 @@ impl PoolState {
         Ok(PoolReservation { pool: Arc::clone(self), bytes })
     }
 
-    fn release(&self, bytes: usize) {
+    pub fn release(&self, bytes: usize) {
         let previous = self.allocated.fetch_sub(bytes, Ordering::SeqCst);
         debug_assert!(previous >= bytes, "pool reservation accounting underflow");
 

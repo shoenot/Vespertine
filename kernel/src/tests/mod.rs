@@ -3,8 +3,6 @@
 
 mod file_cache;
 mod futex;
-#[cfg(feature = "host-diagnostics")]
-mod guest_smoke;
 mod memory;
 mod objects;
 mod scheduler;
@@ -12,8 +10,6 @@ mod shootdown;
 pub(crate) mod support;
 mod thread_lifetime;
 
-#[cfg(feature = "host-diagnostics")]
-pub(crate) use guest_smoke::run as run_guest_smoke;
 pub(crate) use shootdown::{
     run_ap as run_ap_shootdown,
     run_bsp as run_bsp_shootdown,
@@ -36,9 +32,12 @@ pub(crate) fn run_pre_vfs_tests() {
     crate::klogln!(Info, "Tests", "Pre-VFS diagnostics passed");
 }
 
-pub(crate) async fn run_post_vfs_tests() {
+pub(crate) async fn run_post_vfs_tests(pm: vespertine_abi::HandleID, volume: vespertine_abi::HandleID) {
     crate::klogln!(Info, "Tests", "Starting post-VFS diagnostics");
-    objects::run().await;
+    let disk = support::disk_view(pm, volume).await;
+    objects::run(disk).await;
+    crate::object::vfs::kernel_close(disk).expect("close the diagnostics disk view");
+    crate::object::namespace::resolver::tests::run().await;
     file_cache::run().await;
     crate::klogln!(Info, "Tests", "Post-VFS diagnostics passed");
 }

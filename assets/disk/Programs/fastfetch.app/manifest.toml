@@ -1,11 +1,12 @@
 [application]
 name = "fastfetch"
 id = "ports.fastfetch-cli.fastfetch"
-launch-adapter = "posix"
 
 [entrypoints.main]
 binary = "fastfetch"
 
-[permissions]
-filesystem = "mutable-exec"
-capabilities = ["runtime-libc"]
+[[bind]]
+service = "VRegistry"
+
+[[bind]]
+service = "System"

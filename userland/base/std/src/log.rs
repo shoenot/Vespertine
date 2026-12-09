@@ -22,7 +22,7 @@ use crate::{
 pub struct SystemLog(Mutex<ServiceSender>);
 
 pub const LOG_SERVICE: ServiceDescriptor =
-    ServiceDescriptor { path: "/System/Services/Log", capability: CAP_LOGGER, rights: AccessRights::WRITE };
+    ServiceDescriptor { path: "/Services/Log", capability: CAP_LOGGER, rights: AccessRights::WRITE };
 
 pub struct LogMessage<'a> {
     pub level: LogLevel,

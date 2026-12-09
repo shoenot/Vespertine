@@ -4,6 +4,3 @@ id = "ports.0xAether.cowsay"
 
 [entrypoints.main]
 binary = "cowsay"
-
-[permissions]
-capabilities = ["runtime-libc"]

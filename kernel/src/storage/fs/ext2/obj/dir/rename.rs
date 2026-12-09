@@ -259,11 +259,6 @@ impl Ext2Directory {
         }
 
         let dir = self.open_directory(inode_num, inode);
-        let covered: Arc<dyn KernelObject> = dir.clone();
-        let visible = crate::object::mount::follow_mount(covered.clone());
-        if !Arc::ptr_eq(&covered, &visible) {
-            return Err(InvocationError::UnsupportedOperation);
-        }
         Ok(dir)
     }
 
@@ -313,20 +308,20 @@ impl Ext2Directory {
         Err(Ext2Error::InvalidMetadata.into())
     }
 
-    pub(super) async fn rename_ext2_child(
+    pub(super) async fn rename_ext2_child_locked(
         &self,
         name: &str,
         destination: &Self,
         destination_name: &str,
         destination_rights: AccessRights,
+        directory_required: bool,
     ) -> Result<(), InvocationError> {
-        validate_child_name(name)?;
-        validate_child_name(destination_name)?;
+        Name::new(name)?;
+        Name::new(destination_name)?;
         if !Arc::ptr_eq(&self.fs, &destination.fs) {
             return Err(InvocationError::CrossDeviceLink);
         }
 
-        let _namespace = self.fs.namespace_lock.lock().await;
         let same_parent = self.inode_num == destination.inode_num;
         let mut source_parent = *self.inode_data.read();
         let mut destination_parent = *destination.inode_data.read();
@@ -339,6 +334,8 @@ impl Ext2Directory {
             .read_entry(&source_parent, name)
             .await?
             .ok_or(InvocationError::PathNotFound)?;
+        let source = self.open_rename_inode(source_entry.inode).await?;
+        if directory_required && !matches!(&source, RenameInode::Directory(_)) { return Err(InvocationError::NotDirectory); }
         let destination_entry = self.read_entry(&destination_parent, destination_name).await?;
 
         if destination_entry.as_ref().is_some_and(|(entry, _)| entry.inode == source_entry.inode) {
@@ -354,7 +351,7 @@ impl Ext2Directory {
             return Err(InvocationError::InvalidArgument);
         }
 
-        let source = self.open_rename_inode(source_entry.inode).await?;
+
         let replaced = match &destination_entry {
             Some((entry, _)) => Some(self.open_rename_inode(entry.inode).await?),
             None => None,
@@ -572,9 +569,6 @@ impl Ext2Directory {
             RenameInode::File(file) => *file.inode_data.write() = source_inode,
             RenameInode::Directory(dir) => {
                 *dir.inode_data.write() = source_inode;
-                if !same_parent {
-                    dir.moved_parent.store(destination.inode_num, Ordering::Release);
-                }
             },
         }
         match (&replaced, replaced_inode) {

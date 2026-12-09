@@ -6,8 +6,6 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use core::num::NonZeroU32;
 
-use vstd::Process;
-use vstd::auth::AuthClient;
 use vstd::launch_adapter::{
     ENVIRONMENT_RECORD,
     ENVIRONMENT_REQUEST,
@@ -34,6 +32,8 @@ struct PosixConfig {
     applications: BTreeMap<String, Variables>,
 }
 
+const CONFIG: &str = "/Config/posix-env.toml";
+
 fn read_config(path: &str) -> Result<PosixConfig, Error> {
     let file = match File::open(&Path::new(path)) {
         Ok(file) => file,
@@ -48,12 +48,7 @@ fn read_config(path: &str) -> Result<PosixConfig, Error> {
 }
 
 fn prepare_environment(app_id: &str) -> Result<Vec<(String, String)>, Error> {
-    let user = Process::info_from_handle(env::self_handle())?.user;
-    let account = AuthClient::connect()?.lookup_id(user)?;
-    let path = format!("{}/Config/posix-env.toml", account.user_root);
-
-    let mut config = read_config(&path).map_err(|e| e.context(format_args!("reading '{path}'")))?;
-
+    let mut config = read_config(CONFIG).map_err(|e| e.context(format_args!("reading '{CONFIG}'")))?;
     if let Some(overrides) = config.applications.remove(app_id) {
         config.defaults.extend(overrides);
     }

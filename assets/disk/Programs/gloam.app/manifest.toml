@@ -5,6 +5,11 @@ id = "os.vespertine.gloam"
 [entrypoints.main]
 binary = "gloam"
 
-[permissions]
-filesystem = "read-only"
-capabilities = [ "framebuffer" ]
+[[bind]]
+service = "Log"
+
+[[bind]]
+service = "Launcher"
+
+[[bind]]
+capability = "framebuffer"

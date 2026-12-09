@@ -6,6 +6,7 @@ use core::ffi::{
 };
 
 use vespertine_abi::{
+    AccessRights,
     CapabilityGrant,
     CapabilityID,
     HandleID,
@@ -43,6 +44,8 @@ pub fn sink() -> HandleID { pkg().sink_handle }
 
 pub fn source() -> HandleID { pkg().source_handle }
 
+pub fn report() -> HandleID { pkg().report_handle }
+
 pub fn root() -> HandleID { pkg().root_handle }
 
 pub fn cwd() -> HandleID { pkg().cwd_handle }
@@ -50,6 +53,16 @@ pub fn cwd() -> HandleID { pkg().cwd_handle }
 pub fn self_handle() -> HandleID { pkg().self_handle }
 
 pub fn capabilities() -> &'static [CapabilityGrant] { pkg().capabilities() }
+
+pub fn memory_pool() -> HandleID { pkg().memory_pool_handle }
+
+pub fn root_rights() -> AccessRights { pkg().root_rights }
+
+pub fn root_descendant_rights() -> AccessRights { pkg().root_descendant_rights }
+
+pub fn cwd_rights() -> AccessRights { pkg().cwd_rights }
+
+pub fn cwd_descendant_rights() -> AccessRights { pkg().cwd_descendant_rights }
 
 pub fn capability(capability: CapabilityID) -> Option<CapabilityGrant> {
     capabilities().iter().copied().find(|g| g.capability == capability)

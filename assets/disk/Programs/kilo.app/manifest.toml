@@ -5,6 +5,8 @@ id = "ports.antirez.kilo"
 [entrypoints.main]
 binary = "kilo"
 
-[permissions]
-filesystem = "mutable"
-capabilities = ["term-control", "runtime-libc"]
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

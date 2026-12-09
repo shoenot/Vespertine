@@ -1,0 +1,49 @@
+use alloc::sync::Arc;
+use vespertine_abi::{HandleID, LocalOp};
+
+use crate::{executor::async_sleep::sleep_async_ns, object::{InvocationResult, event::Event, invoke::{InvocationError, InvokeContext}, ipc::{pipeline::PacketPipeEnd, portal::Portal, socket::SocketEndpoint}}, process::current_process, time::{get_realtime, get_uptime_ns}};
+
+use vespertine_abi::AccessRights as R;
+
+fn pack(low: HandleID, high: HandleID) -> usize { (low.0 & 0xffff_ffff) | ((high.0 & 0xffff_ffff) << 32) }
+
+pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+    match op {
+        LocalOp::CreateSocketPair => {
+            let (a, b) = SocketEndpoint::new_pair(Some(process.default_pool.state()))?;
+            let mut handles = process.handles.write();
+            Ok(pack(handles.insert(a, R::READ | R::WRITE), handles.insert(b, R::READ | R::WRITE)))
+        },
+        LocalOp::CreatePacketPipe => {
+            let (source, sink) = PacketPipeEnd::new_pair()?;
+            let mut handles = process.handles.write();
+            Ok(pack(handles.insert(source, R::READ), handles.insert(sink, R::READ | R::WRITE)))
+        },
+        LocalOp::CreatePortal { capability, max_rights } => {
+            let (portal, accept) = Portal::create(process, capability, max_rights)?;
+            let mut handles = process.handles.write();
+            Ok(pack(handles.insert(portal, R::READ), handles.insert(accept, R::READ)))
+        },
+        LocalOp::CreateEvent => {
+            let event = Event::new(process.default_pool.state())?;
+            Ok(process.handles.write().insert(Arc::new(event), R::READ | R::MUTATE).0)
+        },
+        LocalOp::GetMonotonicTime => Ok(get_uptime_ns() as usize),
+        LocalOp::GetRealTime { s_ptr, ns_ptr } => {
+            let (s, ns) = get_realtime();
+            unsafe {
+                ctx.write_buffer(s_ptr, &s.to_le_bytes())?;
+                ctx.write_buffer(ns_ptr, &ns.to_le_bytes())?;
+            }
+            Ok(0)
+        },
+        LocalOp::Sleep { ns } => {
+            ctx.wait(async move {
+                sleep_async_ns(ns).await;
+                Ok(())
+            }).await?;
+            Ok(0)
+        },
+    }
+}

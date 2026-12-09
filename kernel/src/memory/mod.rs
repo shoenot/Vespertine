@@ -46,7 +46,9 @@ use crate::cpu::{
     MAX_CORES,
     current_core_mut,
 };
+use crate::executor::syscall_bridge::block_on;
 use crate::klogln;
+use crate::memory::vmm::FaultStep;
 use crate::process::current_process;
 use crate::sync::IrqTicketLock;
 
@@ -99,12 +101,56 @@ pub static GLOBAL_PMM: IrqTicketLock<Allocator> = IrqTicketLock::new(Allocator::
 pub static ALLOCATOR: PCAllocator = PCAllocator {};
 pub static PAGER: IrqTicketLock<Pager> = IrqTicketLock::new(Pager::new(PhysAddr(0)));
 
-pub fn handle_page_fault(addr: usize, error_code: usize) -> Result<(), FaultError> {
-    if let Some(proc) = current_process() {
-        proc.vmm.read().as_ref().ok_or(FaultError::InvalidAddress)?.handle_page_fault(addr, error_code)
-    } else {
-        Err(FaultError::InvalidAddress)
+/// resolve a fault, sleeping for i/o when `can_sleep` and no no-sleep copy is running
+/// the vmm lock is released while sleeping, and the fault starts over afterward
+pub fn handle_page_fault(addr: usize, error_code: usize, can_sleep: bool) -> Result<(), FaultError> {
+    let proc = current_process().ok_or(FaultError::InvalidAddress)?;
+    let (write, fetch, user) = (error_code & 0x2 != 0, error_code & 0x10 != 0, error_code & 0x4 != 0);
+    loop {
+        let step = proc.vmm.read().as_ref().ok_or(FaultError::InvalidAddress)?.fault(addr, write, fetch, user)?;
+        let FaultStep::Wait(fill) = step else { return Ok(()) };
+        if !can_sleep || fault_sleep_forbidden() {
+            return Err(FaultError::WouldBlock);
+        }
+        block_on(fill.wait()).map_err(|_| FaultError::Io)?;
     }
+}
+
+/// fault a user range in ahead of a copy that runs under a lock the fill path needs
+/// best effort: stops at the first page that won't map, and the copy reports that
+pub async fn fault_in_user(addr: usize, len: usize, write: bool) {
+    let (Some(proc), Some(end)) = (current_process(), addr.checked_add(len)) else { return };
+    let mut page = addr & !(PAGE_SIZE_4K - 1);
+    while page < end {
+        let step = match proc.vmm.read().as_ref() {
+            Some(vmm) => vmm.fault(page, write, false, true),
+            None => return,
+        };
+        match step {
+            Ok(FaultStep::Done) => page += PAGE_SIZE_4K,
+            Ok(FaultStep::Wait(fill)) => {
+                if fill.wait().await.is_err() {
+                    return;
+                }
+            },
+            Err(_) => return,
+        }
+    }
+}
+
+/// run a user copy that must not sleep on a fault, because the caller holds a lock
+/// that reading the page in would need. a fault that needs I/O fails the copy instead
+pub fn without_fault_sleep<T>(copy: impl FnOnce() -> T) -> T {
+    let thread = unsafe { &*current_core_mut().scheduler.get_current_thread() };
+    thread.fault_nosleep.fetch_add(1, Ordering::Relaxed);
+    let result = copy();
+    thread.fault_nosleep.fetch_sub(1, Ordering::Relaxed);
+    result
+}
+
+fn fault_sleep_forbidden() -> bool {
+    let thread = current_core_mut().scheduler.get_current_thread();
+    !thread.is_null() && unsafe { (*thread).fault_nosleep.load(Ordering::Relaxed) } != 0
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +158,8 @@ pub enum FaultError {
     InvalidAddress,
     AccessDenied,
     OutOfMemory,
+    WouldBlock,
+    Io,
 }
 
 #[derive(Debug)]

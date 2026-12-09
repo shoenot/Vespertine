@@ -1,7 +1,5 @@
-use core::ptr::{
-    self,
-    copy_nonoverlapping,
-};
+use alloc::vec::Vec;
+use core::ptr::copy_nonoverlapping;
 
 use vespertine_abi::{
     AT_VESPERTINE_INITPKG,
@@ -15,6 +13,8 @@ use crate::object::invoke::InvocationError;
 
 const AUX_ENTRY_COUNT: usize = 8;
 
+const USABLE_STACK: usize = 8 * 1024 * 1024; // 8mb stack
+
 pub struct ProcessEnvironment;
 
 #[repr(C)]
@@ -23,83 +23,115 @@ struct AuxEntry {
     a_val: usize,
 }
 
+struct Layout {
+    pkg: usize,
+    capabilities: usize,
+    strings: usize,
+    size: usize,
+}
+
+const fn align16(offset: usize) -> usize { (offset + 15) & !15 }
+
+impl Layout {
+    // from the bottom: argc, argv pointers, NULL, envp pointers, NULL, auxv, then the init
+    // package, the grants, and the strings. The stack pointer starts at offset 0.
+    fn new(capabilities_size: usize, strings_size: usize, argc: usize, envc: usize) -> Self {
+        let sysv_size = (1 + (argc + 1) + (envc + 1)) * size_of::<usize>() + AUX_ENTRY_COUNT * size_of::<AuxEntry>();
+        let pkg = align16(sysv_size);
+        let capabilities = align16(pkg + size_of::<ProcessInitPackage>());
+        let strings = align16(capabilities + capabilities_size);
+        Self { pkg, capabilities, strings, size: align16(strings + strings_size) }
+    }
+}
+
+fn count_strings(buffer: &[u8]) -> usize { buffer.iter().filter(|&&byte| byte == 0).count() }
+
+fn put(payload: &mut [u8], at: usize, bytes: &[u8]) { payload[at..at + bytes.len()].copy_from_slice(bytes); }
+
+fn put_word(payload: &mut [u8], at: usize, word: usize) { put(payload, at, &word.to_ne_bytes()); }
+
+fn bytes_of<T>(values: &[T]) -> &[u8] {
+    unsafe { core::slice::from_raw_parts(values.as_ptr().cast::<u8>(), core::mem::size_of_val(values)) }
+}
+
 impl ProcessEnvironment {
+    pub fn stack_size(capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize, env_buffer: &[u8]) -> usize {
+        let layout =
+            Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), argc, count_strings(env_buffer));
+        layout.size.next_multiple_of(PAGE_SIZE_4K) + USABLE_STACK
+    }
+
     pub fn inject(
         stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
         env_buffer: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize, phnum: usize, base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
-        let envc = env_buffer.iter().filter(|&&byte| byte == 0).count();
-        let strings_size = args_buffer.len() + env_buffer.len();
-        let initpkg_size = size_of::<ProcessInitPackage>();
-        let capabilities_size = core::mem::size_of_val(capabilities);
-
-        // argc, argv pointers, NULL, envp pointers, NULL, auxv
-        let sysv_words = 1 + (argc + 1) + (envc + 1);
-        let sysv_size = sysv_words * size_of::<usize>() + AUX_ENTRY_COUNT * size_of::<AuxEntry>();
-
-        // reserve padding for the three aligned sections after the stack header
-        let payload_size = sysv_size + 16 + initpkg_size + 16 + capabilities_size + 16 + strings_size;
-        if payload_size > PAGE_SIZE_4K {
+        let envc = count_strings(env_buffer);
+        let layout = Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), argc, envc);
+        if layout.size > stack_size {
             return Err(InvocationError::OutOfMemory);
         }
 
-        let sysv_offset = (PAGE_SIZE_4K - payload_size) & !0xF;
-        let pkg_offset = (sysv_offset + sysv_size + 15) & !0xF;
-        let capabilities_offset = (pkg_offset + initpkg_size + 15) & !0xF;
-        let strings_offset = (capabilities_offset + capabilities_size + 15) & !0xF;
+        // stack_size is a whole number of pages and layout.size a multiple of 16,
+        // so the payload starts 16-byte aligned, as the SysV ABI wants
+        let base = stack_size - layout.size;
+        let base_vaddr = stack_vaddr + base;
 
-        let top_page_offset = stack_size - PAGE_SIZE_4K;
-        let frame = stack_vmo.get_page(top_page_offset).map_err(|_| InvocationError::OutOfMemory)?;
-        let direct_map_addr = frame.virt();
+        let mut payload = Vec::new();
+        payload.try_reserve_exact(layout.size).map_err(|_| InvocationError::OutOfMemory)?;
+        payload.resize(layout.size, 0);
 
-        let strings_ptr = (direct_map_addr + strings_offset) as *mut u8;
-        let capabilities_ptr = (direct_map_addr + capabilities_offset) as *mut CapabilityGrant;
-        let pkg_ptr = (direct_map_addr + pkg_offset) as *mut ProcessInitPackage;
-        let mut sysv_ptr = (direct_map_addr + sysv_offset) as *mut usize;
+        put(&mut payload, layout.strings, args_buffer);
+        put(&mut payload, layout.strings + args_buffer.len(), env_buffer);
+        put(&mut payload, layout.capabilities, bytes_of(capabilities));
 
-        let page_vaddr = stack_vaddr + top_page_offset;
-        let sysv_vaddr = page_vaddr + sysv_offset;
-        let pkg_vaddr = page_vaddr + pkg_offset;
-        let capabilities_vaddr = page_vaddr + capabilities_offset;
-        let strings_vaddr = page_vaddr + strings_offset;
-
-        unsafe {
-            copy_nonoverlapping(args_buffer.as_ptr(), strings_ptr, args_buffer.len());
-            copy_nonoverlapping(env_buffer.as_ptr(), strings_ptr.add(args_buffer.len()), env_buffer.len());
-            copy_nonoverlapping(capabilities.as_ptr(), capabilities_ptr, capabilities.len());
-
-            ptr::write(sysv_ptr, argc);
-            sysv_ptr = sysv_ptr.add(1);
-
-            // the two pointer arrays refer to adjacent string blocks
-            let mut string_vaddr = strings_vaddr;
-            for buffer in [args_buffer, env_buffer] {
-                for entry in buffer.split_inclusive(|&byte| byte == 0) {
-                    ptr::write(sysv_ptr, string_vaddr);
-                    sysv_ptr = sysv_ptr.add(1);
-                    string_vaddr += entry.len();
-                }
-
-                ptr::write(sysv_ptr, 0);
-                sysv_ptr = sysv_ptr.add(1);
+        let mut at = 0;
+        let mut word = |payload: &mut [u8], value: usize| {
+            put_word(payload, at, value);
+            at += size_of::<usize>();
+        };
+        word(&mut payload, argc);
+        // the two pointer arrays refer to adjacent string blocks
+        let mut string_vaddr = base_vaddr + layout.strings;
+        for buffer in [args_buffer, env_buffer] {
+            for entry in buffer.split_inclusive(|&byte| byte == 0) {
+                word(&mut payload, string_vaddr);
+                string_vaddr += entry.len();
             }
-
-            let aux_ptr = sysv_ptr as *mut AuxEntry;
-            ptr::write(aux_ptr.add(0), AuxEntry { a_type: 3, a_val: phdr_addr }); // AT_PHDR
-            ptr::write(aux_ptr.add(1), AuxEntry { a_type: 4, a_val: 56 }); // AT_PHENT
-            ptr::write(aux_ptr.add(2), AuxEntry { a_type: 5, a_val: phnum }); // AT_PHNUM
-            ptr::write(aux_ptr.add(3), AuxEntry { a_type: 6, a_val: PAGE_SIZE_4K }); // AT_PAGESZ
-            ptr::write(aux_ptr.add(4), AuxEntry { a_type: 7, a_val: base_addr }); // AT_BASE
-            ptr::write(aux_ptr.add(5), AuxEntry { a_type: 9, a_val: entry_point }); // AT_ENTRY
-            ptr::write(aux_ptr.add(6), AuxEntry { a_type: AT_VESPERTINE_INITPKG, a_val: pkg_vaddr });
-            ptr::write(aux_ptr.add(7), AuxEntry { a_type: 0, a_val: 0 }); // AT_NULL
-
-            initpkg.capabilities_ptr = capabilities_vaddr as *const CapabilityGrant;
-            initpkg.argc = argc;
-            initpkg.argv = (sysv_vaddr + size_of::<usize>()) as *const *const u8;
-            ptr::write(pkg_ptr, initpkg);
+            word(&mut payload, 0);
         }
 
-        Ok((pkg_vaddr, sysv_vaddr))
+        let pkg_vaddr = base_vaddr + layout.pkg;
+        let auxv = [
+            (3, phdr_addr),   // AT_PHDR
+            (4, 56),          // AT_PHENT
+            (5, phnum),       // AT_PHNUM
+            (6, PAGE_SIZE_4K), // AT_PAGESZ
+            (7, base_addr),   // AT_BASE
+            (9, entry_point), // AT_ENTRY
+            (AT_VESPERTINE_INITPKG, pkg_vaddr),
+            (0, 0),           // AT_NULL
+        ];
+        for (a_type, a_val) in auxv {
+            word(&mut payload, a_type);
+            word(&mut payload, a_val);
+        }
+
+        initpkg.capabilities_ptr = (base_vaddr + layout.capabilities) as *const CapabilityGrant;
+        initpkg.argc = argc;
+        initpkg.argv = (base_vaddr + size_of::<usize>()) as *const *const u8;
+        initpkg.envp = (base_vaddr + size_of::<usize>() * (argc + 2)) as *const *const u8;
+        put(&mut payload, layout.pkg, bytes_of(core::slice::from_ref(&initpkg)));
+
+        let mut done = 0;
+        while done < payload.len() {
+            let offset = base + done;
+            let in_page = offset % PAGE_SIZE_4K;
+            let frame = stack_vmo.get_page(offset - in_page).map_err(|_| InvocationError::OutOfMemory)?;
+            let len = (PAGE_SIZE_4K - in_page).min(payload.len() - done);
+            unsafe { copy_nonoverlapping(payload.as_ptr().add(done), (frame.virt() + in_page) as *mut u8, len) };
+            done += len;
+        }
+
+        Ok((pkg_vaddr, base_vaddr))
     }
 }

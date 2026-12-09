@@ -5,7 +5,19 @@ id = "os.vespertine.dusk"
 [entrypoints.main]
 binary = "dusk"
 
-[permissions]
-namespace-rights = ["execute", "mutate"]
-filesystem = "full"
-capabilities = ["term-connect", "term-control"]
+[[bind]]
+system = true
+rights = ["traverse", "list", "read", "execute"]
+
+[[bind]]
+account = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
+
+[[accept]]
+capability = "term-connect"
+
+[[accept]]
+capability = "term-control"
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

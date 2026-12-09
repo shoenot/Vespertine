@@ -6,14 +6,15 @@ use alloc::vec::Vec;
 use serde::Deserialize;
 
 use crate::ConfigError;
+use crate::policy::Grants;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppManifest {
     pub application: AppMetadata,
     pub entrypoints: BTreeMap<String, EntrypointMetadata>,
 
-    #[serde(default)]
-    pub permissions: PermissionMetadata,
+    #[serde(flatten)]
+    pub grants: Grants,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -23,9 +24,6 @@ pub struct AppMetadata {
 
     #[serde(default)]
     pub version: Option<String>,
-
-    #[serde(default, rename = "launch-adapter")]
-    pub launch_adapter: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -33,22 +31,7 @@ pub struct EntrypointMetadata {
     pub binary: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct PermissionMetadata {
-    #[serde(default = "default_filesystem_access")]
-    pub filesystem: String,
-
-    #[serde(default)]
-    pub capabilities: Vec<String>,
-}
-
-impl Default for PermissionMetadata {
-    fn default() -> Self { Self { filesystem: default_filesystem_access(), capabilities: Vec::new() } }
-}
-
-fn default_filesystem_access() -> String { String::from("read-only") }
-
-fn validate_component(value: &str, desc: &str) -> Result<(), ConfigError> {
+pub fn validate_component(value: &str, desc: &str) -> Result<(), ConfigError> {
     if value.is_empty() || value == "." || value == ".." || value.contains('/') || value.as_bytes().contains(&0) {
         return Err(ConfigError::invalid(format!("invalid {}", desc)));
     }

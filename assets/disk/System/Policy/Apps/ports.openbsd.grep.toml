@@ -1,0 +1,4 @@
+app = "ports.openbsd.grep"
+
+[arguments]
+rights = ["read", "traverse", "list"]

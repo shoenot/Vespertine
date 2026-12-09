@@ -117,7 +117,11 @@ pub enum InvocationError {
     DirectoryNotEmpty,
     NotDirectory,
     CrossDeviceLink,
+    TypeMismatch,
+    StalePrecondition,
+    TextBusy,
 }
+
 impl fmt::Display for InvocationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -144,6 +148,9 @@ impl fmt::Display for InvocationError {
             Self::DirectoryNotEmpty => write!(f, "INVOCATION ERROR: Directory is not empty."),
             Self::NotDirectory => write!(f, "INVOCATION ERROR: Object is not a directory."),
             Self::CrossDeviceLink => write!(f, "INVOCATION ERROR: Operation crosses filesystem boundaries."),
+            Self::TypeMismatch => write!(f, "INVOCATION ERROR: Type mismatch."),
+            Self::StalePrecondition => write!(f, "INVOCATION ERROR: Filesystem mutation precondition changed."),
+            Self::TextBusy => write!(f, "INVOCATION ERROR: File is being executed."),
         }
     }
 }

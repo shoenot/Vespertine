@@ -5,6 +5,19 @@ id = "core.vespertine.ctest"
 [entrypoints.main]
 binary = "ctest"
 
-[permissions]
-filesystem = "mutable"
-capabilities = ["runtime-libc"]
+[[bind]]
+service = "VRegistry"
+
+[arguments]
+rights = ["read", "write", "create"]
+
+[[bind]]
+capability = "spawn"
+
+[[bind]]
+tree = "/Programs/ctest.app"
+rights = ["traverse", "list", "read", "execute"]
+
+[[bind]]
+home = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "execute", "mutate"]

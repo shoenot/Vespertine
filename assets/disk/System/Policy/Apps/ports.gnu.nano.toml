@@ -1,0 +1,11 @@
+app = "ports.gnu.nano"
+
+[[bind]]
+tree = "/System/POSIX/share/terminfo"
+rights = ["traverse", "list", "read"]
+
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]

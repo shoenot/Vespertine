@@ -8,9 +8,6 @@ name = "vtest"
 test = false
 bench = false
 
-[features]
-host-diagnostics = []
-
 [dependencies]
 vrt = { workspace = true }
 vespertine-abi = { workspace = true }

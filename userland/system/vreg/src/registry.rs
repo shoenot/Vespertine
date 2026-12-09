@@ -36,6 +36,8 @@ pub struct RegisteredApplication {
 pub struct AppRegistry {
     apps: BTreeMap<String, RegisteredApplication>,
     aliases: BTreeMap<String, (String, String)>,
+    /// applications left out of this load, and why. one broken bundle doesn't take the rest down
+    pub skipped: Vec<(String, Error)>,
 }
 
 const REGISTRY_INDEX: &str = "/System/Registry/index.toml";
@@ -133,50 +135,56 @@ impl AppRegistry {
             return Err(Error::invalid_argument("unsupported app registry index version".into()));
         }
 
-        let mut apps = BTreeMap::new();
-        let mut aliases = BTreeMap::new();
+        let mut registry = Self { apps: BTreeMap::new(), aliases: BTreeMap::new(), skipped: Vec::new() };
 
+        // the index itself is fatal, a single application never is
         for app_id in index.applications {
-            validate_app_id(&app_id)?;
-
-            if apps.contains_key(&app_id) {
-                return Err(Error::invalid_argument(format!("duplicate app ID {}", app_id).into()));
-            }
-
-            let path = format!("{}/{}.toml", REGISTRY_PATH, app_id);
-            let text = read_text(&path)?;
-            let file = parse_registry_file(&text, &path).map_err(config_error)?;
-
-            if file.version != 1 {
-                return Err(Error::invalid_argument(format!("unsupported app registry version in {}", path).into()));
-            }
-
-            if file.application.len() != 1 {
-                return Err(Error::invalid_argument(format!("registry file {} must contain exactly one application", path).into()));
-            }
-
-            for app in file.application {
-                if app.id != app_id {
-                    return Err(Error::invalid_argument(
-                        format!("registry file {} contains app ID {}, expected {}", path, app.id, app_id).into(),
-                    ));
-                }
-
-                validate_record(&path, &app)?;
-
-                for (alias, entrypoint) in &app.aliases {
-                    if aliases.contains_key(alias) || apps.contains_key(alias) {
-                        return Err(Error::invalid_argument(format!("duplicate application name or alias {}", alias).into()));
-                    }
-
-                    aliases.insert(alias.clone(), (app.id.clone(), entrypoint.clone()));
-                }
-
-                apps.insert(app.id.clone(), RegisteredApplication { record: app, installation: file.installation.clone() });
+            if let Err(error) = registry.load_application(&app_id) {
+                registry.skipped.push((app_id, error));
             }
         }
 
-        Ok(Self { apps, aliases })
+        Ok(registry)
+    }
+
+    /// load and register one application, leaving the registry untouched if anything is wrong with it
+    fn load_application(&mut self, app_id: &str) -> Result<(), Error> {
+        validate_app_id(app_id)?;
+
+        if self.apps.contains_key(app_id) {
+            return Err(Error::invalid_argument(format!("duplicate app ID {}", app_id).into()));
+        }
+
+        let path = format!("{}/{}.toml", REGISTRY_PATH, app_id);
+        let text = read_text(&path)?;
+        let file = parse_registry_file(&text, &path).map_err(config_error)?;
+
+        if file.version != 1 {
+            return Err(Error::invalid_argument(format!("unsupported app registry version in {}", path).into()));
+        }
+
+        let [app] = <[ApplicationRecord; 1]>::try_from(file.application).map_err(|_| {
+            Error::invalid_argument(format!("registry file {} must contain exactly one application", path).into())
+        })?;
+
+        if app.id != app_id {
+            return Err(Error::invalid_argument(format!("registry file {} contains app ID {}, expected {}", path, app.id, app_id).into()));
+        }
+
+        validate_record(&path, &app)?;
+
+        // check every alias before inserting any, so a clash leaves nothing half-registered
+        for alias in app.aliases.keys() {
+            if self.aliases.contains_key(alias) || self.apps.contains_key(alias) {
+                return Err(Error::invalid_argument(format!("duplicate application name or alias {}", alias).into()));
+            }
+        }
+
+        for (alias, entrypoint) in &app.aliases {
+            self.aliases.insert(alias.clone(), (app.id.clone(), entrypoint.clone()));
+        }
+        self.apps.insert(app.id.clone(), RegisteredApplication { record: app, installation: file.installation });
+        Ok(())
     }
 
     pub fn resolve_alias(&self, alias: &str) -> Result<LaunchTarget, Error> {
@@ -227,7 +235,11 @@ impl AppRegistry {
                 entrypoint: app.record.default_entrypoint.clone(),
             };
 
-            entries.push(self.resolve_target_metadata(target)?);
+            // a bundle that broke since load shouldn't hide every other application
+            match self.resolve_target_metadata(target) {
+                Ok(entry) => entries.push(entry),
+                Err(_) => continue,
+            }
         }
 
         Ok(entries)

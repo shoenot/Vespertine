@@ -62,7 +62,7 @@ pub const ACCOUNT_RECORD: RecordDescriptor = RecordDescriptor {
 };
 
 pub const AUTH_SERVICE: ServiceDescriptor = ServiceDescriptor {
-    path: "/System/Services/Auth",
+    path: "/Services/Auth",
     capability: CAP_AUTH_CONNECT,
     rights: AccessRights::READ.union(AccessRights::WRITE),
 };
@@ -151,6 +151,10 @@ pub struct AuthClient {
 
 impl AuthClient {
     pub fn connect() -> Result<Self, Error> { Ok(Self { session: ServiceClient::connect(AUTH_SERVICE)? }) }
+
+    pub fn connect_from(root: vespertine_abi::HandleID, cwd: vespertine_abi::HandleID) -> Result<Self, Error> {
+        Ok(Self { session: ServiceClient::connect_from(AUTH_SERVICE, root, cwd)? })
+    }
 
     pub fn default_user(&mut self) -> Result<AccountInfo, Error> { self.account(AUTH_DEFAULT_USER_REQUEST, None) }
 

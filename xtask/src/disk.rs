@@ -115,3 +115,65 @@ pub fn ensure_disk_layout(disk_img: &Path) -> Result<(), String> {
 
     verify_disk_layout(disk_img)
 }
+
+/// carry /Users from the existing image into `stage`, so a rebuild keeps what the VM wrote.
+/// assets/disk supplies the defaults and anything the VM has wins over them. the VM must not be
+/// running: two writers on one ext2 image corrupt it. delete the image to start from assets/disk
+pub fn preserve_users(disk_img: &Path, stage: &Path) -> Result<(), String> {
+    if !disk_img.exists() {
+        return Ok(());
+    }
+    verify_disk_layout(disk_img)?;
+
+    let previous = disk_img.with_extension("previous.img");
+    let extracted = disk_img.with_extension("users");
+    let result = extract_users(disk_img, &previous, &extracted, stage);
+    let _ = fs::remove_file(&previous);
+    let _ = remove_dir(&extracted);
+    result
+}
+
+fn extract_users(disk_img: &Path, previous: &Path, extracted: &Path, stage: &Path) -> Result<(), String> {
+    let mut dd = Command::new("dd");
+    dd.arg(format!("if={}", disk_img.display()))
+        .arg(format!("of={}", previous.display()))
+        .args(["bs=512", &format!("skip={PART_START}"), &format!("count={PART_SECTORS}"), "status=none"]);
+    run_cmd(dd, "copying the existing ext2 partition")?;
+
+    // a VM killed mid-write can leave the filesystem inconsistent. repair what's safe to repair
+    // on the copy, and refuse to rebuild over data e2fsck can't vouch for
+    println!("[INFO] checking the existing ext2 partition");
+    let status = Command::new("e2fsck")
+        .args(["-p", "-f"])
+        .arg(previous)
+        .status()
+        .map_err(|e| format!("failed to execute e2fsck: {e}"))?;
+    // 0 is clean, 1 and 2 mean errors were corrected
+    if !matches!(status.code(), Some(0..=2)) {
+        return Err(format!(
+            "e2fsck could not repair {} ({status}); refusing to rebuild over its /Users. \
+             recover files with debugfs, or delete the image to start from assets/disk",
+            disk_img.display()
+        ));
+    }
+
+    remove_dir(extracted)?;
+    create_dir(extracted)?;
+    // fakeroot lets debugfs restore owners without root. the rebuild sets owners anyway
+    let mut rdump = Command::new("fakeroot");
+    rdump.args(["debugfs", "-R"]).arg(format!("rdump /Users \"{}\"", extracted.display())).arg(previous);
+    run_cmd(rdump, "extracting /Users from the existing image")?;
+
+    // debugfs exits 0 even when it fails, and every image xtask builds has /Users
+    let users = extracted.join("Users");
+    if !users.is_dir() {
+        return Err(format!(
+            "could not extract /Users from {}; refusing to rebuild over it. \
+             delete the image to start from assets/disk",
+            disk_img.display()
+        ));
+    }
+    let mut cp = Command::new("cp");
+    cp.args(["-a", "--remove-destination"]).arg(format!("{}/.", users.display())).arg(stage.join("Users"));
+    run_cmd(cp, "merging the existing /Users over assets/disk")
+}

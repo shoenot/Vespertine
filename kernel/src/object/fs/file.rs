@@ -128,6 +128,24 @@ impl KernelObject for FileObj {
     }
 
     fn type_name(&self) -> &'static str { "File" }
+
+    async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
+        let page = PAGE_SIZE_4K;
+        if offset % page != 0 || offset.checked_add(bytes).is_none_or(|end| end > self.size) {
+            return Err(InvocationError::InvalidArgument);
+        }
+
+        for dst_offset in (0..bytes).step_by(page) {
+            let count = (bytes - dst_offset).min(page);
+            let frame = backing.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
+
+            unsafe {
+                core::ptr::copy_nonoverlapping(self.addr.add(offset + dst_offset), frame.virt() as *mut u8, count);
+            }
+        }
+
+        Ok(())
+    }
 }
 
 impl FileObj {
@@ -149,23 +167,5 @@ impl FileObj {
             ctx.write_buffer(buffer_ptr, bytes)?;
         }
         Ok(read_len)
-    }
-
-    async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
-        let page = PAGE_SIZE_4K;
-        if offset % page != 0 || offset.checked_add(bytes).is_none_or(|end| end > self.size) {
-            return Err(InvocationError::InvalidArgument);
-        }
-
-        for dst_offset in (0..bytes).step_by(page) {
-            let count = (bytes - dst_offset).min(page);
-            let frame = backing.get_page(dst_offset).map_err(|_| InvocationError::OutOfMemory)?;
-
-            unsafe {
-                core::ptr::copy_nonoverlapping(self.addr.add(offset + dst_offset), frame.virt() as *mut u8, count);
-            }
-        }
-
-        Ok(())
     }
 }

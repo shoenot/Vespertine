@@ -18,43 +18,17 @@ use vespertine_abi::{
 };
 
 use crate::executor::waiter::AsyncWaiter;
-use crate::memory::vmo::AnonymousVmo;
+use crate::memory::vmo::{AnonymousVmo, FileVmo};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::security::permissions::FilePermissions;
 
-#[async_trait]
-pub trait KernelDirectory: Send + Sync {
-    async fn lookup_child(&self, name: &str) -> Result<Arc<dyn KernelObject>, InvocationError>;
+pub type KObj = Arc<dyn KernelObject>;
 
-    async fn create_child_file(&self, _name: &str, _owner: UserID) -> Result<Arc<dyn KernelObject>, InvocationError> {
-        Err(InvocationError::UnsupportedOperation)
-    }
+pub type InvocationResult<T, E = InvocationError> = core::result::Result<T, E>;
 
-    async fn create_child_dir(&self, _name: &str, _owner: UserID) -> Result<Arc<dyn KernelObject>, InvocationError> {
-        Err(InvocationError::UnsupportedOperation)
-    }
-
-    async fn link_child(&self, _name: &str, _object: Arc<dyn KernelObject>) -> Result<(), InvocationError> {
-        Err(InvocationError::UnsupportedOperation)
-    }
-
-    async fn unlink_child(&self, _name: &str) -> Result<(), InvocationError> { Err(InvocationError::UnsupportedOperation) }
-
-    async fn remove_child_dir(&self, _name: &str) -> Result<(), InvocationError> {
-        Err(InvocationError::UnsupportedOperation)
-    }
-
-    async fn rename_child(&self, _name: &str, _destination: &dyn KernelObject, _destination_name: &str, _destination_rights: AccessRights) -> Result<(), InvocationError> {
-        Err(InvocationError::UnsupportedOperation)
-    }
-
-    async fn validate_parent(&self, _parent: &dyn KernelObject) -> Result<(), InvocationError> {
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone, Copy)]
 pub struct FileAccessSnapshot {
@@ -74,12 +48,22 @@ pub trait KernelFile: KernelObject {
     fn access_snapshot(&self) -> FileAccessSnapshot;
 
     /// a successful owner change publishes the new owner and generation together
-    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> Result<(), InvocationError>;
+    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> InvocationResult<()>;
 }
 
 #[async_trait]
 pub trait KernelObject: Send + Sync + Debug {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError>;
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize>;
+
+    async fn invoke_with_authority(
+        &self,
+        invocation: Invocation,
+        calling_rights: AccessRights,
+        _descendant_rights: AccessRights,
+        ctx: InvokeContext<'_>,
+    ) -> InvocationResult<usize> {
+        self.invoke(invocation, calling_rights, ctx).await
+    }
 
     fn type_name(&self) -> &'static str { "Unknown" }
 
@@ -87,17 +71,15 @@ pub trait KernelObject: Send + Sync + Debug {
 
     fn current_signals(&self) -> Signal { Signal(0) }
 
-    fn register_waiter(&self, _requested: Signal, _waiter: &Arc<AsyncWaiter>, _waker: &Waker) -> Result<(), InvocationError> {
+    fn register_waiter(&self, _requested: Signal, _waiter: &Arc<AsyncWaiter>, _waker: &Waker) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }
 
     fn object_type(&self) -> ObjectType { ObjectType::Other }
 
-    fn permissions(&self) -> Option<FilePermissions> { None }
+    fn page_cache(&self) -> Option<Arc<FileVmo>> { None }
 
-    fn as_directory(&self) -> Option<&dyn KernelDirectory> { None }
-
-    async fn copy_file_into_vmo(&self, _offset: usize, _bytes: usize, _backing: &AnonymousVmo) -> Result<(), InvocationError> {
+    async fn copy_file_into_vmo(&self, _offset: usize, _bytes: usize, _backing: &AnonymousVmo) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }
 }
@@ -119,7 +101,7 @@ impl Drop for ObjectWaitFuture<'_> {
 }
 
 impl Future for ObjectWaitFuture<'_> {
-    type Output = Result<usize, InvocationError>;
+    type Output = InvocationResult<usize>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
@@ -144,5 +126,19 @@ impl Future for ObjectWaitFuture<'_> {
 #[derive(Debug)]
 pub struct HandleEntry {
     pub rights: AccessRights,
-    pub object: Arc<dyn KernelObject>,
+    pub descendant_rights: AccessRights,
+    pub object: KObj,
+}
+
+impl HandleEntry {
+    pub fn direct(object: KObj, rights: AccessRights) -> Self {
+        Self { object, rights, descendant_rights: AccessRights::new() }
+    }
+
+    pub fn attenuated(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
+        if !self.rights.contains(rights) || !self.descendant_rights.contains(descendant_rights) {
+            return Err(InvocationError::AccessDenied);
+        }
+        Ok(Self { object: self.object.clone(), rights, descendant_rights })
+    }
 }

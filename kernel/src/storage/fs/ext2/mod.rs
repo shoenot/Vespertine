@@ -1,3 +1,6 @@
+use vespertine_abi::{AccessRights, UserID};
+use crate::security::permissions::FilePermissions;
+use crate::storage::fs::backing::CommitAt;
 use alloc::collections::{
     BTreeMap,
     VecDeque,
@@ -10,7 +13,7 @@ use alloc::sync::{
 use alloc::vec::Vec;
 use core::ptr;
 
-use crate::executor::async_mutex::AsyncMutex;
+use crate::executor::async_mutex::{AsyncMutex, AsyncMutexGuard};
 use crate::memory::PhysBuffer;
 use crate::object::invoke::InvocationError;
 use crate::storage::blockdev::{
@@ -45,6 +48,24 @@ pub mod structs;
 
 use reclaim::PointerEdit;
 
+#[derive(Debug)]
+struct OwnerClass;
+
+#[derive(Debug)]
+struct Ext2Access {
+    owner_class: Arc<OwnerClass>,
+}
+
+impl Ext2Access {
+    fn rights(&self, fs: &Ext2FileSystem, permissions: FilePermissions) -> AccessRights {
+        if fs.owners.lock().get(&permissions.owner.0).is_some_and(|owner| Arc::ptr_eq(owner, &self.owner_class)) {
+            permissions.owner_rights
+        } else {
+            permissions.other_rights
+        }
+    }
+}
+
 #[derive(Default)]
 struct StagedFileBlock {
     data: u32,
@@ -78,10 +99,11 @@ pub struct Ext2FileSystem {
 
     pub bgdt: IrqTicketLock<Vec<DiskGroupDesc>>,
     pub allocation_lock: AsyncMutex<()>,
-    namespace_lock: AsyncMutex<()>,
+    namespace_lock: AsyncMutex<u64>,
     reclaim_queue: IrqTicketLock<VecDeque<reclaim::ReclaimJob>>,
     pub active_files: Mutex<BTreeMap<u32, Weak<Ext2File>>>,
     pub active_dirs: Mutex<BTreeMap<u32, Weak<Ext2Directory>>>,
+    owners: Mutex<BTreeMap<u16, Arc<OwnerClass>>>,
     pub dirty_files: Mutex<BTreeMap<u32, Arc<Ext2File>>>,
 }
 
@@ -618,6 +640,25 @@ impl Ext2FileSystem {
         let used_bytes = total_blocks.saturating_sub(free_blocks) * block_size;
 
         (total_bytes, used_bytes)
+    }
+
+    pub async fn namespace_epoch(&self) -> u64 {
+        *self.namespace_lock.lock().await
+    }
+
+    fn issue_access(&self, account: UserID) -> Arc<Ext2Access> {
+        let mut owners = self.owners.lock();
+        let owner_class = owners.entry(account.0).or_insert_with(|| Arc::new(OwnerClass)).clone();
+        Arc::new(Ext2Access { owner_class })
+    }
+
+    async fn begin_namespace_mutation(&self, at: CommitAt) -> Result<AsyncMutexGuard<'_, u64>, InvocationError> {
+        let mut epoch = self.namespace_lock.lock().await;
+        if let CommitAt::Epoch(expected) = at {
+            if *epoch != expected { return Err(InvocationError::StalePrecondition) };
+        }
+        *epoch = epoch.checked_add(1).expect("ext2 namespace epoch exhausted");
+        Ok(epoch)
     }
 }
 

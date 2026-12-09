@@ -6,6 +6,7 @@ use hal::usercopy::{
     valid_user_range,
 };
 use vespertine_abi::{
+    AccessRights,
     INVOCATION_WIRE_LEN,
     Invocation,
     SysError,
@@ -36,7 +37,7 @@ impl From<InvocationError> for SysError {
             InvocationError::UnsupportedOperation => SysError::UnsupportedOperation,
             InvocationError::BufferFull => SysError::BufferFull,
             InvocationError::OutOfMemory => SysError::OutOfMemory,
-            InvocationError::WouldBlock => SysError::WouldBlock,
+            InvocationError::WouldBlock | InvocationError::StalePrecondition => SysError::WouldBlock,
             InvocationError::PoolExhausted => SysError::PoolExhausted,
             InvocationError::NameTooLong => SysError::NameTooLong,
             InvocationError::InvalidEncoding => SysError::InvalidEncoding,
@@ -50,6 +51,8 @@ impl From<InvocationError> for SysError {
             InvocationError::DirectoryNotEmpty => SysError::DirectoryNotEmpty,
             InvocationError::NotDirectory => SysError::NotDirectory,
             InvocationError::CrossDeviceLink => SysError::CrossDeviceLink,
+            InvocationError::TypeMismatch => SysError::TypeMismatch,
+            InvocationError::TextBusy => SysError::TextBusy,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }
@@ -64,6 +67,21 @@ fn read_invocation(addr: usize) -> Result<Invocation, SysError> {
         return Err(SysError::BadAddress);
     };
     decode_invocation(&packet)
+}
+
+fn duplicate_handle(
+    handle: HandleID,
+    rights: usize,
+    descendant_rights: usize,
+) -> Result<usize, InvocationError> {
+    let rights = AccessRights(u8::try_from(rights).map_err(|_| InvocationError::InvalidArgument)?);
+    let descendant_rights = AccessRights(
+        u8::try_from(descendant_rights).map_err(|_| InvocationError::InvalidArgument)?,
+    );
+    let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+    let duplicate = process.handles.write()
+        .duplicate_with_descendants(handle, rights, descendant_rights)?;
+    Ok(duplicate.0)
 }
 
 unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
@@ -110,6 +128,7 @@ unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
 
                 process.futexes.wake(addr, count).map(|()| 0)
             },
+            6 => duplicate_handle(HandleID(handle_id), (*frame).rsi, (*frame).rdx),
             _ => {
                 (*frame).rax = SysError::UnknownSyscall as usize;
                 return;

@@ -58,6 +58,17 @@ pub fn render(source: Socket, sink: &impl Write<Error = Error>) -> Result<(), Er
     Ok(())
 }
 
+pub fn render_report(name: &str, source: Socket, sink: &impl Write<Error = Error>) -> Result<(), Error> {
+    let mut reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(DISPLAY_PACKET_LIMIT);
+    while let Some(packet) = reader.read_packet(&source)? {
+        match packet.kind {
+            KIND_ERROR => write_line(sink, &format!("{name}: {}", String::from_utf8_lossy(&packet.payload)))?,
+            _ => sink.write_all(&packet.payload)?,
+        }
+    }
+    Ok(())
+}
+
 fn write_raw(sink: &impl Write<Error = Error>, kind: u16, payload: &[u8], reason: &str) -> Result<(), Error> {
     write_line(sink, &format!("packet(kind={kind}, bytes={}, {reason:?})", payload.len()))?;
 

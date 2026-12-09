@@ -1,9 +1,0 @@
-[application]
-id = "ports.aligrudi.neatvi"
-bundle = "neatvi"
-archetype = "text-editor"
-
-[grants]
-namespace-rights = ["execute"]
-cwd-rights = []
-capabilities = ["runtime-libc"]

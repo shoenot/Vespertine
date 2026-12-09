@@ -11,14 +11,13 @@ use vespertine_abi::{
 use vpacket::packet::ServiceClient as PacketClient;
 pub use vpacket::packet::*;
 
-use crate::broker::Broker;
 use crate::fs::{
     Path,
-    resolve,
+    resolve_from,
 };
 use crate::socket::Socket;
 use crate::{
-    Error, ErrorKind, HandleReader, HandleWriter, Read, Write, env
+    Error, ErrorKind, HandleReader, HandleWriter, Read, Write, env, portal
 };
 
 const BYTE_CHUNK_SIZE: usize = 32 * 1024;
@@ -44,11 +43,11 @@ pub struct ServiceDescriptor {
 }
 
 impl ServiceDescriptor {
-    fn open_socket(self) -> Result<Socket, Error> {
-        let broker_handle = resolve(&Path::new(self.path), AccessRights::READ)?;
-        let broker = Broker::from_handle(broker_handle);
-        let endpoint = broker.request(self.capability, self.rights)?;
-        Ok(Socket::from_handle(endpoint))
+    fn open_socket(self, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
+        let portal = resolve_from(&Path::new(self.path), root, cwd, AccessRights::READ)?;
+        let session = portal::connect(portal, self.capability, self.rights);
+        let _ = vsys::sys_close(portal);
+        Ok(Socket::from_handle(session?))
     }
 }
 
@@ -57,7 +56,13 @@ impl ServiceClient<Socket> {
         self.0.transport().map(Socket::handle).ok_or_else(|| Error::end_of_stream("service session is closed".into()))
     }
 
-    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self::from_transport(service.open_socket()?)) }
+    pub fn connect_from(service: ServiceDescriptor, root: HandleID, cwd: HandleID) -> Result<Self, Error> {
+        Ok(Self::from_transport(service.open_socket(root, cwd)?))
+    }
+
+    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> {
+        Self::connect_from(service, env::root(), env::cwd())
+    }
 }
 
 impl From<CallError> for Error {
@@ -81,7 +86,7 @@ pub(crate) fn kernel_reply_error(error: CallError) -> Error {
 pub struct ServiceSender(Option<Socket>);
 
 impl ServiceSender {
-    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self(Some(service.open_socket()?))) }
+    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self(Some(service.open_socket(env::root(), env::cwd())?))) }
 
     pub fn from_handle(handle: vespertine_abi::HandleID) -> Self { Self(Some(Socket::from_handle(handle))) }
 
@@ -206,6 +211,14 @@ impl PacketOutput<Socket> {
     pub fn stdout() -> Self {
         Self::new(
             Socket::borrow_handle(env::sink()),
+            Presentation::Preserve,
+        )
+    }
+
+    pub fn report() -> Self {
+        let handle = if env::report() != HandleID::NONE { env::report() } else { env::sink() };
+        Self::new(
+            Socket::borrow_handle(handle),
             Presentation::Preserve,
         )
     }

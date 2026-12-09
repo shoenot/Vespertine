@@ -5,5 +5,5 @@ id = "ports.openbsd.wc"
 [entrypoints.main]
 binary = "wc"
 
-[permissions]
-capabilities = ["runtime-libc"]
+[arguments]
+rights = ["read"]

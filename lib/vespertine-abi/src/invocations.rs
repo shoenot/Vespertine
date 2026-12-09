@@ -4,7 +4,7 @@ use crate::op::*;
 #[repr(C)]
 #[derive(Debug)]
 pub enum Invocation {
-    Ping,
+    Local(LocalOp),
     Info(InfoOp),
     Directory(DirectoryOp),
     File(FileOp),
@@ -13,27 +13,25 @@ pub enum Invocation {
     Thread(ThreadOp),
     ProcessManager(ProcManOp),
     MemoryManager(MemManOp),
-    Broker(BrokerOp),
     MemPool(MemPoolOp),
-    Clock(ClockOp),
     Socket(SocketOp),
     Portal(PortalOp),
     Wait(WaitOp),
     Notification(NotificationOp),
     IoQueue(IoQueueOp),
     SetEvent { signals: crate::Signal },
+    Volume(VolumeOp),
 }
 
 impl Invocation {
     /// Returns the minimum rights checked before dispatch.
     pub fn required_rights(&self) -> AccessRights {
         match self {
-            Invocation::SetEvent { .. } => AccessRights::MUTATE,
-            Invocation::MemPool(MemPoolOp::CreateEvent) => AccessRights::CREATE,
-            Invocation::Ping => AccessRights::READ,
+            Invocation::Local( .. ) => AccessRights::new(),
             Invocation::Info(InfoOp::GetSnapshot { .. }) => AccessRights::READ,
             Invocation::Directory(DirectoryOp::Lookup { .. }) => AccessRights::TRAVERSE,
             Invocation::Directory(DirectoryOp::Resolve { .. }) => AccessRights::TRAVERSE,
+            Invocation::Directory(DirectoryOp::ExportTree { .. }) => AccessRights::new(),
             Invocation::Directory(DirectoryOp::List { .. }) => AccessRights::LIST,
             Invocation::Directory(DirectoryOp::Link { .. }) => AccessRights::CREATE,
             Invocation::Directory(DirectoryOp::CreateFile { .. }) => AccessRights::CREATE,
@@ -41,6 +39,13 @@ impl Invocation {
             Invocation::Directory(DirectoryOp::Unlink { .. }) => AccessRights::REMOVE,
             Invocation::Directory(DirectoryOp::RemoveDir { .. }) => AccessRights::REMOVE,
             Invocation::Directory(DirectoryOp::Rename { .. }) => AccessRights::REMOVE,
+            Invocation::Directory(
+                DirectoryOp::EditPath { .. } 
+                | DirectoryOp::RenamePath { .. } 
+                | DirectoryOp::OpenTyped { .. } 
+                | DirectoryOp::OpenDirectory { .. } 
+                | DirectoryOp::OpenBeneath { .. }
+                | DirectoryOp::ViewPath { .. }) => AccessRights::TRAVERSE,
             Invocation::File(FileOp::Read { .. }) => AccessRights::READ,
             Invocation::File(FileOp::Write { .. }) => AccessRights::WRITE,
             Invocation::File(FileOp::Stat { .. }) => AccessRights::new(),
@@ -53,13 +58,13 @@ impl Invocation {
             Invocation::File(FileOp::SubmitWriteAt { .. }) => AccessRights::WRITE,
             Invocation::File(FileOp::ChangePermissions { .. }) => AccessRights::MUTATE,
             Invocation::File(FileOp::ChangeOwner { .. }) => AccessRights::MUTATE,
+            Invocation::File(FileOp::SetAppend { .. }) => AccessRights::WRITE,
             Invocation::Vmo(VmoOp::GetPage { .. }) => AccessRights::READ,
             Invocation::Vmo(VmoOp::Resize { .. }) => AccessRights::MUTATE,
             Invocation::Vmo(VmoOp::Clone { .. }) => AccessRights::CREATE,
             Invocation::Vmo(VmoOp::MapIntoProc { .. }) => AccessRights::MUTATE,
             Invocation::Proc(ProcOp::Resume) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::Terminate { .. } | ProcOp::Exit { .. }) => AccessRights::WRITE,
-            Invocation::Proc(ProcOp::GetMonotonicTime) => AccessRights::READ,
             Invocation::Proc(ProcOp::GetInfo { .. }) => AccessRights::READ,
             Invocation::Proc(ProcOp::SpawnThread { .. }) => AccessRights::CREATE,
             Invocation::Proc(ProcOp::InsertHandle { .. }) => AccessRights::MUTATE,
@@ -74,23 +79,22 @@ impl Invocation {
             Invocation::ProcessManager(ProcManOp::Spawn { .. }) => AccessRights::CREATE,
             Invocation::ProcessManager(ProcManOp::List { .. }) => AccessRights::LIST,
             Invocation::ProcessManager(ProcManOp::Open { .. }) => AccessRights::READ,
+            Invocation::ProcessManager(ProcManOp::CreateNamespace { .. }) => AccessRights::CREATE,
             Invocation::MemoryManager(MemManOp::CreatePool { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::AllocateVmo { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::CreateSubPool { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::RequestExpansion { .. }) => AccessRights::MUTATE,
             Invocation::MemPool(MemPoolOp::CreateIoQueue { .. }) => AccessRights::CREATE,
-            Invocation::Clock(ClockOp::GetTimestamp { .. }) => AccessRights::READ,
-            Invocation::Clock(ClockOp::Sleep { .. }) => AccessRights::WRITE,
-            Invocation::Socket(SocketOp::Create) => AccessRights::CREATE,
             Invocation::Socket(SocketOp::TryRead { .. }) => AccessRights::READ,
-            Invocation::Socket(SocketOp::CreatePacketPipe { .. }) => AccessRights::CREATE,
             Invocation::Socket(SocketOp::PublishPacket { .. }) => AccessRights::WRITE,
-            Invocation::Wait(..) => AccessRights::READ,
-            Invocation::Portal(PortalOp::Create { .. }) => AccessRights::CREATE,
+            Invocation::Portal(PortalOp::Connect { .. }) => AccessRights::READ,
             Invocation::Portal(..) => AccessRights::WRITE,
-            Invocation::Broker(BrokerOp::Request { .. }) => AccessRights::READ,
+            Invocation::Wait(..) => AccessRights::READ,
             Invocation::Notification(NotificationOp::TakeNotification) => AccessRights::READ,
             Invocation::IoQueue(IoQueueOp::Pop { .. }) => AccessRights::READ,
+            Invocation::SetEvent { .. } => AccessRights::MUTATE,
+            Invocation::Volume(VolumeOp::GetDiskUsage { .. }) => AccessRights::READ,
+            Invocation::Volume(VolumeOp::Mount { .. } | VolumeOp::ExportSubtree { .. } | VolumeOp::ExportSubtreeForUser { .. }) => AccessRights::CREATE,
         }
     }
 }

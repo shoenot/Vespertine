@@ -10,7 +10,7 @@ use vpacket::packet::record::{
     TEXT,
 };
 
-use crate::clock::get_monotonic_time;
+use crate::time::get_monotonic_time;
 use crate::packet::record::{
     Field,
     encode_record,

@@ -1,6 +1,5 @@
 pub mod env;
 pub mod parser;
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
@@ -12,7 +11,6 @@ use vespertine_abi::{
     AccessRights,
     FileOp,
     FileStat,
-    HandleID,
     Invocation,
 };
 
@@ -23,21 +21,21 @@ use crate::memory::vmm::{
     MapBehavior,
     USER_NULL_GUARD_END,
     USER_SPACE_LIMIT,
+    USER_INTERPRETER_BASE,
     VmOptions,
     VmPermissions,
     VmaBacking,
     VmaChargeKind,
 };
-use crate::memory::vmo::AnonymousVmo;
+use crate::memory::vmo::{AnonymousVmo, PagedBackingStore, PrivateFileVmo};
+use crate::object::KObj;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::object::obj::KernelObject;
-use crate::object::vfs::kernel_walk;
 use crate::process::{
     Process,
-    current_process,
 };
 
 #[derive(Debug)]
@@ -52,6 +50,8 @@ pub enum LoaderError {
     FileReadError,
     Terminating,
     OutOfMemory,
+    MissingInterpreter,
+    InvalidInterpreter,
 }
 
 impl fmt::Display for LoaderError {
@@ -67,6 +67,8 @@ impl fmt::Display for LoaderError {
             LoaderError::Terminating => write!(f, "Calling thread is terminating"),
             LoaderError::FileReadError => write!(f, "File read or map error"),
             LoaderError::OutOfMemory => write!(f, "Out of memory"),
+            LoaderError::MissingInterpreter => write!(f, "Dynamically linked image needs an interpreter"),
+            LoaderError::InvalidInterpreter => write!(f, "Interpreter must be a self-contained shared object"),
         }
     }
 }
@@ -168,15 +170,30 @@ async fn map_elf_segments(
             return Err(LoaderError::InvalidBuffer);
         }
 
-        let backing = AnonymousVmo::new(map_size);
-        if file_size != 0 {
-            // file_size <= mem_size, and page_offset + mem_size was checked above.
-            let copy_bytes = page_offset + file_size;
-            file_obj.copy_file_into_vmo(aligned_file_offset, copy_bytes, &backing).await.map_err(|error| {
-                klogln!("[ERROR] load_elf: Copy at file offset {:#x} failed: {:?}", aligned_file_offset, error,);
-                LoaderError::FileReadError
-            })?;
-        }
+        let backing: Arc<dyn PagedBackingStore> = match file_obj.page_cache() {
+            Some(cache) => {
+                // without bss, the last page may show the file bytes after the segment, like any file page
+                // with bss they must read as zero, so that page gets a private copy
+                let file_bytes = match (file_size, mem_size > file_size) {
+                    (0, _) => 0,
+                    (_, true) => page_offset + file_size,
+                    (_, false) => map_size,
+                };
+                PrivateFileVmo::new_executable(cache, aligned_file_offset, file_bytes, map_size).ok_or(LoaderError::FileReadError)?
+            },
+            // initrd files have no page cache (dawn): copy as before
+            None => {
+                let backing = AnonymousVmo::new(map_size);
+                if file_size != 0 {
+                    let copy_bytes = page_offset + file_size;
+                    file_obj.copy_file_into_vmo(aligned_file_offset, copy_bytes, &backing).await.map_err(|error| {
+                        klogln!("[ERROR] load_elf: Copy at file offset {:#x} failed: {:?}", aligned_file_offset, error);
+                        LoaderError::FileReadError
+                    })?;
+                }
+                backing
+            },
+        };
 
         let mut permissions = VmPermissions::USER;
         if ph.p_flags & PF_W != 0 {
@@ -215,62 +232,33 @@ async fn map_elf_segments(
     Ok(phdr_addr)
 }
 
-pub async fn load_elf(file_obj: Arc<dyn KernelObject>, proc: &Process, ctx: InvokeContext<'_>) -> Result<ElfLoadResult, LoaderError> {
+pub async fn load_elf(file_obj: &KObj, interpreter: Option<KObj>, proc: &Process, ctx: InvokeContext<'_>) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
+    let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?
+        .any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
 
-    // check if there is an interpreter (PT_INTERP) segment
-    let ph_iter = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?;
-    let mut interpreter_path: Option<String> = None;
-    for ph in ph_iter {
-        if ph.p_type == P_Type::PT_INTERP as u32 {
-            let interp_offset = ph.p_offset as usize;
-            let interp_len = ph.p_filesz as usize;
-            if interp_offset + interp_len <= file_bytes.len() {
-                let raw_path = &file_bytes[interp_offset..interp_offset + interp_len];
-                let len = raw_path.iter().position(|&b| b == 0).unwrap_or(raw_path.len());
-                if let Ok(path_str) = str::from_utf8(&raw_path[..len]) {
-                    interpreter_path = Some(String::from(path_str));
-                }
-            }
-        }
-    }
-
-    let main_phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, proc, 0).await?;
-
-    let mut load_result = ElfLoadResult {
+    let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, proc, 0).await?;
+    let mut result = ElfLoadResult {
         entry_point: header.e_entry as usize,
-        phdr_addr: main_phdr_addr,
+        phdr_addr,
         phnum: header.e_phnum as usize,
         base_addr: 0,
         interpreter_entry: None,
     };
 
-    if let Some(path) = interpreter_path {
-        let interp_handle = kernel_walk(&path, HandleID(0), AccessRights::READ, ctx).await.map_err(|e| {
-            if e == InvocationError::Terminating {
-                return LoaderError::Terminating;
-            }
-            klogln!("[ERROR] load_elf: Failed to resolve interpreter path {}: {:?}", path, e);
-            LoaderError::FileReadError
-        })?;
+    let Some(interpreter) = interpreter.filter(|_| dynamic) else {
+        return if dynamic { Err(LoaderError::MissingInterpreter) } else { Ok(result) };
+    };
 
-        let interp_obj = {
-            let caller = current_process().ok_or(LoaderError::FileReadError)?;
-            let mut handles = caller.handles.write();
-
-            let object = handles.resolve(interp_handle, AccessRights::READ);
-            let _ = handles.close(interp_handle);
-
-            object.map_err(|_| LoaderError::FileReadError)?
-        };
-
-        let (interp_bytes, interp_header) = read_elf_header(&interp_obj, ctx).await?;
-
-        let interp_base = 0x40_0000_0000;
-        let _interp_phdr_addr = map_elf_segments(&interp_obj, &interp_header, &interp_bytes, proc, interp_base).await?;
-
-        load_result.base_addr = interp_base;
-        load_result.interpreter_entry = Some(interp_base + interp_header.e_entry as usize);
+    let (interp_bytes, interp_header) = read_elf_header(&interpreter, ctx).await?;
+    let nested = interp_header.prog_headers(&interp_bytes).ok_or(LoaderError::InvalidBuffer)?
+        .any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
+    if interp_header.e_type != 3 || nested {
+        return Err(LoaderError::InvalidInterpreter);
     }
-    Ok(load_result)
+
+    map_elf_segments(&interpreter, &interp_header, &interp_bytes, proc, USER_INTERPRETER_BASE).await?;
+    result.base_addr = USER_INTERPRETER_BASE;
+    result.interpreter_entry = Some(USER_INTERPRETER_BASE + interp_header.e_entry as usize);
+    Ok(result)
 }

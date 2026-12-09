@@ -1,6 +1,0 @@
-[application]
-id = "os.vespertine.gloam"
-bundle = "gloam"
-
-[grants]
-capabilities = ["framebuffer"]

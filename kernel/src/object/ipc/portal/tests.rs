@@ -6,13 +6,15 @@ use core::task::{
 
 use vespertine_abi::{
     AccessRights,
-    BrokerOp,
+    PortalOp,
     CapabilityID,
+    HandleID,
     Invocation,
 };
 
 use super::{
     Portal,
+    PortalSession,
     SocketEndpoint,
     current_process,
 };
@@ -24,22 +26,22 @@ use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::obj::KernelObject;
+use crate::object::obj::{HandleEntry, KernelObject};
 use crate::tests::support::counting_waker;
 
 fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     let caller = current_process().expect("test process");
-    let (reader, writer) = SocketEndpoint::new_pair();
+    let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let bus = Arc::clone(&writer.write_bus);
     let queued = bus.inner.lock().buffer.available_space() - 4;
     let filler = alloc::vec![0xa5; queued];
     assert_eq!(bus.inner.lock().buffer.push_slice(&filler), queued);
 
-    let portal = Portal { owner: Arc::clone(caller), accept_tx: writer, capability: CapabilityID(1), max_rights: AccessRights::READ };
+    let portal = Portal { owner: Arc::downgrade(caller), accept_tx: writer, capability: CapabilityID(1), max_rights: AccessRights::READ };
     let token = TerminationToken::new();
     let initial_handles = caller.handles.read().entries.len();
     let mut connect = portal.invoke(
-        Invocation::Broker(BrokerOp::Request { capability: portal.capability, requested_rights: AccessRights::READ }),
+        Invocation::Portal(PortalOp::Connect { capability: portal.capability, requested_rights: AccessRights::READ }),
         AccessRights::READ,
         InvokeContext::for_thread(&token),
     );
@@ -67,8 +69,37 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     drop(reader);
 }
 
+fn assert_descendant_attenuation() {
+    let caller = current_process().expect("test process");
+    let (client, server) = SocketEndpoint::new_pair(None).expect("create socket pair");
+    let (sender, receiver) = PortalSession::new_pair(client, server, caller.clone(), caller.clone());
+    let source = caller.handles.write().insert_entry(HandleEntry {
+        object: caller.clone(),
+        rights: AccessRights::TRAVERSE,
+        descendant_rights: AccessRights::READ | AccessRights::WRITE,
+    });
+    let offer = sender.offer(source, AccessRights::TRAVERSE, AccessRights::READ).unwrap();
+    assert_eq!(
+        receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::WRITE),
+        Err(InvocationError::AccessDenied),
+    );
+
+    let accepted = HandleID(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::READ).unwrap());
+    let mut handles = caller.handles.write();
+    let entry = handles.get(&accepted).expect("accepted handle");
+    assert_eq!(entry.rights, AccessRights::TRAVERSE);
+    assert_eq!(entry.descendant_rights, AccessRights::READ);
+    assert_eq!(
+        handles.duplicate_with_descendants(accepted, AccessRights::TRAVERSE, AccessRights::WRITE),
+        Err(InvocationError::AccessDenied),
+    );
+    handles.close(accepted).unwrap();
+    handles.close(source).unwrap();
+}
+
 pub(super) fn run() {
     crate::klogln!(Info, "Test/Portal", "Blocked connect rolls back on kill and accept-reader closure");
+    assert_descendant_attenuation();
     assert_connect_rolls_back(false, InvocationError::Terminating);
     assert_connect_rolls_back(true, InvocationError::UnsupportedOperation);
 }

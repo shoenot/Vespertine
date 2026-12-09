@@ -1,9 +1,0 @@
-[application]
-id = "os.vespertine.dusk"
-bundle = "dusk"
-archetype = "shell"
-
-[grants]
-namespace-rights = ["execute", "mutate"]
-cwd-rights = []
-capabilities = []

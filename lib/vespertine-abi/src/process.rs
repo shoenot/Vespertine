@@ -1,6 +1,7 @@
 use core::slice;
 
 use crate::{
+    AccessRights,
     CapabilityGrant,
     HandleID,
     PROC_NAME_LEN_MAX,
@@ -16,6 +17,7 @@ pub struct ProcessInitPackage {
     pub self_handle: HandleID,
     pub source_handle: HandleID,
     pub sink_handle: HandleID,
+    pub report_handle: HandleID,
     pub memory_pool_handle: HandleID,
     pub cwd_handle: HandleID,
 
@@ -25,6 +27,11 @@ pub struct ProcessInitPackage {
     pub argc: usize,
     pub argv: *const *const u8,
     pub envp: *const *const u8,
+
+    pub root_rights: AccessRights,
+    pub root_descendant_rights: AccessRights,
+    pub cwd_rights: AccessRights,
+    pub cwd_descendant_rights: AccessRights,
 }
 
 impl ProcessInitPackage {

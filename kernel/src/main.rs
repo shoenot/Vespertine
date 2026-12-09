@@ -46,7 +46,7 @@ use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci::enumerate_pci_devices;
 use crate::drivers::virtio::blk::init_block_device;
 use crate::drivers::virtio::mmio::init_virtio;
-use crate::init::vfs_init::BLOCK_DEVICE;
+use crate::init::BLOCK_DEVICE;
 use crate::memory::{
     GLOBAL_PMM,
     PAGER,

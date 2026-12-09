@@ -248,9 +248,10 @@ impl Ext2FileSystem {
             directory_file_types: geometry.directory_file_types,
             bgdt: IrqTicketLock::new(descriptors),
             allocation_lock: AsyncMutex::new(()),
-            namespace_lock: AsyncMutex::new(()),
+            namespace_lock: AsyncMutex::new(0),
             reclaim_queue: IrqTicketLock::new(VecDeque::new()),
             active_files: Mutex::new(BTreeMap::new()),
+            owners: Mutex::new(BTreeMap::new()),
             active_dirs: Mutex::new(BTreeMap::new()),
             dirty_files: Mutex::new(BTreeMap::new()),
         })

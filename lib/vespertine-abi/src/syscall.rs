@@ -29,6 +29,8 @@ pub enum SysError {
     DirectoryNotEmpty = 36,
     NotDirectory = 37,
     CrossDeviceLink = 38,
+    TypeMismatch = 39,
+    TextBusy = 40,
 
     // System Errors
     UnknownSyscall = 41,
@@ -63,6 +65,8 @@ impl Display for SysError {
             SysError::DirectoryNotEmpty => write!(f, "SYSCALL ERROR: Directory is not empty"),
             SysError::NotDirectory => write!(f, "SYSCALL ERROR: Object is not a directory"),
             SysError::CrossDeviceLink => write!(f, "SYSCALL ERROR: Operation crosses filesystem boundaries"),
+            SysError::TypeMismatch => write!(f, "SYSCALL ERROR: Type mismatch"),
+            SysError::TextBusy => write!(f, "SYSCALL ERROR: File is being executed"),
 
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
 
@@ -97,6 +101,8 @@ impl SysError {
             36 => SysError::DirectoryNotEmpty,
             37 => SysError::NotDirectory,
             38 => SysError::CrossDeviceLink,
+            39 => SysError::TypeMismatch,
+            40 => SysError::TextBusy,
             41 => SysError::UnknownSyscall,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,

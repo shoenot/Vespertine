@@ -1,0 +1,5 @@
+app = "core.vespertine.ns"
+
+[root]
+inherit = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]

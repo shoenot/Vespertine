@@ -1,6 +1,6 @@
 use alloc::format;
 
-use vstd::clock::Time;
+use vstd::time::Time;
 use vstd::fs::{
     Dir,
     File,
@@ -13,7 +13,7 @@ use vstd::{
 };
 
 pub fn async_write_read() -> Result<(), Error> {
-    let (seconds, nanos) = Time::now();
+    let (seconds, nanos) = Time::now()?;
     let filename = format!(".vtest-{seconds}-{nanos}");
     let path = Path::new(&filename);
 

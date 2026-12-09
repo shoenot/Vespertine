@@ -1,9 +1,0 @@
-[application]
-id = "core.vespertine.nyx"
-bundle = "nyx"
-archetype = "mutable-coreutil"
-
-[grants]
-namespace-rights = []
-cwd-rights = []
-capabilities = []

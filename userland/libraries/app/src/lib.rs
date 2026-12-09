@@ -50,12 +50,13 @@ pub fn main(_attr: TokenStream, item: TokenStream) -> TokenStream {
         ReturnType::Type(..) => {
             quote! {
                 if let Err(error) = #call {
-                let mut out = vstd::packet::PacketOutput::stdout();
-                let message = alloc::format!("{}", error);
-                let _ = out.send(vstd::packet::PacketRef::new(
-                    vespertine_abi::packet::KIND_ERROR,
-                    message.as_bytes(),
-                ));
+                    let message = alloc::format!("{}", error);
+                    let mut out = vstd::packet::PacketOutput::report();
+                    let _ = out.send(vstd::packet::PacketRef::new(
+                        vespertine_abi::packet::KIND_ERROR,
+                        message.as_bytes(),
+                    ));
+                    drop(out);
                     let _ = vsys::sys_close(vstd::env::sink());
                     vsys::sys_terminate(1);
                 }

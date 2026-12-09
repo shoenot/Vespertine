@@ -5,5 +5,5 @@ id = "core.vespertine.stream"
 [entrypoints.main]
 binary = "stream"
 
-[permissions]
-filesystem = "mutable"
+[arguments]
+rights = ["read", "write", "create"]

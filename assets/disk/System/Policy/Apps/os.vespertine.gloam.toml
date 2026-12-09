@@ -1,0 +1,13 @@
+app = "os.vespertine.gloam"
+
+[entrypoints.main]
+binary = "gloam"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+service = "Launcher"
+
+[[bind]]
+capability = "framebuffer"

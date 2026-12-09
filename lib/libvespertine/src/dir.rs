@@ -1,7 +1,6 @@
 use alloc::boxed::Box;
 use core::ptr;
 
-use vespertine_abi::tag::CAP_SOCKFAC;
 use vespertine_abi::{
     AccessRights,
     DirectoryOp,
@@ -18,15 +17,13 @@ use vsys::{
 use crate::service::{
     ServiceStream,
     ServiceTransport,
-    with_service,
 };
 
 fn directory_list(directory: HandleID, offset: usize) -> Result<ServiceStream, SysError> {
-    let (source, sink) = with_service("/System/Services/Socket", CAP_SOCKFAC, AccessRights::CREATE, sys_create_socket)?;
+    let (source, sink) = sys_create_socket()?;
     let source = ServiceTransport(source);
     let sink = ServiceTransport(sink);
 
-    // This invocation has a fresh socket pair.
     let request_id = 1;
     let operation = Invocation::Directory(DirectoryOp::List { offset, sink: sink.0, request_id });
     sys_invoke(directory, &operation)?;

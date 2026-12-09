@@ -1,7 +1,0 @@
-[application]
-id = "core.vespertine.ctest"
-bundle = "ctest"
-archetype = "mutable-coreutil"
-
-[grants]
-capabilities = ["runtime-libc"]

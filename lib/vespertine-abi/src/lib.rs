@@ -49,3 +49,8 @@ pub use system::*;
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HandleID(pub usize);
+
+impl HandleID {
+    pub const NONE: Self = Self(usize::MAX);
+    pub const LOCAL: Self = Self(usize::MAX - 1);
+}

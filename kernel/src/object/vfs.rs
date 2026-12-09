@@ -2,8 +2,7 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{
-    AtomicUsize,
-    Ordering,
+    AtomicBool, AtomicUsize, Ordering
 };
 
 use async_trait::async_trait;
@@ -16,43 +15,40 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::memory::vmo::AnonymousVmo;
+use crate::memory::vmo::{AnonymousVmo, FileVmo};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::mount::mount;
-use crate::object::namespace::DirLocation;
 use crate::object::help::RightsWrapper;
-use crate::object::obj::{
-    FileMetadataChange,
-    KernelFile,
-    KernelObject,
+use crate::object::{
+    FileAccessSnapshot, FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, local
 };
 use crate::process::{
     Process,
     current_process,
 };
-use crate::security::permissions::FilePermissions;
-use crate::sync::KernelOnceCell;
 use crate::{
     klogln,
     klogln_serial,
 };
 
-pub static ROOT_DIRECTORY: KernelOnceCell<Arc<dyn KernelObject>> = KernelOnceCell::new();
-
-pub fn kernel_register_obj(obj: Arc<dyn KernelObject>, init_rights: AccessRights) -> HandleID {
+pub fn kernel_register_obj(obj: KObj, init_rights: AccessRights) -> HandleID {
     current_process().expect("No active process").handles.write().insert(obj, init_rights)
 }
 
-pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    let invocation = match (handle, invocation) {
+        (HandleID::LOCAL, Invocation::Local(op)) => return local::invoke(op, ctx).await,
+        (HandleID::LOCAL, _) | (_, Invocation::Local(_)) => return Err(InvocationError::InvalidArgument),
+        (_, invocation) => invocation,
+    };
     let required = invocation.required_rights();
     let process = current_process().expect("No active process");
-    let (obj, rights) = {
-        let table = current_process().expect("No active processes").handles.read();
+    let (obj, rights, descendant_rights) = {
+        let table = process.handles.read();
         match table.resolve_entry(handle, required) {
-            Ok(entry) => (entry.object.clone(), entry.rights),
+            Ok(entry) => (entry.object.clone(), entry.rights, entry.descendant_rights),
             Err(e) => {
                 if e == InvocationError::AccessDenied {
                     let details = table.get(&handle).map(|entry| (entry.object.clone(), entry.rights));
@@ -60,8 +56,7 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
 
                     if let Some((object, held)) = details {
                         klogln_serial!(
-                            "[Access] pid={} invoke {} handle={}: \
-                             need {required}, held {held}, missing {}",
+                            "[Access] pid={} invoke {} handle={}: need {required}, held {held}, missing {}",
                             process.proc_id,
                             object.type_name(),
                             handle.0,
@@ -72,11 +67,11 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
                 return Err(e);
             },
         }
-    }; // drop the lock 
-    obj.invoke(invocation, rights, ctx).await
+    };
+    obj.invoke_with_authority(invocation, rights, descendant_rights, ctx).await
 }
 
-pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights, mut bytes: &[u8]) -> Result<(), InvocationError> {
+pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights, mut bytes: &[u8]) -> InvocationResult<()> {
     while !bytes.is_empty() {
         let op = FileOp::Write { offset: 0, buffer_ptr: bytes.as_ptr() as usize, len: bytes.len() };
 
@@ -91,9 +86,9 @@ pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights
     Ok(())
 }
 
-pub fn kernel_close(handle: HandleID) -> Result<(), InvocationError> { current_process().expect("No active process").close_handle(handle) }
+pub fn kernel_close(handle: HandleID) -> InvocationResult<()> { current_process().expect("No active process").close_handle(handle) }
 
-pub fn kernel_duplicate(handle: HandleID, requested_rights: AccessRights) -> Result<HandleID, InvocationError> {
+pub fn kernel_duplicate(handle: HandleID, requested_rights: AccessRights) -> InvocationResult<HandleID> {
     current_process().expect("No active process").handles.write().duplicate(handle, requested_rights)
 }
 
@@ -102,17 +97,7 @@ pub fn debug_dump_handles() {
     klogln!("{:#?}", *table);
 }
 
-pub async fn mount_kernel_object(parent: Arc<dyn KernelObject>, name: &str, root: Arc<dyn KernelObject>) -> Result<(), InvocationError> {
-    let covered = parent.as_directory().ok_or(InvocationError::UnsupportedOperation)?.lookup_child(name).await?;
-
-    mount(covered, root)
-}
-
-pub async fn link_kernel_object(parent: Arc<dyn KernelObject>, name: &str, object: Arc<dyn KernelObject>) -> Result<(), InvocationError> {
-    parent.as_directory().ok_or(InvocationError::UnsupportedOperation)?.link_child(name, object).await
-}
-
-pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<HandleID, InvocationError> {
+pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<HandleID> {
     let root = HandleID(0);
 
     kernel_invoke(
@@ -124,46 +109,39 @@ pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx:
     .map(HandleID)
 }
 
-pub fn kernel_root_location() -> Arc<DirLocation> {
-    let root = ROOT_DIRECTORY.get().expect("[FATAL] ROOT_DIRECTORY uninitialized");
-    root.as_any().downcast_ref::<DirLocation>().expect("[FATAL] ROOT_DIRECTORY is not a DirLocation").arc_clone()
-}
-
-pub fn proc_register_obj(proc: &Process, obj: Arc<dyn KernelObject>, rights: AccessRights) -> HandleID {
+pub fn proc_register_obj(proc: &Process, obj: KObj, rights: AccessRights) -> HandleID {
     proc.handles.write().insert(obj, rights)
 }
 
-pub fn proc_cpy_handle(
-    src_proc: &Process, src_handle: HandleID, dst_proc: &Process, dst_rights: AccessRights, dst_handle: Option<HandleID>,
-) -> Result<HandleID, InvocationError> {
-    if let Some(entry) = src_proc.handles.read().get(&src_handle) {
-        if let Some(id) = dst_handle {
-            dst_proc.handles.write().insert_at(id, entry.object.clone(), dst_rights);
-            Ok(id)
-        } else {
-            Ok(dst_proc.handles.write().insert(entry.object.clone(), dst_rights))
-        }
-    } else {
-        Err(InvocationError::PathNotFound)
-    }
-}
+/// write offset meaning "at the end of the file", resolved by the file under its own lock so
+/// concurrent appends never overwrite each other
+pub const WRITE_AT_END: usize = usize::MAX - 1;
 
 #[derive(Debug)]
 pub struct FileDescription {
     inner: Arc<dyn KernelFile>,  // the globally shared file
-    cursor: AtomicUsize,         // per process cursor
+    cursor: AtomicUsize,         // shared by every handle to this description
+    append: AtomicBool,          // O_APPEND
     opened_generation: u64,
 }
 
 impl FileDescription {
     pub fn new(inner: Arc<dyn KernelFile>) -> Self {
-        let opened_generation = inner.access_snapshot().ownership_generation;
-        Self { inner, cursor: AtomicUsize::new(0), opened_generation }
+        let snapshot = inner.access_snapshot();
+        Self::from_access_snapshot(inner, snapshot)
     }
 
-    async fn change_metadata(
-        &self, change: FileMetadataChange, rights: AccessRights,
-    ) -> Result<usize, InvocationError> {
+    pub fn from_access_snapshot(inner: Arc<dyn KernelFile>, snapshot: FileAccessSnapshot) -> Self {
+        Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false), opened_generation: snapshot.ownership_generation }
+    }
+
+    async fn file_size(&self, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let mut stat = MaybeUninit::<FileStat>::uninit();
+        self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers()).await?;
+        Ok(unsafe { stat.assume_init().size as usize })
+    }
+
+    async fn change_metadata(&self, change: FileMetadataChange, rights: AccessRights) -> InvocationResult<usize> {
         rights.err_if_no(AccessRights::MUTATE)?;
         self.inner.change_metadata(change, self.opened_generation).await?;
         Ok(0)
@@ -172,7 +150,7 @@ impl FileDescription {
 
 #[async_trait]
 impl KernelObject for FileDescription {
-    async fn invoke(&self, mut invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, mut invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match &mut invocation {
             Invocation::File(FileOp::Read { offset, .. }) => {
                 let use_cursor = *offset == usize::MAX; // (uintptr_t)-1 from mlibc
@@ -190,16 +168,26 @@ impl KernelObject for FileDescription {
             },
             Invocation::File(FileOp::Write { offset, .. }) => {
                 let use_cursor = *offset == usize::MAX;
-                if use_cursor {
+                // POSIX: with O_APPEND, every write goes to the end and leaves the cursor there
+                let append = use_cursor && self.append.load(Ordering::SeqCst);
+                if append {
+                    *offset = WRITE_AT_END;
+                } else if use_cursor {
                     *offset = self.cursor.load(Ordering::SeqCst);
                 }
 
                 let bytes = self.inner.invoke(invocation, rights, ctx).await?;
 
-                if use_cursor {
+                if append {
+                    self.cursor.store(self.file_size(rights, ctx).await?, Ordering::SeqCst);
+                } else if use_cursor {
                     self.cursor.fetch_add(bytes, Ordering::SeqCst);
                 }
                 Ok(bytes)
+            },
+            Invocation::File(FileOp::SetAppend { enabled }) => {
+                self.append.store(*enabled != 0, Ordering::SeqCst);
+                Ok(0)
             },
             Invocation::File(FileOp::Seek { offset, whence }) => {
                 let current = self.cursor.load(Ordering::SeqCst) as i64;
@@ -234,24 +222,16 @@ impl KernelObject for FileDescription {
                 self.change_metadata(FileMetadataChange::Owner(*new), rights).await
             },
             _ => self.inner.invoke(invocation, rights, ctx).await,
-            // Transparently pass through GetVmo, Stat, etc. directly to Ext2File
-            _ => self.inner.invoke(invocation, rights, ctx).await,
         }
     }
 
-    fn permissions(&self) -> Option<FilePermissions> {
-        let snapshot = self.inner.access_snapshot();
-        let mut permissions = snapshot.permissions;
+    fn page_cache(&self) -> Option<Arc<FileVmo>> { self.inner.page_cache() }
 
-        if snapshot.ownership_generation != self.opened_generation {
-            permissions.owner_rights = permissions.owner_rights.difference(AccessRights::MUTATE);
-            permissions.other_rights = permissions.other_rights.difference(AccessRights::MUTATE);
-        }
+    fn object_type(&self) -> vespertine_abi::ObjectType { self.inner.object_type() }
 
-        Some(permissions)
-    }
+    fn type_name(&self) -> &'static str { "File description" }
 
-    async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
+    async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> InvocationResult<()> {
         self.inner.copy_file_into_vmo(offset, bytes, backing).await
     }
 }

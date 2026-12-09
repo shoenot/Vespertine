@@ -2,6 +2,7 @@ mod accounting;
 mod transaction;
 mod types;
 use alloc::collections::BTreeMap;
+use alloc::collections::btree_set::BTreeSet;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Debug;
@@ -31,8 +32,7 @@ use crate::memory::vmm::transaction::{
     VmaTransaction,
 };
 use crate::memory::vmo::{
-    MappingPage,
-    PagedBackingStore,
+    MappingPage, PageFill, PageLookup, PagedBackingStore
 };
 use crate::memory::{
     ALLOCATOR,
@@ -107,6 +107,7 @@ impl Vma {
 struct PagerState {
     pager: Pager,
     owned_pages: BTreeMap<usize, Arc<Frame4K>>,
+    shared_pages: BTreeSet<usize>,
 }
 
 #[derive(Debug)]
@@ -121,6 +122,11 @@ pub struct VirtMemManager {
     pager: IrqTicketLock<PagerState>,
     allocator: &'static PCAllocator,
     accounting: Arc<VmAccounting>,
+}
+
+pub enum FaultStep {
+    Done,
+    Wait(Arc<PageFill>),
 }
 
 impl Debug for VirtMemManager {
@@ -142,7 +148,7 @@ impl VirtMemManager {
 
         Ok(Self {
             vmas: RangeMap::new(),
-            pager: IrqTicketLock::new(PagerState { pager, owned_pages: BTreeMap::new() }),
+            pager: IrqTicketLock::new(PagerState { pager, owned_pages: BTreeMap::new(), shared_pages: BTreeSet::new() }),
             allocator,
             accounting: Arc::new(VmAccounting::new()),
         })
@@ -161,12 +167,12 @@ impl VirtMemManager {
         let start = self.vmas.find_gap(size, align, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?.ok_or(VmError::OutOfMemory)?;
 
         let vma = Vma::new(options, backing, 0);
-        let commited_bytes = vma.committed_bytes(size);
+        let committed_bytes = vma.committed_bytes(size);
 
         let mut tx = VmaTransaction::new();
         tx.insert(start, start + size, vma);
         tx.add_reserved(size)?;
-        tx.add_committed(commited_bytes)?;
+        tx.add_committed(committed_bytes)?;
 
         self.apply_transaction(tx)?;
         Ok(start)
@@ -187,12 +193,12 @@ impl VirtMemManager {
                     return Err(VmError::Overlap);
                 }
 
-                let commited_bytes = new_vma.committed_bytes(req.size);
+                let committed_bytes = new_vma.committed_bytes(req.size);
 
                 let mut tx = VmaTransaction::new();
                 tx.insert(req.start, req.end, new_vma);
                 tx.add_reserved(req.size)?;
-                tx.add_committed(commited_bytes)?;
+                tx.add_committed(committed_bytes)?;
 
                 self.apply_transaction(tx)?;
                 Ok(req.start)
@@ -503,69 +509,108 @@ impl VirtMemManager {
     }
 
     pub fn handle_page_fault(&self, addr: usize, error_code: usize) -> Result<(), FaultError> {
-        let is_present = (error_code & 0x1) != 0;
-        let is_write = (error_code & 0x2) != 0;
-        let is_user = (error_code & 0x4) != 0;
-        let is_instruction_fetch = (error_code & 0x10) != 0;
+        match self.fault(addr, error_code & 0x2 != 0, error_code & 0x10 != 0, error_code & 0x4 != 0)? {
+            FaultStep::Done => Ok(()),
+            FaultStep::Wait(_) => Err(FaultError::WouldBlock),
+        }
+    }
 
+    /// resolve a fault without sleeping
+    pub fn fault(&self, addr: usize, write: bool, fetch: bool, user: bool) -> Result<FaultStep, FaultError> {
         let vma_entry = self.find_vma(addr).map_err(|_| FaultError::InvalidAddress)?;
         let vma = &vma_entry.value;
 
-        if is_write && !vma.permissions.contains(VmPermissions::WRITE) {
+        if write && !vma.permissions.contains(VmPermissions::WRITE) {
             return Err(FaultError::AccessDenied);
         }
-        if is_instruction_fetch && !vma.permissions.contains(VmPermissions::EXECUTE) {
+        if fetch && !vma.permissions.contains(VmPermissions::EXECUTE) {
             return Err(FaultError::AccessDenied);
         }
-        if is_user && !vma.permissions.contains(VmPermissions::USER) {
+        if user && !vma.permissions.contains(VmPermissions::USER) {
             return Err(FaultError::AccessDenied);
         }
         if vma.permissions.contains(VmPermissions::GUARD) {
             return Err(FaultError::AccessDenied);
         }
-        if is_present {
-            return Err(FaultError::AccessDenied);
-        }
-
-        let page_aligned_addr = addr & !0xFFF;
-        let offset_in_vma = page_aligned_addr - vma_entry.start;
-        let backing_offset = vma.backing_offset.checked_add(offset_in_vma).ok_or(FaultError::InvalidAddress)?;
-
-        let page = match &vma.backing {
-            VmaBacking::Reserved => return Err(FaultError::AccessDenied),
-            VmaBacking::Vmo(vmo) => vmo.page_for_mapping(backing_offset).map_err(|_| FaultError::OutOfMemory)?,
-        };
 
         let size = PageSize::Size4K;
         if vma.page_size != size {
             return Err(FaultError::InvalidAddress);
+        }
+        let VmaBacking::Vmo(vmo) = &vma.backing else { return Err(FaultError::AccessDenied) };
+
+        let virt = VirtAddr(addr & !0xFFF);
+        let backing_offset = vma.backing_offset.checked_add(virt.0 - vma_entry.start).ok_or(FaultError::InvalidAddress)?;
+
+        // a present page only faults for copy-on-write. anything else either lost a race or is denied
+        {
+            let state = self.pager.lock();
+            if let Some((_, _, flags)) = state.pager.translate(virt) {
+                if !(write && state.shared_pages.contains(&virt.0)) {
+                    let denied = (write && !flags.contains(PageFlags::WRITABLE)) || (fetch && flags.contains(PageFlags::NO_EXECUTE));
+                    return if denied { Err(FaultError::AccessDenied) } else { Ok(FaultStep::Done) };
+                }
+            }
+        }
+
+        let page = match vmo.page_for_fault(backing_offset, write).map_err(|_| FaultError::OutOfMemory)? {
+            PageLookup::Ready(page) => page,
+            PageLookup::Fill(fill) => return Ok(FaultStep::Wait(fill)),
         };
 
-        let (phys, cache) = match &page {
-            MappingPage::Owned(frame) => (PhysAddr(frame.phys()), PageFlags(0)),
-            MappingPage::Device { phys, cache } => (*phys, *cache),
+        let (phys, cache, shared) = match &page {
+            MappingPage::Owned(frame) => (PhysAddr(frame.phys()), PageFlags(0), false),
+            MappingPage::Shared(frame) => (PhysAddr(frame.phys()), PageFlags(0), true),
+            MappingPage::Device { phys, cache } => (*phys, *cache, false),
         };
+        let mut flags = vma.permissions.to_hardware_flags() | PageFlags::PRESENT | cache;
+        if shared {
+            flags = flags.remove(PageFlags::WRITABLE);
+        }
 
-        let virt = VirtAddr(page_aligned_addr);
-        let flags = vma.permissions.to_hardware_flags() | PageFlags::PRESENT | cache;
         let mut state = self.pager.lock();
-        let PagerState { pager, owned_pages } = &mut *state;
+        let PagerState { pager, owned_pages, shared_pages } = &mut *state;
+        let mut allocator = PCAllocator {};
 
         if let Some((installed_phys, installed_size, installed_flags)) = pager.translate(virt) {
+            // copy-on-write: swap the shared cache frame for the private copy
+            if shared_pages.contains(&virt.0) && !shared {
+                let MappingPage::Owned(frame) = page else { return Err(FaultError::InvalidAddress) };
+                pager.unmap_page_no_flush(virt, size).map_err(|_| FaultError::InvalidAddress)?;
+                shared_pages.remove(&virt.0);
+                let mapped = pager.map_page(virt, phys, flags, size, &mut allocator);
+                let retired = match mapped {
+                    Ok(()) => owned_pages.insert(virt.0, frame),
+                    Err(_) => owned_pages.remove(&virt.0),
+                };
+                drop(state);
+                // other cores may still translate to the shared frame
+                shootdown(virt.0, size.bytes());
+                drop(retired);
+                return match mapped {
+                    Ok(()) => Ok(FaultStep::Done),
+                    Err(error) => {
+                        self.accounting.sub_resident(size.bytes(), vma.accounting.charge);
+                        Err(if error == PagerError::OutOfMemory { FaultError::OutOfMemory } else { FaultError::InvalidAddress })
+                    },
+                };
+            }
+
             let mapping_mask = PageFlags::WRITABLE |
                 PageFlags::USER_ACCESSIBLE |
                 PageFlags::NO_EXECUTE |
                 PageFlags::WRITE_THROUGH |
                 PageFlags::NO_CACHE |
                 PageFlags::PAT_4K;
-
             if installed_phys != phys || installed_size != size || (installed_flags & mapping_mask) != (flags & mapping_mask) {
-                return Err(FaultError::AccessDenied);
+                // a private copy beat this shared lookup: let the access retry against it
+                return if shared { Ok(FaultStep::Done) } else { Err(FaultError::AccessDenied) };
             }
-
             return match (&page, owned_pages.get(&virt.0)) {
-                (MappingPage::Owned(frame), Some(installed)) if Arc::ptr_eq(frame, installed) => Ok(()),
-                (MappingPage::Device { .. }, None) => Ok(()),
+                (MappingPage::Owned(frame) | MappingPage::Shared(frame), Some(installed)) if Arc::ptr_eq(frame, installed) => {
+                    Ok(FaultStep::Done)
+                },
+                (MappingPage::Device { .. }, None) => Ok(FaultStep::Done),
                 _ => Err(FaultError::InvalidAddress),
             };
         }
@@ -573,23 +618,21 @@ impl VirtMemManager {
         if owned_pages.contains_key(&virt.0) {
             return Err(FaultError::InvalidAddress);
         }
-
-        if let MappingPage::Owned(frame) = page {
+        if let MappingPage::Owned(frame) | MappingPage::Shared(frame) = page {
             owned_pages.insert(virt.0, frame);
         }
 
-        let mut allocator = PCAllocator {};
         match pager.map_page(virt, phys, flags, size, &mut allocator) {
             Ok(()) => {
+                if shared {
+                    shared_pages.insert(virt.0);
+                }
                 self.accounting.add_resident(size.bytes(), vma.accounting.charge);
-                Ok(())
+                Ok(FaultStep::Done)
             },
             Err(error) => {
                 owned_pages.remove(&virt.0);
-                match error {
-                    PagerError::OutOfMemory => Err(FaultError::OutOfMemory),
-                    _ => Err(FaultError::InvalidAddress),
-                }
+                Err(if error == PagerError::OutOfMemory { FaultError::OutOfMemory } else { FaultError::InvalidAddress })
             },
         }
     }
@@ -601,7 +644,7 @@ impl VirtMemManager {
         }
 
         let mut state = self.pager.lock();
-        let PagerState { pager, owned_pages } = &mut *state;
+        let PagerState { pager, owned_pages, shared_pages } = &mut *state;
         let mut alloc_wrapper = PCAllocator {};
 
         let base_page_batch = ops().all(|op| {
@@ -674,6 +717,7 @@ impl VirtMemManager {
                                         if let Some(frame) = owned_pages.remove(&current) {
                                             retired.push(frame)
                                         };
+                                        shared_pages.remove(&current);
                                     }
                                     self.accounting.sub_resident(page_size.bytes(), *charge);
                                 },
@@ -688,7 +732,13 @@ impl VirtMemManager {
                         let mut hw_flags = permissions.to_hardware_flags();
                         hw_flags = hw_flags.insert(PageFlags::PRESENT);
                         while current < *end {
-                            if let Err(e) = pager.change_flags_no_flush(VirtAddr(current), hw_flags, *page_size) {
+                            // a shared cache frame stays read-only whatever the VMA allows, writes go through COW
+                            let flags = if *page_size == PageSize::Size4K && shared_pages.contains(&current) {
+                                hw_flags.remove(PageFlags::WRITABLE)
+                            } else {
+                                hw_flags
+                            };
+                            if let Err(e) = pager.change_flags_no_flush(VirtAddr(current), flags, *page_size) {
                                 if e != hal::mmu::pager::PagerError::NotMapped {
                                     return Err(VmError::MappingFailed);
                                 }
@@ -787,19 +837,6 @@ impl VirtMemManager {
 
         self.accounting.sub_reserved(stack.len);
         self.accounting.sub_committed(stack.len);
-    }
-
-    #[cfg(feature = "host-diagnostics")]
-    pub(crate) fn diagnostic_stack_layout(&self) -> (usize, usize) {
-        let mut mappings = 0;
-        let mut guards = 0;
-        self.vmas.for_each(|entry| {
-            mappings += 1;
-            if entry.value.permissions == VmPermissions::GUARD {
-                guards += 1;
-            }
-        });
-        (mappings, guards)
     }
 
     pub fn release_managed_stack(&mut self, stack: &ManagedUserStack) -> Result<(), VmError> {

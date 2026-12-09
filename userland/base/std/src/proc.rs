@@ -13,11 +13,15 @@ use vespertine_abi::{
 use vsys::{sys_invoke, sys_wait_many_until};
 
 use crate::{
-    Error, clock::get_monotonic_time, env
+    Error, time::get_monotonic_time, env
 };
 
 pub fn push_handle(target: HandleID, handle: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
-    let op = ProcOp::InsertHandle { source_handle: handle, rights };
+    push_handle_with_descendants(target, handle, rights, AccessRights::new())
+}
+
+pub fn push_handle_with_descendants(target: HandleID, handle: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> Result<HandleID, Error> {
+    let op = ProcOp::InsertHandle { source_handle: handle, rights, descendant_rights };
     let id = sys_invoke(target, &Invocation::Proc(op)).map_err(Error::from)?;
     Ok(HandleID(id))
 }

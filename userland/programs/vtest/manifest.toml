@@ -5,5 +5,9 @@ id = "core.vespertine.vtest"
 [entrypoints.main]
 binary = "vtest"
 
-[permissions]
-filesystem = "mutable"
+[[bind]]
+capability = "procman-create"
+
+[root]
+inherit = true
+rights = ["traverse", "list", "read", "write", "create", "remove"]

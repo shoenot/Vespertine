@@ -73,6 +73,7 @@ use crate::object::obj::{
     ObjectWaitFuture,
     matching_signals,
 };
+use crate::process::INIT_PID;
 use crate::process::notifications::{
     NotificationClaim,
     NotificationReceiver,
@@ -290,9 +291,7 @@ impl Future for WaitManyFuture<'_> {
 }
 
 impl ProcessControlBlock {
-    pub fn new_unregistered(mut init_table: HandleTable, name: String, credentials: Credentials) -> Result<Process, VmError> {
-        let default_pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
-
+    pub fn new_unregistered(mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>) -> Result<Process, VmError> {
         init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
 
         let vmm = VirtMemManager::try_new(&ALLOCATOR)?;
@@ -325,7 +324,9 @@ impl ProcessControlBlock {
     }
 
     pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
-        let proc = Self::new_unregistered(init_table, name, credentials).expect("cannot create kernel process address space");
+        let pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
+        let proc = Self::new_unregistered(init_table, name, credentials, pool)
+            .expect("cannot create kernel process address space");
         register_process(&proc);
         proc
     }
@@ -405,6 +406,7 @@ impl ProcessControlBlock {
     }
 
     pub fn request_terminate(&self, termination: ProcTermination) -> bool {
+        self.handles.write().seal();
         let started = {
             let mut lifecycle = self.lifecycle.lock();
             Self::begin_termination_locked(&mut lifecycle, termination)
@@ -492,9 +494,18 @@ impl ProcessControlBlock {
 
         unregister_process(self.proc_id);
 
-        self.handles.write().clear();
+        let entries = {
+            let mut handles = self.handles.write();
+            handles.seal();
+            core::mem::take(&mut handles.entries)
+        };
+        drop(entries);
+
         let wakers = self.completion_waiters.lock().take_wakers();
         wake_all(wakers);
+        if INIT_PID.get() == Some(&self.proc_id) {
+            panic!("init (pid {}) terminated: {:?}", self.proc_id, termination);
+        }
         true
     }
 
@@ -551,9 +562,6 @@ impl ProcessControlBlock {
         }
     }
 
-    #[cfg(feature = "host-diagnostics")]
-    pub(crate) fn diagnostic_unreaped_threads(&self) -> usize { self.unreaped_threads.load(Ordering::Acquire) }
-
     pub fn finish_thread_reap(&self) {
         let prev = self.unreaped_threads.fetch_sub(1, Ordering::AcqRel);
         assert!(prev != 0, "unregistered thread reached the reaper");
@@ -581,6 +589,8 @@ impl ProcessControlBlock {
 #[async_trait]
 impl KernelObject for ProcessControlBlock {
     fn type_name(&self) -> &'static str { "Process" }
+
+    fn as_any(&self) -> &dyn core::any::Any { self }
 
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
@@ -671,11 +681,6 @@ impl KernelObject for ProcessControlBlock {
                 let timeout = sleep_until_ticks(crate::time::uptime_deadline_ticks(deadline_ns));
                 self.wait_many(ctx, items_ptr, count, Some(timeout)).await
             },
-            Invocation::Proc(ProcOp::GetMonotonicTime) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-                self.require_self()?;
-                Ok(crate::time::get_uptime_ns() as usize)
-            },
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.require_self()?;
@@ -694,12 +699,12 @@ impl KernelObject for ProcessControlBlock {
                 }
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::InsertHandle { source_handle, rights }) => {
+            Invocation::Proc(ProcOp::InsertHandle { source_handle, rights, descendant_rights }) => {
                 calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let obj = caller.handles.read().resolve(source_handle, rights)?;
-                let new_handle_id = self.handles.write().insert(obj, rights);
-                Ok(new_handle_id.0)
+                let entry = caller.handles.read().resolve_entry(source_handle, rights)?
+                    .attenuated(rights, descendant_rights)?;
+                Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {
                 calling_rights.err_if_no(AccessRights::MUTATE)?;

@@ -1,10 +1,10 @@
 pub mod env;
-use vespertine_abi::app::hesper::{
-    HESPER_STATUS_INVALID_REQUEST,
-    HESPER_STATUS_NOT_FOUND,
-    HESPER_STATUS_OK,
+use vespertine_abi::app::launcher::{
+    LAUNCHER_STATUS_INVALID_REQUEST,
+    LAUNCHER_STATUS_NOT_FOUND,
+    LAUNCHER_STATUS_OK,
 };
-use vstd::hesper::{
+use vstd::launcher::{
     AppMetadataResponse,
     Launcher,
 };
@@ -61,8 +61,8 @@ impl ShellRuntime {
 
     pub fn run_command(&mut self, cmd: CommandNode) -> ShellResult {
         match cmd {
-            CommandNode::Run { exec, args } => {
-                return launch_command(exec.as_str(), &args, &self.context);
+            CommandNode::Run { exec, args, grants } => {
+                return launch_command(exec.as_str(), &args, grants, &self.context);
             },
             CommandNode::ChangeDir { path } => {
                 let display = path.to_string();
@@ -103,11 +103,11 @@ pub fn get_app_metadata(name: &str) -> Result<AppMetadataResponse, Error> {
     let mut launcher = Launcher::connect()?;
     let response = launcher.metadata(name)?;
 
-    if response.status != HESPER_STATUS_OK {
+    if response.status != LAUNCHER_STATUS_OK {
         return Err(match response.status {
-            HESPER_STATUS_NOT_FOUND => Error::not_found("application was not found".into()),
-            HESPER_STATUS_INVALID_REQUEST => Error::invalid_argument("application manifest is invalid".into()),
-            _ => Error::unknown("Hesper returned an unknown status".into()),
+            LAUNCHER_STATUS_NOT_FOUND => Error::not_found("application was not found".into()),
+            LAUNCHER_STATUS_INVALID_REQUEST => Error::invalid_argument("application manifest is invalid".into()),
+            _ => Error::unknown("Launcher returned an unknown status".into()),
         });
     }
 

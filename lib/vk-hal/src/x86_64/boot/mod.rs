@@ -34,6 +34,8 @@ pub fn direct_map_offset() -> usize { limine::direct_map_offset() }
 
 pub fn framebuffer() -> Option<BootFramebuffer> { limine::framebuffer() }
 
+pub fn initrd() -> Option<&'static [u8]> { limine::initrd() }
+
 pub fn for_each_memory_region(f: impl FnMut(BootMemoryRegion)) { limine::for_each_memory_region(f); }
 
 pub(crate) fn acpi_rsdp_addr() -> usize { limine::acpi_rsdp_addr() }

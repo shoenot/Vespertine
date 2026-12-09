@@ -1,31 +1,8 @@
 use crate::{
-    AccessRights,
-    BrokerOp,
-    CapabilityID,
-    ClockOp,
-    DirectoryOp,
-    FileOp,
-    HandleID,
-    InfoOp,
-    Invocation,
-    IoQueueOp,
-    MemManOp,
-    MemPoolOp,
-    NotificationOp,
-    PortalOp,
-    ProcManOp,
-    ProcOp,
-    Signal,
-    SocketOp,
-    SpawnCredentials,
-    SysError,
-    ThreadOp,
-    UserID,
-    VmoOp,
-    WaitOp,
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
 };
 
-pub const INVOCATION_WIRE_LEN: usize = 152;
+pub const INVOCATION_WIRE_LEN: usize = 176;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -64,7 +41,7 @@ fn rights(b: &[u8], at: usize) -> Result<AccessRights, SysError> { Ok(AccessRigh
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> {
     let op = &bytes[8..];
     Ok(match u32_at(bytes, 0)? {
-        0 => Invocation::Ping,
+        0 => Invocation::Local(decode_local(op)?),
         1 => Invocation::Info(decode_info(op)?),
         2 => Invocation::Directory(decode_directory(op)?),
         3 => Invocation::File(decode_file(op)?),
@@ -78,28 +55,37 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         }),
         7 => Invocation::ProcessManager(decode_procman(op)?),
         8 => Invocation::MemoryManager(single_variant(op, |b| Ok(MemManOp::CreatePool { limit: word(b, 0)? }))?),
-        9 => Invocation::Broker(single_variant(op, |b| {
-            Ok(BrokerOp::Request { capability: CapabilityID(word(b, 0)?), requested_rights: rights(b, 8)? })
-        })?),
-        10 => Invocation::MemPool(decode_mempool(op)?),
-        11 => Invocation::Clock(decode_clock(op)?),
-        12 => Invocation::Socket(decode_socket(op)?),
-        13 => Invocation::Portal(decode_portal(op)?),
-        14 => Invocation::Wait(decode_wait(op)?),
-        15 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
-        16 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
-        17 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
+        9 => Invocation::MemPool(decode_mempool(op)?),
+        10 => Invocation::Socket(decode_socket(op)?),
+        11 => Invocation::Portal(decode_portal(op)?),
+        12 => Invocation::Wait(decode_wait(op)?),
+        13 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
+        14 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
+        15 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
+        16 => Invocation::Volume(decode_volume(op)?),
         _ => return Err(BAD),
+    })
+}
+
+fn decode_local(op: &[u8]) -> Result<LocalOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => LocalOp::CreateSocketPair,
+        1 => LocalOp::CreatePacketPipe,
+        2 => LocalOp::CreatePortal { capability: CapabilityID(word(b, 0)?), max_rights: rights(b, 8)? },
+        3 => LocalOp::CreateEvent,
+        4 => LocalOp::GetMonotonicTime,
+        5 => LocalOp::GetRealTime { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
+        6 => LocalOp::Sleep { ns: word(b, 0)? },
+        _ => return Err(BAD), 
     })
 }
 
 fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
     let body = op.get(8..).ok_or(BAD)?;
     Ok(match u32_at(op, 0)? {
-        0 => SocketOp::Create,
-        1 => SocketOp::TryRead { buffer_ptr: word(body, 0)?, len: word(body, 8)? },
-        2 => SocketOp::CreatePacketPipe,
-        3 => SocketOp::PublishPacket {
+        0 => SocketOp::TryRead { buffer_ptr: word(body, 0)?, len: word(body, 8)? },
+        1 => SocketOp::PublishPacket {
             kind: u16::from_le_bytes(read(body, 0)?),
             flags: u16::from_le_bytes(read(body, 2)?),
             display_ptr: word(body, 8)?,
@@ -111,10 +97,10 @@ fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
     })
 }
 
-fn decode_spawn(body: &[u8]) -> Result<ProcManOp, SysError> {
-    let credentials = match u32_at(body, 72)? {
+fn decode_spawn(body: &[u8], has_descendant_rights: bool) -> Result<ProcManOp, SysError> {
+    let credentials = match u32_at(body, 80)? {
         0 => SpawnCredentials::Inherit,
-        1 => SpawnCredentials::User { user: userid(body, 76)? },
+        1 => SpawnCredentials::User { user: userid(body, 84)? },
         _ => return Err(BAD),
     };
 
@@ -123,19 +109,33 @@ fn decode_spawn(body: &[u8]) -> Result<ProcManOp, SysError> {
         name_len: word(body, 8)?,
         exec_handle: HandleID(word(body, 16)?),
         root_handle: HandleID(word(body, 24)?),
-        root_rights: AccessRights(byte(body, 32)?),
+        root_rights: rights(body, 32)?,
+        root_descendant_rights: if has_descendant_rights {
+            rights(body, 33)?
+        } else {
+            AccessRights::new()
+        },
         cwd_handle: HandleID(word(body, 40)?),
-        cwd_rights: AccessRights(byte(body, 48)?),
+        cwd_rights: rights(body, 48)?,
+        cwd_descendant_rights: if has_descendant_rights {
+            rights(body, 49)?
+        } else {
+            AccessRights::new()
+        },
         source: HandleID(word(body, 56)?),
         sink: HandleID(word(body, 64)?),
+        report: HandleID(word(body, 72)?),
         credentials,
-        capabilities_ptr: word(body, 80)?,
-        capabilities_len: word(body, 88)?,
-        args_buffer_ptr: word(body, 96)?,
-        args_buffer_len: word(body, 104)?,
-        env_buffer_ptr: word(body, 112)?,
-        env_buffer_len: word(body, 120)?,
-        start_suspended: bool_at(body, 128)?,
+        capabilities_ptr: word(body, 88)?,
+        capabilities_len: word(body, 96)?,
+        args_buffer_ptr: word(body, 104)?,
+        args_buffer_len: word(body, 112)?,
+        env_buffer_ptr: word(body, 120)?,
+        env_buffer_len: word(body, 128)?,
+        start_suspended: bool_at(body, 136)?,
+        has_descendant_grants: has_descendant_rights && bool_at(body, 137)?,
+        pool: HandleID(word(body, 144)?),
+        interpreter: HandleID(word(body, 152)?),
     })
 }
 
@@ -165,6 +165,44 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
             destination_name: word(b, 24)?,
             destination_name_len: word(b, 32)?,
         },
+        9 => DirectoryOp::OpenTyped {
+            start: handle(b, 0)?,
+            path_ptr: word(b, 8)?,
+            path_len: word(b, 16)?,
+            rights: rights(b, 24)?,
+            expected: match u32_at(b, 28)? {
+                1 => ObjectType::File,
+                2 => ObjectType::Directory,
+                3 => ObjectType::Other,
+                _ => return Err(BAD),
+            },
+        },
+        10 => DirectoryOp::OpenDirectory {
+            start: handle(b, 0)?,
+            path_ptr: word(b, 8)?,
+            path_len: word(b, 16)?,
+            rights: rights(b, 24)?,
+            descendant_rights: rights(b, 25)?,
+        },
+        11 => DirectoryOp::OpenBeneath {
+            path_ptr: word(b, 0)?,
+            path_len: word(b, 8)?,
+            rights: rights(b, 16)?,
+            descendant_rights: rights(b, 17)?,
+        },
+        12 => DirectoryOp::ExportTree { rights: rights(b, 0)?, descendant_rights: rights(b, 1)? },
+        13 => DirectoryOp::EditPath {
+            start: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?,
+            edit: match byte(b, 24)? {
+                0 => crate::PathEdit::CreateFile,
+                1 => crate::PathEdit::CreateDirectory,
+                2 => crate::PathEdit::Unlink,
+                3 => crate::PathEdit::RemoveDirectory,
+                _ => return Err(BAD),
+            },
+        },
+        14 => DirectoryOp::RenamePath { start: handle(b, 0)?, from_ptr: word(b, 8)?, from_len: word(b, 16)?, to_ptr: word(b, 24)?, to_len: word(b, 32)? },
+        15 => DirectoryOp::ViewPath { buffer_ptr: word(b, 0)?, buffer_len: word(b, 8)? },
         _ => return Err(BAD),
     })
 }
@@ -206,6 +244,7 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
         },
         10 => FileOp::ChangePermissions { new: u16::from_le_bytes(read(b, 0)?) },
         11 => FileOp::ChangeOwner { new: userid(b, 0)? },
+        12 => FileOp::SetAppend { enabled: byte(b, 0)? },
         _ => return Err(BAD),
     })
 }
@@ -228,14 +267,13 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         1 => ProcOp::Terminate { reason: u32_at(b, 0)? },
         2 => ProcOp::GetInfo { info_ptr: word(b, 0)? },
         3 => ProcOp::SpawnThread { entry: word(b, 0)?, arg: word(b, 8)?, stack_size: word(b, 16)?, priority: byte(b, 24)? },
-        4 => ProcOp::InsertHandle { source_handle: handle(b, 0)?, rights: rights(b, 8)? },
+        4 => ProcOp::InsertHandle { source_handle: handle(b, 0)?, rights: rights(b, 8)?, descendant_rights: rights(b, 9)? },
         5 => ProcOp::SetFsBase { fs_base: word(b, 0)? },
         6 => ProcOp::Unmap { vaddr: word(b, 0)?, len: word(b, 8)? },
         7 => ProcOp::Mprotect { vaddr: word(b, 0)?, len: word(b, 8)?, prot: word(b, 16)? },
         8 => ProcOp::SendSignal { code: u32_at(b, 0)? },
         9 => ProcOp::ClaimNotifications,
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
-        11 => ProcOp::GetMonotonicTime,
         _ => return Err(BAD),
     })
 }
@@ -243,9 +281,14 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
 fn decode_procman(op: &[u8]) -> Result<ProcManOp, SysError> {
     let b = op.get(8..).ok_or(BAD)?;
     match u32_at(op, 0)? {
-        0 => decode_spawn(b),
+        0 => decode_spawn(b, false),
+        4 => decode_spawn(b, true),
         1 => Ok(ProcManOp::List { request_id: u32_at(b, 0)?, offset: word(b, 8)?, sink: handle(b, 16)? }),
         2 => Ok(ProcManOp::Open { pid: word(b, 0)?, rights: rights(b, 8)? }),
+        3 => Ok(ProcManOp::CreateNamespace {
+            bindings_ptr: word(b, 0)?,
+            bindings_len: word(b, 8)?,
+        }),
         _ => Err(BAD),
     }
 }
@@ -256,17 +299,7 @@ fn decode_mempool(op: &[u8]) -> Result<MemPoolOp, SysError> {
         0 => MemPoolOp::AllocateVmo { size: word(b, 0)? },
         1 => MemPoolOp::CreateSubPool { limit: word(b, 0)? },
         2 => MemPoolOp::RequestExpansion { additional_bytes: word(b, 0)? },
-        4 => MemPoolOp::CreateEvent,
         3 => MemPoolOp::CreateIoQueue { entries: word(b, 0)? },
-        _ => return Err(BAD),
-    })
-}
-
-fn decode_clock(op: &[u8]) -> Result<ClockOp, SysError> {
-    let b = op.get(8..).ok_or(BAD)?;
-    Ok(match u32_at(op, 0)? {
-        0 => ClockOp::GetTimestamp { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
-        1 => ClockOp::Sleep { ns: word(b, 0)? },
         _ => return Err(BAD),
     })
 }
@@ -274,10 +307,20 @@ fn decode_clock(op: &[u8]) -> Result<ClockOp, SysError> {
 fn decode_portal(op: &[u8]) -> Result<PortalOp, SysError> {
     let b = op.get(8..).ok_or(BAD)?;
     Ok(match u32_at(op, 0)? {
-        0 => PortalOp::Create { capability: CapabilityID(word(b, 0)?), max_rights: rights(b, 8)? },
-        1 => PortalOp::Offer { handle: handle(b, 0)?, max_rights: rights(b, 8)? },
-        2 => PortalOp::Accept { offer_id: word(b, 0)?, requested_rights: rights(b, 8)? },
-        3 => PortalOp::Revoke { offer_id: word(b, 0)? },
+        0 => PortalOp::Offer { handle: handle(b, 0)?, max_rights: rights(b, 8)? },
+        1 => PortalOp::Accept { offer_id: word(b, 0)?, requested_rights: rights(b, 8)? },
+        2 => PortalOp::Revoke { offer_id: word(b, 0)? },
+        3 => PortalOp::Connect { capability: CapabilityID(word(b, 0)?), requested_rights: rights(b, 8)? },
+        4 => PortalOp::OfferWithDescendants {
+            handle: handle(b, 0)?,
+            max_rights: rights(b, 8)?,
+            max_descendant_rights: rights(b, 9)?,
+        },
+        5 => PortalOp::AcceptWithDescendants {
+            offer_id: word(b, 0)?,
+            requested_rights: rights(b, 8)?,
+            requested_descendant_rights: rights(b, 9)?,
+        },
         _ => return Err(BAD),
     })
 }
@@ -289,6 +332,23 @@ fn decode_wait(op: &[u8]) -> Result<WaitOp, SysError> {
         1 => WaitOp::Many { items_ptr: word(b, 0)?, count: word(b, 8)? },
         3 => WaitOp::ManyUntil { items_ptr: word(b, 0)?, count: word(b, 8)?, deadline_ns: word(b, 16)? },
         2 => WaitOp::ManyTimed { items_ptr: word(b, 0)?, count: word(b, 8)?, timeout_ns: word(b, 16)? },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_volume(op: &[u8]) -> Result<VolumeOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => VolumeOp::Mount { ceiling: rights(b, 0)? },
+        1 => VolumeOp::ExportSubtree { namespace: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, ceiling: rights(b, 24)? },
+        2 => VolumeOp::GetDiskUsage { buffer_ptr: word(b, 0)? },
+        3 => VolumeOp::ExportSubtreeForUser {
+            namespace: handle(b, 0)?,
+            path_ptr: word(b, 8)?,
+            path_len: word(b, 16)?,
+            ceiling: rights(b, 24)?,
+            user: UserID(u16::from_le_bytes(read(b, 26)?)),
+        },
         _ => return Err(BAD),
     })
 }

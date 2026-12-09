@@ -1,0 +1,7 @@
+app = "core.vespertine.sys"
+
+[[bind]]
+service = "Auth"
+
+[[bind]]
+capability = "procman-list"

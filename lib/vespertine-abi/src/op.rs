@@ -2,12 +2,23 @@ use core::fmt::Debug;
 
 use super::*;
 
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum LocalOp {
+    CreateSocketPair,
+    CreatePacketPipe,
+    CreatePortal { capability: CapabilityID, max_rights: AccessRights },
+    CreateEvent,
+    GetMonotonicTime,
+    GetRealTime { s_ptr: usize, ns_ptr: usize },
+    Sleep { ns: usize },
+}
+
 #[repr(C)]
 #[derive(Debug)]
 pub enum SocketOp {
-    Create,
     TryRead { buffer_ptr: usize, len: usize },
-    CreatePacketPipe,
     PublishPacket {
         kind: u16,
         flags: u16,
@@ -64,7 +75,41 @@ pub enum DirectoryOp {
         destination_parent: HandleID,
         destination_name: usize,
         destination_name_len: usize,
-    }
+    },
+    OpenTyped {
+        start: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        rights: AccessRights,
+        expected: ObjectType,
+    },
+    OpenDirectory {
+        start: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        rights: AccessRights,
+        descendant_rights: AccessRights,
+    },
+    OpenBeneath {
+        path_ptr: usize,
+        path_len: usize,
+        rights: AccessRights,
+        descendant_rights: AccessRights,
+    },
+    ExportTree { rights: AccessRights, descendant_rights: AccessRights },
+    EditPath { start: HandleID, path_ptr: usize, path_len: usize, edit: PathEdit },
+    RenamePath { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
+    ViewPath { buffer_ptr: usize, buffer_len: usize },
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy)]
+pub enum PathEdit {
+    CreateFile,
+    CreateDirectory,
+    Unlink,
+    RemoveDirectory,
+
 }
 
 #[repr(C)]
@@ -123,6 +168,9 @@ pub enum FileOp {
     ChangeOwner {
         new: UserID,
     },
+    SetAppend {
+        enabled: u8,
+    }
 }
 
 #[repr(C)]
@@ -154,6 +202,7 @@ pub enum ProcOp {
     InsertHandle {
         source_handle: HandleID,
         rights: AccessRights,
+        descendant_rights: AccessRights,
     },
     SetFsBase {
         fs_base: usize,
@@ -174,7 +223,6 @@ pub enum ProcOp {
     Exit {
         code: u32,
     },
-    GetMonotonicTime,
 }
 
 #[repr(C)]
@@ -186,8 +234,18 @@ pub enum ThreadOp {
 }
 
 pub const PROC_NAME_LEN_MAX: usize = 128;
+pub const SPAWN_ARGS_MAX: usize = 2 * 1024 * 1024;
+pub const SPAWN_GRANTS_MAX: usize = 1024;
+pub const NAMESPACE_BINDINGS_MAX_BYTES: usize = 16 * 1024;
+pub const NAMESPACE_BINDING_HEADER_LEN: usize = 12;
+pub const NAMESPACE_BINDING_OBJECT: u8 = 0;
+pub const NAMESPACE_BINDING_TREE: u8 = 2;
+pub const NAMESPACE_BINDING_SLOT: u8 = 3;
+/// An empty synthetic directory, so a path exists without granting anything. Bindings may
+/// sit beneath it. The handle must be 0 and the rights empty.
+pub const NAMESPACE_BINDING_DIRECTORY: u8 = 4;
 
-#[repr(C)]
+#[repr(C, u32)]
 #[derive(Debug)]
 pub enum ProcManOp {
     /// Creates a process from an executable handle. Arguments are supplied as NUL-terminated strings in a single buffer.
@@ -199,10 +257,13 @@ pub enum ProcManOp {
         exec_handle: HandleID,
         root_handle: HandleID,
         root_rights: AccessRights,
+        root_descendant_rights: AccessRights,
         cwd_handle: HandleID,
         cwd_rights: AccessRights,
+        cwd_descendant_rights: AccessRights,
         source: HandleID,
         sink: HandleID,
+        report: HandleID,
         credentials: SpawnCredentials,
 
         capabilities_ptr: usize,
@@ -215,16 +276,24 @@ pub enum ProcManOp {
         env_buffer_len: usize,
 
         start_suspended: bool,
-    },
+        /// Interpret byte 9 of each capability record as descendant rights.
+        has_descendant_grants: bool,
+        pool: HandleID,
+        interpreter: HandleID,
+    } = 4,
     List {
         request_id: u32,
         offset: usize,
         sink: HandleID,
-    },
+    } = 1,
     Open {
         pid: usize,
         rights: AccessRights,
-    },
+    } = 2,
+    CreateNamespace {
+        bindings_ptr: usize,
+        bindings_len: usize,
+    } = 3,
 }
 
 #[repr(C)]
@@ -240,14 +309,6 @@ pub enum MemPoolOp {
     CreateSubPool { limit: usize },
     RequestExpansion { additional_bytes: usize },
     CreateIoQueue { entries: usize },
-    CreateEvent,
-}
-
-#[repr(C)]
-#[derive(Debug)]
-pub enum ClockOp {
-    GetTimestamp { s_ptr: usize, ns_ptr: usize },
-    Sleep { ns: usize },
 }
 
 #[repr(C)]
@@ -268,10 +329,20 @@ pub enum BrokerOp {
 #[repr(C)]
 #[derive(Debug)]
 pub enum PortalOp {
-    Create { capability: CapabilityID, max_rights: AccessRights },
     Offer { handle: HandleID, max_rights: AccessRights },
     Accept { offer_id: usize, requested_rights: AccessRights },
     Revoke { offer_id: usize },
+    Connect { capability: CapabilityID, requested_rights: AccessRights },
+    OfferWithDescendants {
+        handle: HandleID,
+        max_rights: AccessRights,
+        max_descendant_rights: AccessRights,
+    },
+    AcceptWithDescendants {
+        offer_id: usize,
+        requested_rights: AccessRights,
+        requested_descendant_rights: AccessRights,
+    },
 }
 
 #[repr(C)]
@@ -290,4 +361,26 @@ pub enum IoQueueOp {
 #[derive(Debug)]
 pub enum InfoOp {
     GetSnapshot { buffer_ptr: usize, len: usize },
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum VolumeOp {
+    Mount { ceiling: AccessRights },
+    ExportSubtree {
+        namespace: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        ceiling: AccessRights,
+    },
+    GetDiskUsage {
+        buffer_ptr: usize,
+    },
+    ExportSubtreeForUser {
+        namespace: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        ceiling: AccessRights,
+        user: UserID,
+    },
 }

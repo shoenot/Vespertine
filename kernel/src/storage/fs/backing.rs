@@ -1,0 +1,179 @@
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::fmt::Debug;
+use core::num::NonZeroUsize;
+
+use async_trait::async_trait;
+use vespertine_abi::{
+    AccessRights,
+    DirEntryType,
+    FileStat,
+    ObjectType,
+    UserID,
+};
+
+use crate::object::invoke::InvocationError;
+use crate::object::{
+    InvocationResult,
+    KObj,
+};
+
+/// Held by a mounted volume or the boot publisher. A derived directory exposes
+/// only BackingDirectory, so delegation cannot select a new account class.
+pub trait RootIssuer: Debug + Send + Sync {
+    fn issue(&self, user: UserID) -> (Identity, DirRef);
+}
+
+pub type DirRef = Arc<dyn BackingDirectory>;
+pub type ClockRef = Arc<dyn AncestryClock>;
+
+pub const NAME_MAX: usize = 254;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Name<'a>(&'a str);
+
+impl<'a> Name<'a> {
+    pub fn new(raw: &'a str) -> InvocationResult<Self> {
+        if raw.is_empty() || raw == "." || raw == ".." || raw.contains('/') || raw.as_bytes().contains(&0) {
+            return Err(InvocationError::InvalidArgument);
+        }
+        if raw.len() > NAME_MAX {
+            return Err(InvocationError::NameTooLong);
+        };
+        Ok(Self(raw))
+    }
+
+    pub fn as_str(self) -> &'a str { self.0 }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rights {
+    pub here: AccessRights,
+    pub below: AccessRights,
+}
+
+impl Rights {
+    pub(crate) fn for_tree(ceiling: AccessRights) -> Self { Self::new(ceiling.directory_operations(), ceiling) }
+
+    pub const fn new(here: AccessRights, below: AccessRights) -> Self { Self { here, below } }
+
+    pub fn limited_by(self, other: Self) -> Self { Self::new(self.here & other.here, self.below & other.below) }
+
+    pub fn require(self, wanted: Self) -> InvocationResult<Self> {
+        if self.here.contains(wanted.here) && self.below.contains(wanted.below) { Ok(wanted) } else { Err(InvocationError::AccessDenied) }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct OpenRequest {
+    pub expected: Option<ObjectType>,
+    pub authority: Rights,
+}
+
+impl OpenRequest {
+    pub fn authorize(self, kind: ObjectType, available: Rights) -> InvocationResult<Rights> {
+        if self.expected.is_some_and(|wanted| wanted != kind) {
+            return Err(InvocationError::TypeMismatch);
+        }
+        if kind != ObjectType::Directory && !self.authority.below.is_empty() {
+            return Err(InvocationError::TypeMismatch);
+        }
+        available.require(self.authority)
+    }
+}
+
+#[async_trait]
+pub trait AncestryClock: Send + Sync + Debug {
+    async fn epoch(&self) -> InvocationResult<u64>;
+}
+
+/// an identity pinned for as long as the reference is held
+pub type Identity = Arc<dyn Any + Send + Sync>;
+
+#[derive(Clone)]
+pub enum Entry {
+    Directory { id: Identity, dir: DirRef },
+    Object { id: Identity, kind: ObjectType },
+}
+
+impl Entry {
+    pub fn id(&self) -> &Identity {
+        match self {
+            Self::Directory { id, .. } | Self::Object { id, .. } => id,
+        }
+    }
+}
+
+pub enum OpenValue {
+    Directory { id: Identity, dir: DirRef },
+    Object { id: Identity, description: KObj },
+}
+
+pub struct BackingOpened {
+    pub value: OpenValue,
+    pub rights: Rights,
+}
+
+#[derive(Clone, Copy)]
+pub enum CreateKind {
+    File,
+    Directory,
+}
+
+#[derive(Clone, Copy)]
+pub enum RemoveKind {
+    File,
+    Directory,
+}
+
+#[derive(Clone, Copy)]
+pub enum CommitAt {
+    HeldDirectory,
+    Epoch(u64),
+}
+
+pub struct Page {
+    pub entries: Vec<(String, DirEntryType)>,
+    pub next: Option<usize>,
+}
+
+#[async_trait]
+pub trait BackingDirectory: Debug + Send + Sync {
+    fn as_any(&self) -> &dyn Any;
+
+    fn clock(&self) -> ClockRef;
+
+    async fn check_live(&self) -> InvocationResult<()>;
+
+    async fn authorize_directory(&self, available: Rights, request: OpenRequest) -> InvocationResult<Rights>;
+
+    async fn lookup(&self, name: Name<'_>, parent: Rights) -> InvocationResult<Entry>;
+
+    async fn open_child(&self, name: Name<'_>, parent: Rights, request: OpenRequest) -> InvocationResult<BackingOpened>;
+
+    async fn matches_child(&self, name: Name<'_>, saved: &Identity, parent: Rights) -> InvocationResult<bool> {
+        match self.lookup(name, parent).await {
+            Ok(entry) => Ok(Arc::ptr_eq(entry.id(), saved)),
+            Err(InvocationError::PathNotFound) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn stat(&self, held: Rights) -> InvocationResult<FileStat>;
+
+    async fn list(&self, held: Rights, offset: usize, limit: NonZeroUsize) -> InvocationResult<Page>;
+
+    async fn create(
+        &self, name: Name<'_>, parent: Rights, kind: CreateKind, owner: UserID, at: CommitAt,
+    ) -> InvocationResult<BackingOpened>;
+
+    async fn unlink(&self, name: Name<'_>, parent: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()>;
+
+    async fn rename(
+        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, directory_required: bool,
+        at: CommitAt,
+    ) -> InvocationResult<()>;
+}

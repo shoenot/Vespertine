@@ -1,0 +1,191 @@
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use vconfig::ConfigError;
+use vconfig::manifest::{AppManifest, validate_component};
+use vconfig::policy::{AppPolicy, BindKey, BindRule, Grants};
+use vespertine_abi::tag::*;
+use vespertine_abi::{AccessRights as R, CapabilityID};
+use vstd::prelude::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Supplier {
+    Dawn,
+    Caller,
+}
+
+#[derive(Debug)]
+pub struct CapSpec {
+    pub name: &'static str,
+    pub supplier: Supplier,
+    pub slots: &'static [(CapabilityID, R)],
+}
+
+pub const CATALOG: &[CapSpec] = &[
+    CapSpec { name: "framebuffer", supplier: Supplier::Dawn, slots: &[(CAP_FRAMEBUFFER, R::READ.union(R::WRITE).union(R::MUTATE))] },
+    CapSpec { name: "procman-list", supplier: Supplier::Dawn, slots: &[(CAP_PROCMAN, R::READ.union(R::LIST))] },
+    CapSpec { name: "procman-create", supplier: Supplier::Dawn, slots: &[(CAP_PROCMAN, R::CREATE)] },
+    CapSpec { name: "term-connect", supplier: Supplier::Caller, slots: &[(CAP_TERM_CONNECT, R::READ)] },
+    CapSpec { name: "term-control", supplier: Supplier::Caller, slots: &[(CAP_APP_TERM_REQUEST, R::WRITE), (CAP_APP_TERM_REPLY, R::READ)] },
+    CapSpec { name: "spawn", supplier: Supplier::Dawn, slots: &[(CAP_SPAWN, R::CREATE)] },
+];
+
+#[derive(Debug)]
+pub enum PlannedBind {
+    Service(String),
+    Capability(&'static CapSpec),
+    Tree { path: String, rights: R },
+    Home { rights: R },
+    System { rights: R },
+    Account { rights: R },
+}
+
+#[derive(Debug)]
+pub struct PlannedAccept {
+    pub spec: &'static CapSpec,
+    pub optional: bool,
+}
+
+#[derive(Debug)]
+pub struct LaunchPlan {
+    pub binds: Vec<PlannedBind>,
+    pub accepts: Vec<PlannedAccept>,
+    /// ceiling on the caller's delegated working directory, empty means no delegation
+    pub cwd: R,
+    /// Some(ceiling): run in the caller's namespace, limited to ceiling
+    pub root: Option<R>,
+    /// ceiling on paths designated by the caller's arguments, empty means none are accepted
+    pub arguments: R,
+    /// ceiling on what the user grants explicitly with `run`, empty means none are accepted
+    pub run: R,
+}
+
+pub fn config_error(error: ConfigError) -> Error {
+    match error {
+        ConfigError::Invalid(message) => Error::invalid_argument(message),
+        ConfigError::Parse(message) => Error::invalid_encoding(message),
+        ConfigError::NotFound(message) => Error::not_found(message),
+    }
+}
+
+pub fn plan(manifest: &AppManifest, policy: &AppPolicy) -> Result<LaunchPlan, Error> {
+    if policy.app != manifest.application.id {
+        return Err(Error::access_denied("launch policy names a different application".into()));
+    }
+    plan_grants(&manifest.grants, &policy.grants)
+}
+
+pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error> {
+    let mut keys = Vec::with_capacity(wants.binds.len());
+    let mut binds = Vec::with_capacity(wants.binds.len());
+    for want in &wants.binds {
+        let key = want.key().map_err(config_error)?;
+        if keys.contains(&key) {
+            return Err(Error::invalid_argument(format!("duplicate binding {key:?}")));
+        }
+        let allow = allowed_bind(&allows.binds, &key)?;
+        binds.push(match &key {
+            BindKey::Service(name) => {
+                validate_component(name, "service name").map_err(config_error)?;
+                PlannedBind::Service(name.clone())
+            },
+            BindKey::Capability(name) => PlannedBind::Capability(spec(name, Supplier::Dawn)?),
+            BindKey::Tree(path) => PlannedBind::Tree { path: absolute(path)?, rights: tree_rights(want, allow)? },
+            BindKey::Home => PlannedBind::Home { rights: tree_rights(want, allow)? },
+            BindKey::System => PlannedBind::System { rights: tree_rights(want, allow)? },
+            BindKey::Account => PlannedBind::Account { rights: tree_rights(want, allow)? },
+        });
+        keys.push(key);
+    }
+
+    let mut accepts: Vec<PlannedAccept> = Vec::with_capacity(wants.accepts.len());
+    for want in &wants.accepts {
+        if accepts.iter().any(|planned| planned.spec.name == want.capability) {
+            return Err(Error::invalid_argument(format!("duplicate accept '{}'", want.capability)));
+        }
+        if !allows.accepts.iter().any(|allow| allow.capability == want.capability) {
+            return Err(Error::access_denied(format!("policy does not allow accepting '{}'", want.capability)));
+        }
+        accepts.push(PlannedAccept { spec: spec(&want.capability, Supplier::Caller)?, optional: want.optional });
+    }
+
+    // bindings can't nest, so overlapping kinds would reach the kernel as a bare InvalidArgument
+    let has = |test: fn(&PlannedBind) -> bool| binds.iter().any(test);
+    if has(|bind| matches!(bind, PlannedBind::System { .. }))
+        && has(|bind| matches!(bind, PlannedBind::Tree { .. } | PlannedBind::Home { .. } | PlannedBind::Service(_)))
+    {
+        return Err(Error::invalid_argument("a system bind already covers trees, home and services".into()));
+    }
+    if has(|bind| matches!(bind, PlannedBind::Account { .. })) && has(|bind| matches!(bind, PlannedBind::Home { .. })) {
+        return Err(Error::invalid_argument("an account bind already covers home".into()));
+    }
+
+    let root = match (wants.root.inherit, allows.root.inherit) {
+        (false, _) => None,
+        (true, false) => return Err(Error::access_denied("policy does not allow inheriting the caller's view".into())),
+        (true, true) => {
+            if has(|bind| !matches!(bind, PlannedBind::Capability(_))) || !wants.cwd.rights.is_empty() || !wants.arguments.rights.is_empty() {
+                return Err(Error::invalid_argument("an app that inherits its view cannot declare namespace binds, [cwd], or [arguments]".into()));
+            }
+            let ceiling = rights(&wants.root.rights)? & rights(&allows.root.rights)?;
+            if !ceiling.contains(R::TRAVERSE) {
+                return Err(Error::access_denied("approved root rights lack traverse".into()));
+            }
+            Some(ceiling)
+        },
+    };
+
+    let arguments = rights(&wants.arguments.rights)? & rights(&allows.arguments.rights)?;
+    let cwd = rights(&wants.cwd.rights)? & rights(&allows.cwd.rights)?;
+    let run = rights(&allows.run.rights)?;
+    Ok(LaunchPlan { binds, accepts, cwd, root, arguments, run })
+}
+
+fn allowed_bind<'a>(allows: &'a [BindRule], key: &BindKey) -> Result<&'a BindRule, Error> {
+    allows
+        .iter()
+        .find(|rule| rule.key().ok().as_ref() == Some(key))
+        .ok_or_else(|| Error::access_denied(format!("policy does not allow binding {key:?}")))
+}
+
+fn spec(name: &str, supplier: Supplier) -> Result<&'static CapSpec, Error> {
+    let spec = CATALOG.iter().find(|spec| spec.name == name).ok_or_else(|| Error::not_found(format!("unknown capability '{name}'")))?;
+    if spec.supplier != supplier {
+        let place = if supplier == Supplier::Dawn { "[[bind]]" } else { "[[accept]]" };
+        return Err(Error::invalid_argument(format!("capability '{name}' cannot appear in {place}")));
+    }
+    Ok(spec)
+}
+
+fn tree_rights(want: &BindRule, allow: &BindRule) -> Result<R, Error> {
+    let approved = rights(&want.rights)? & rights(&allow.rights)?;
+    if !approved.contains(R::TRAVERSE) {
+        return Err(Error::access_denied("approved tree rights lack traverse".into()));
+    }
+    Ok(approved)
+}
+
+fn absolute(path: &str) -> Result<String, Error> {
+    if !path.starts_with('/') || path == "/" || path.split('/').skip(1).any(|part| part.is_empty() || part == "." || part == "..") {
+        return Err(Error::invalid_argument(format!("invalid tree path '{path}'")));
+    }
+    Ok(path.into())
+}
+
+pub fn rights(names: &[String]) -> Result<R, Error> {
+    names.iter().try_fold(R::new(), |acc, name| {
+        let right = match name.as_str() {
+            "read" => R::READ,
+            "write" => R::WRITE,
+            "execute" => R::EXECUTE,
+            "traverse" => R::TRAVERSE,
+            "list" => R::LIST,
+            "create" => R::CREATE,
+            "remove" => R::REMOVE,
+            "mutate" => R::MUTATE,
+            other => return Err(Error::invalid_argument(format!("unknown right '{other}'"))),
+        };
+        Ok(acc | right)
+    })
+}

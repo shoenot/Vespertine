@@ -1,0 +1,7 @@
+app = "ports.fastfetch-cli.fastfetch"
+
+[[bind]]
+service = "VRegistry"
+
+[[bind]]
+service = "System"

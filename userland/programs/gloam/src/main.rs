@@ -20,11 +20,11 @@ use vespertine_abi::tag::{
     CAP_TERM_CONNECT,
 };
 
-use vstd::portal::{PortalFactory, offer_handle};
+use vstd::portal::{create_portal, offer_handle};
 use vrt::thread as rt_thread;
-use vstd::clock::Time;
+use vstd::time::Time;
 use vstd::fb::Framebuffer;
-use vstd::hesper::Launcher;
+use vstd::launcher::{Launcher, Place, Program, Stdio};
 use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
@@ -70,10 +70,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let (app_replies, term_replies) = Socket::new_packet_pipe()?;
 
     let (blink_read, blink_write) = Socket::new_pair()?;
-    let (connector, accept) = PortalFactory::request()?
-        .create(CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    let connector = Socket::from_handle(connector);
-    let accept = Socket::from_handle(accept);
+    let (connector, accept) = create_portal(CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
 
     let mut grid = TerminalGrid {
         width_chars,
@@ -102,26 +99,16 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     log.write_string("Launching dusk".into())?;
 
     let control = [
-        CapabilityGrant {
-            id: app_requests.handle(),
-            rights: AccessRights::WRITE,
-            capability: CAP_APP_TERM_REQUEST,
-        },
-        CapabilityGrant {
-            id: app_replies.handle(),
-            rights: AccessRights::READ,
-            capability: CAP_APP_TERM_REPLY,
-        },
-        CapabilityGrant {
-            id: connector.handle(),
-            rights: AccessRights::READ,
-            capability: CAP_TERM_CONNECT,
-        },
+        CapabilityGrant::direct(app_requests.handle(), AccessRights::WRITE, CAP_APP_TERM_REQUEST),
+        CapabilityGrant::direct(app_replies.handle(), AccessRights::READ, CAP_APP_TERM_REPLY),
+        CapabilityGrant::direct(connector.handle(), AccessRights::READ, CAP_TERM_CONNECT),
     ];
 
 
     let shell = Launcher::connect()?.launch_with_capabilities(
-        "dusk", &[], app_stdin.handle(), app_stdout.handle(), env::cwd(), &control,
+        Program::App("dusk"), &[],
+        Stdio { source: app_stdin.handle(), sink: app_stdout.handle(), report: app_stdout.handle() },
+        Place::root(), Place::cwd(), &[], &control,
     )?;
 
     if let Err(e) = shell.resume() {

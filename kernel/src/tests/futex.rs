@@ -86,7 +86,12 @@ extern "C" fn futex_worker(addr: usize) -> ! {
 pub(super) fn run() {
     crate::klogln!(Info, "Test/Futex", "Demand fault, counted wake, and cancellation");
     COMPLETE.store(false, Ordering::Relaxed);
-    let process = ProcessControlBlock::new_unregistered(HandleTable::new(), "futex-diagnostics".into(), Credentials::system())
+    let process = ProcessControlBlock::new_unregistered(
+        HandleTable::new(),
+        "futex-diagnostics".into(),
+        Credentials::system(),
+        alloc::sync::Arc::new(crate::object::mempool::MemPool::new(None, None)),
+    )
         .expect("create futex test process");
     let addr = process
         .vmm

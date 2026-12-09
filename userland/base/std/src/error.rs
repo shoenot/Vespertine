@@ -40,6 +40,7 @@ pub enum ErrorKind {
     NoSpace,
     IsDirectory,
     DirectoryNotEmpty,
+    TypeMismatch,
 }
 
 impl From<SysError> for Error {
@@ -62,6 +63,7 @@ impl From<SysError> for Error {
             SysError::BrokenPipe => ErrorKind::BrokenSocket,
             SysError::IsDirectory => ErrorKind::IsDirectory,
             SysError::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
+            SysError::TypeMismatch => ErrorKind::TypeMismatch,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
             _ => ErrorKind::Unknown,
         };

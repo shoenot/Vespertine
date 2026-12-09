@@ -2,22 +2,7 @@ use alloc::format;
 
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    PROC_NAME_LEN_MAX,
-    ProcInfo,
-    ProcManOp,
-    ProcOp,
-    ProcSignal,
-    ProcState,
-    ProcTermReason,
-    Signal,
-    SpawnCredentials,
-    UserID,
-    WaitOp,
+    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcState, ProcTermReason, Signal, SpawnCredentials, UserID, WaitOp
 };
 use vpacket::packet::record::{
     Field,
@@ -28,14 +13,10 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vrt::once::OnceCell;
 use vsys::{
-    sys_close,
-    sys_invoke,
-    sys_send_signal,
+    SysError, sys_close, sys_invoke, sys_send_signal
 };
 
-use crate::broker::Broker;
 use crate::fs::{
     Path,
     resolve,
@@ -57,13 +38,6 @@ struct ProcManager {
 }
 
 impl ProcManager {
-    pub fn request() -> Result<Self, Error> {
-        let broker_handle = resolve(&Path::new("/System/Services/ProcManager"), AccessRights::READ).map_err(Error::from)?;
-        let broker = Broker::from_handle(broker_handle);
-        let handle = broker.request(CAP_PROCMAN, AccessRights::LIST | AccessRights::READ | AccessRights::CREATE | AccessRights::EXECUTE)?;
-        Ok(Self { handle })
-    }
-
     pub fn spawn(&self, op: ProcManOp) -> Result<HandleID, Error> {
         let result = sys_invoke(self.handle, &Invocation::ProcessManager(op)).map_err(Error::from)?;
         Ok(HandleID(result))
@@ -87,13 +61,19 @@ impl ProcManager {
     }
 }
 
-impl Drop for ProcManager {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
+fn process_manager(required: AccessRights) -> Result<ProcManager, Error> {
+    let grant = env::capability(CAP_PROCMAN)
+        .ok_or_else(|| Error::access_denied("process manager was not granted".into()))?;
+
+    if !grant.rights.contains(required) {
+        return Err(Error::access_denied(format!(
+            "process manager requires {required:?}, granted {:?}",
+            grant.rights,
+        )));
+    }
+
+    Ok(ProcManager { handle: grant.id })
 }
-
-static PROC_MANAGER: OnceCell<ProcManager> = OnceCell::new();
-
-fn process_manager() -> Result<&'static ProcManager, Error> { PROC_MANAGER.get_or_try_init(ProcManager::request) }
 
 #[allow(dead_code)]
 pub struct Process {
@@ -158,11 +138,16 @@ pub struct Exec {
     cwd: HandleID,
     source: HandleID,
     sink: HandleID,
+    report: HandleID,
     credentials: SpawnCredentials,
     capabilities: Vec<CapabilityGrant>,
     namespace_rights: NamespaceRights,
     cwd_rights: AccessRights,
+    root_descendant_rights: AccessRights,
+    cwd_descendant_rights: AccessRights,
     start_suspended: bool,
+    pool: HandleID,
+    interpreter: HandleID,
 }
 
 // --------------------------------------------------------//
@@ -221,6 +206,19 @@ impl Exec {
         self
     }
 
+    pub fn descendant_rights(mut self, root: AccessRights, cwd: AccessRights) -> Self {
+        self.root_descendant_rights = root;
+        self.cwd_descendant_rights = cwd;
+        self
+    }
+
+    pub fn private_namespace(self, namespace: &Namespace, cwd: HandleID, cwd_rights: AccessRights) -> Self {
+        self.root(namespace.handle())
+            .namespace_rights(NamespaceRights::from_access_rights(AccessRights::TRAVERSE | AccessRights::LIST))
+            .cwd(cwd, cwd_rights)
+            .descendant_rights(namespace.descendant_ceiling(), AccessRights::new())
+    }
+
     pub fn source(mut self, handle: HandleID) -> Self {
         self.source = handle;
         self
@@ -228,6 +226,11 @@ impl Exec {
 
     pub fn sink(mut self, handle: HandleID) -> Self {
         self.sink = handle;
+        self
+    }
+
+    pub fn report(mut self, handle: HandleID) -> Self {
+        self.report = handle;
         self
     }
 
@@ -243,9 +246,14 @@ impl Exec {
     }
 
     pub fn grant_new(mut self, id: HandleID, capability: CapabilityID, rights: AccessRights) -> Result<Self, Error> {
-        let grant = CapabilityGrant { id, capability, rights };
+        let grant = CapabilityGrant::direct(id, rights, capability);
         self.capabilities.push(grant);
         Ok(self)
+    }
+
+    pub fn grant_with_descendants(mut self, grant: CapabilityGrant) -> Self {
+        self.capabilities.push(grant);
+        self
     }
 
     pub fn inherit_capabilities(mut self) -> Self {
@@ -268,7 +276,42 @@ impl Exec {
         self
     }
 
-    pub fn spawn(self) -> Result<Process, Error> {
+    pub fn pool(mut self, handle: HandleID) -> Self {
+        self.pool = handle;
+        self
+    }
+
+    pub fn interpreter(mut self, handle: HandleID) -> Self {
+        self.interpreter = handle;
+        self
+    }
+
+    pub fn build(exec_handle: HandleID, owns_exec_handle: bool, argv0: String) -> Self {
+        Self {
+            exec_handle,
+            owns_exec_handle,
+            name: argv0.clone(),
+            argv0,
+            args: Vec::new(),
+            environment: BTreeMap::new(),
+            root: env::root(),
+            cwd: env::cwd(),
+            source: env::source(),
+            sink: env::sink(),
+            report: env::report(),
+            credentials: SpawnCredentials::Inherit,
+            capabilities: Vec::new(),
+            namespace_rights: NamespaceRights::NONE,
+            cwd_rights: AccessRights::TRAVERSE | AccessRights::LIST,
+            root_descendant_rights: AccessRights::new(),
+            cwd_descendant_rights: AccessRights::new(),
+            start_suspended: false,
+            pool: env::memory_pool(),
+            interpreter: HandleID::NONE,
+        }
+    }
+
+    pub fn spawn_with_manager(self, manager: HandleID) -> Result<Process, Error> {
         // null terminated args buffer
         let mut args_buf = Vec::new();
         args_buf.extend_from_slice(self.argv0.as_bytes()); // append program name as arg[0]
@@ -284,11 +327,14 @@ impl Exec {
             exec_handle: self.exec_handle,
             root_handle: self.root,
             root_rights: self.namespace_rights.as_access_rights(),
+            root_descendant_rights: self.root_descendant_rights,
             source: self.source,
             sink: self.sink,
+            report: self.report,
             credentials: self.credentials,
             cwd_handle: self.cwd,
             cwd_rights: self.cwd_rights,
+            cwd_descendant_rights: self.cwd_descendant_rights,
             capabilities_ptr: self.capabilities.as_ptr() as usize,
             capabilities_len: self.capabilities.len(),
             args_buffer_ptr: args_buf.as_ptr() as usize,
@@ -296,32 +342,23 @@ impl Exec {
             env_buffer_ptr: env_buf.as_ptr() as usize,
             env_buffer_len: env_buf.len(),
             start_suspended: self.start_suspended,
+            has_descendant_grants: true,
+            pool: self.pool,
+            interpreter: self.interpreter,
         };
 
-        let manager = process_manager().map_err(|error| error.context("cannot acquire the process manager"))?;
-        let handle = manager.spawn(op).map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
-        Ok(Process { handle })
+        let id = sys_invoke(manager, &Invocation::ProcessManager(op))
+            .map_err(Error::from)
+            .map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
+
+        Ok(Process { handle: HandleID(id) })
     }
 
-    pub fn build(exec_handle: HandleID, owns_exec_handle: bool, argv0: String) -> Self {
-        Self {
-            exec_handle,
-            owns_exec_handle,
-            name: argv0.clone(),
-            argv0,
-            args: Vec::new(),
-            environment: BTreeMap::new(),
-            root: env::root(),
-            cwd: env::cwd(),
-            source: env::source(),
-            sink: env::sink(),
-            credentials: SpawnCredentials::Inherit,
-            capabilities: Vec::new(),
-            namespace_rights: NamespaceRights::NONE,
-            cwd_rights: AccessRights::TRAVERSE | AccessRights::LIST,
-            start_suspended: false,
-        }
+    pub fn spawn(self) -> Result<Process, Error> {
+        let manager = process_manager(AccessRights::CREATE)?;
+        self.spawn_with_manager(manager.handle)
     }
+
 }
 
 impl Drop for Exec {
@@ -413,9 +450,13 @@ impl Iterator for ReadProcesses {
     }
 }
 
-pub fn list_processes() -> Result<ReadProcesses, Error> { process_manager()?.list(0) }
+pub fn list_processes() -> Result<ReadProcesses, Error> {
+    process_manager(AccessRights::LIST)?.list(0)
+}
 
-pub fn open_process(pid: usize, rights: AccessRights) -> Result<Process, Error> { process_manager()?.open(pid, rights) }
+pub fn open_process(pid: usize, rights: AccessRights) -> Result<Process, Error> {
+    process_manager(AccessRights::READ)?.open(pid, rights)
+}
 
 fn encode_env(env: &BTreeMap<String, String>) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
@@ -429,4 +470,79 @@ fn encode_env(env: &BTreeMap<String, String>) -> Result<Vec<u8>, Error> {
         bytes.push(0);
     }
     Ok(bytes)
+}
+
+pub enum NamespaceSource {
+    Object(HandleID),
+    Tree { handle: HandleID, descendant_ceiling: AccessRights },
+    Slot(HandleID),
+    /// an empty directory, so the path exists. bind it with empty rights
+    Directory,
+}
+
+pub struct NamespaceBinding<'a> {
+    pub destination: &'a str,
+    pub source: NamespaceSource,
+    pub ceiling: AccessRights,
+}
+
+pub struct Namespace(HandleID, AccessRights);
+
+impl Namespace {
+    pub fn create(bindings: &[NamespaceBinding<'_>]) -> Result<Self, Error> {
+        let manager = process_manager(AccessRights::CREATE)?;
+        Self::create_with_manager(manager.handle, bindings)
+    }
+
+    pub fn create_with_manager(manager: HandleID, bindings: &[NamespaceBinding<'_>]) -> Result<Self, Error> {
+        let mut bytes = Vec::new();
+        let mut descendants = AccessRights::new();
+
+        for binding in bindings {
+            let path = binding.destination.as_bytes();
+            let path_len = u16::try_from(path.len())
+                .map_err(|_| Error::from(SysError::NameTooLong))?;
+            let (source, kind, descendant_ceiling) = match &binding.source {
+                NamespaceSource::Object(handle) => (*handle, NAMESPACE_BINDING_OBJECT, None),
+                NamespaceSource::Tree { handle, descendant_ceiling } => (*handle, NAMESPACE_BINDING_TREE, Some(*descendant_ceiling)),
+                NamespaceSource::Slot(handle) => (*handle, NAMESPACE_BINDING_SLOT, None),
+                NamespaceSource::Directory => (HandleID(0), NAMESPACE_BINDING_DIRECTORY, None),
+            };
+            let record_len = NAMESPACE_BINDING_HEADER_LEN + path.len() + usize::from(descendant_ceiling.is_some());
+            if record_len > NAMESPACE_BINDINGS_MAX_BYTES - bytes.len() {
+                return Err(Error::from(SysError::InvalidArgument));
+            }
+
+            bytes.try_reserve(record_len)
+                .map_err(|_| Error::from(SysError::OutOfMemory))?;
+            bytes.extend_from_slice(&(source.0 as u64).to_le_bytes());
+            bytes.push(kind);
+            bytes.push(binding.ceiling.0);
+            bytes.extend_from_slice(&path_len.to_le_bytes());
+            if let Some(ceiling) = descendant_ceiling {
+                bytes.push(ceiling.0);
+                descendants = descendants | ceiling;
+            }
+            descendants = descendants | binding.ceiling;
+            bytes.extend_from_slice(path);
+        }
+
+        let invocation = Invocation::ProcessManager(ProcManOp::CreateNamespace {
+            bindings_ptr: bytes.as_ptr() as usize,
+            bindings_len: bytes.len(),
+        });
+
+        let id = sys_invoke(manager, &invocation).map_err(Error::from)?;
+        Ok(Self(HandleID(id), descendants))
+    }
+
+    pub fn handle(&self) -> HandleID { self.0 }
+
+    pub fn descendant_ceiling(&self) -> AccessRights { self.1 }
+}
+
+impl Drop for Namespace {
+    fn drop(&mut self) {
+        let _ = sys_close(self.0);
+    }
 }

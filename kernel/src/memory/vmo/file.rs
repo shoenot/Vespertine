@@ -6,6 +6,7 @@ use alloc::sync::{
 };
 use alloc::vec::Vec;
 use core::future::poll_fn;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use core::task::Poll;
 
 use crate::executor::Executor;
@@ -30,6 +31,10 @@ use crate::storage::fs::{
     VfsReadError,
 };
 use crate::sync::IrqTicketLock;
+
+static CACHES: IrqTicketLock<Vec<Weak<FileVmo>>> = IrqTicketLock::new(Vec::new());
+
+static RECLAIM_CURSOR: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, Copy)]
 pub enum FilePageWriteback {
@@ -83,6 +88,7 @@ impl PageFill {
 struct CachedPage {
     frame: Arc<Frame4K>,
     writeback: Option<FilePageWriteback>,
+    referenced: bool,
 }
 
 #[derive(Debug)]
@@ -91,19 +97,60 @@ pub struct FileVmo {
     pages: IrqTicketLock<BTreeMap<usize, CachedPage>>,
     fills: IrqTicketLock<BTreeMap<usize, Arc<PageFill>>>,
     pub io_lock: AsyncMutex<()>,
+    executing: AtomicUsize,
 }
 
 impl FileVmo {
     pub fn new(node: Weak<dyn VfsNode>) -> Arc<Self> {
-        Arc::new(Self {
+        let cache = Arc::new(Self {
             node,
             pages: IrqTicketLock::new(BTreeMap::new()),
             fills: IrqTicketLock::new(BTreeMap::new()),
             io_lock: AsyncMutex::new(()),
+            executing: AtomicUsize::new(0),
+        });
+        CACHES.lock().push(Arc::downgrade(&cache));
+        cache
+    }
+
+    /// drops up to budget clean pages that nothing else holds
+    fn evict_clean(&self, budget: usize) -> usize {
+        let Some(_io) = self.io_lock.try_lock() else { return 0 };
+
+        let mut freed = 0;
+        self.pages.lock().retain(|_, page| {
+            if freed >= budget {
+                return true;
+            }
+            if page.writeback.is_some() || Arc::strong_count(&page.frame) != 1 {
+                return true;
+            }
+            if page.referenced {
+                page.referenced = false;
+                return true;
+            }
+            freed += 1;
+            false
+        });
+        freed
+    }
+
+    pub fn cached_frame(&self, offset: usize) -> Option<Arc<Frame4K>> {
+        self.pages.lock().get_mut(&offset).map(|page| {
+            page.referenced = true;
+            Arc::clone(&page.frame)
         })
     }
 
-    pub fn cached_frame(&self, offset: usize) -> Option<Arc<Frame4K>> { self.pages.lock().get(&offset).map(|page| Arc::clone(&page.frame)) }
+    pub fn file_size(&self) -> Option<usize> { self.node.upgrade().map(|n| n.size()) }
+
+    pub fn node(&self) -> Option<Arc<dyn VfsNode>> { self.node.upgrade() }
+
+    pub fn is_executing(&self) -> bool { self.executing.load(Ordering::Acquire) != 0 }
+
+    pub(super) fn begin_executing(&self) { self.executing.fetch_add(1, Ordering::AcqRel); }
+
+    pub(super) fn end_executing(&self) { self.executing.fetch_sub(1, Ordering::AcqRel); }
 
     pub async fn get_frame_locked(&self, offset: usize, file_size: usize) -> Result<Arc<Frame4K>, VfsReadError> {
         if offset % PAGE_SIZE_4K != 0 {
@@ -128,7 +175,7 @@ impl FileVmo {
             }
         }
 
-        self.pages.lock().insert(offset, CachedPage { frame: Arc::clone(&frame), writeback: None });
+        self.pages.lock().insert(offset, CachedPage { frame: Arc::clone(&frame), writeback: None, referenced: true });
         Ok(frame)
     }
 
@@ -231,4 +278,27 @@ impl PagedBackingStore for FileVmo {
     }
 
     fn page_for_mapping(&self, _offset: usize) -> Result<MappingPage, ()> { Err(()) }
+}
+
+/// frees up to `want` cached file pages that are clean and unused. returns how many it freed
+/// must not be called with a page cache lock or the pmm lock held.
+pub fn reclaim_page_cache(want: usize) -> usize {
+    let caches: Vec<Arc<FileVmo>> = {
+        let mut caches = CACHES.lock();
+        caches.retain(|cache| cache.strong_count() > 0);
+        caches.iter().filter_map(Weak::upgrade).collect()
+    };
+    if caches.is_empty() {
+        return 0;
+    }
+
+    let start = RECLAIM_CURSOR.fetch_add(1, Ordering::Relaxed) % caches.len();
+    let mut freed = 0;
+    for cache in caches.iter().cycle().skip(start).take(caches.len()) {
+        if freed >= want {
+            break;
+        }
+        freed += cache.evict_clean(want - freed);
+    }
+    freed
 }

@@ -1,9 +1,0 @@
-[application]
-id = "core.vespertine.stream"
-bundle = "stream"
-archetype = "mutable-coreutil"
-
-[grants]
-namespace-rights = []
-cwd-rights = []
-capabilities = []

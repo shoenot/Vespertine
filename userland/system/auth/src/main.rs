@@ -2,6 +2,7 @@
 #![no_main]
 
 extern crate alloc;
+use vstd::portal::create_portal;
 use vstd::prelude::*;
 
 mod accounts;
@@ -10,7 +11,7 @@ use core::num::NonZeroU32;
 
 use vespertine_abi::UserID;
 use vespertine_abi::app::auth::*;
-use vespertine_abi::tag::CAP_AUTH_CONNECT;
+use vespertine_abi::tag::{CAP_AUTH_CONNECT, CAP_SERVICE_PUBLISH};
 use vrt::thread as rt_thread;
 use vstd::auth::{
     ACCOUNT_RECORD,
@@ -18,10 +19,7 @@ use vstd::auth::{
     MAX_USER_NAME,
     status_from_error,
 };
-use vstd::fs::{
-    link_object,
-    resolve,
-};
+use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
 use vstd::packet::{
@@ -31,9 +29,7 @@ use vstd::packet::{
     decode_request,
     decode_u64_value,
 };
-use vstd::portal::PortalFactory;
 use vstd::proc::Waiter;
-use vsys::sys_close;
 
 use crate::accounts::AccountStore;
 
@@ -95,16 +91,12 @@ fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(
     .map_err(Error::from)
 }
 fn publish_service() -> Result<Socket, Error> {
-    let portal_factory = PortalFactory::request()?;
-    let (portal, accept) = portal_factory.create(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-
-    let services = resolve(&Path::new("/System/Services"), AccessRights::CREATE)?;
-    link_object(services, "Auth", portal)?;
-
-    sys_close(portal).map_err(Error::from)?;
-    sys_close(services).map_err(Error::from)?;
-
-    Ok(Socket::from_handle(accept))
+    let publisher = env::capability(CAP_SERVICE_PUBLISH)
+        .ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
+    let (portal, accept) = create_portal(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
+    link_object(publisher.id, "Auth", portal.handle())?;
+    vstd::ready::announce()?;
+    Ok(accept)
 }
 
 #[vapp::main]

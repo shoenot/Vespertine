@@ -18,7 +18,7 @@ use vespertine_abi::{
 
 use crate::cpu::current_core_mut;
 use crate::drivers::keyboard;
-use crate::interrupts::extable::fixup_exception;
+use crate::interrupts::extable::{fixup_exception, is_usercopy_fault};
 use crate::klogln;
 use crate::memory::handle_page_fault;
 use crate::memory::shootdown::service_pending_shootdown;
@@ -109,7 +109,8 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
         enable_interrupts();
     }
 
-    match handle_page_fault(cr2 as usize, frame.error_code as usize) {
+    let can_sleep = frame.user_mode() || is_usercopy_fault(frame);
+    match handle_page_fault(cr2 as usize, frame.error_code as usize, can_sleep) {
         Ok(_) => {
             if int_state {
                 disable_interrupts();

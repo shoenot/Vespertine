@@ -1,4 +1,3 @@
-use vespertine_abi::tag::CAP_PORTAL_FACTORY;
 use vespertine_abi::{
     AccessRights,
     CapabilityID,
@@ -7,40 +6,20 @@ use vespertine_abi::{
     PortalOp,
 };
 use vsys::{
-    sys_close,
-    sys_invoke,
+    sys_close, sys_create_portal, sys_invoke
 };
 
-use crate::Error;
-use crate::broker::Broker;
-use crate::fs::{
-    Path,
-    resolve,
-};
+use crate::{Error, socket::Socket};
 
-pub struct PortalFactory {
-    handle: HandleID,
+pub fn connect(portal: HandleID, capability: CapabilityID, requested_rights: AccessRights) -> Result<HandleID, Error> {
+    let op = PortalOp::Connect { capability, requested_rights };
+    let id = sys_invoke(portal, &Invocation::Portal(op))?;
+    Ok(HandleID(id))
 }
 
-impl PortalFactory {
-    pub fn request() -> Result<Self, Error> {
-        let broker_handle = resolve(&Path::new("/System/Services/Portal"), AccessRights::READ)?;
-        let broker = Broker::from_handle(broker_handle);
-        let handle = broker.request(CAP_PORTAL_FACTORY, AccessRights::CREATE)?;
-        Ok(Self { handle })
-    }
-
-    pub fn create(&self, cap: CapabilityID, max_rights: AccessRights) -> Result<(HandleID, HandleID), Error> {
-        let op = PortalOp::Create { capability: cap, max_rights };
-        let packed = sys_invoke(self.handle, &Invocation::Portal(op)).map_err(Error::from)?;
-        let portal = HandleID(packed & 0xffff_ffff);
-        let accept = HandleID((packed >> 32) & 0xffff_ffff);
-        Ok((portal, accept))
-    }
-}
-
-impl Drop for PortalFactory {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
+pub fn create_portal(capability: CapabilityID, max_rights: AccessRights) -> Result<(Socket, Socket), Error> {
+    let (p, a) = sys_create_portal(capability, max_rights)?;
+    Ok((Socket::from_handle(p), Socket::from_handle(a)))
 }
 
 pub type PortalOfferId = usize;
@@ -52,6 +31,28 @@ pub fn offer_handle(session: HandleID, handle: HandleID, max_rights: AccessRight
 pub fn accept_handle(session: HandleID, offer_id: PortalOfferId, requested_rights: AccessRights) -> Result<HandleID, Error> {
     let handle = sys_invoke(session, &Invocation::Portal(PortalOp::Accept { offer_id, requested_rights })).map_err(Error::from)?;
     Ok(HandleID(handle))
+}
+
+pub fn offer_handle_with_descendants(
+    session: HandleID,
+    handle: HandleID,
+    max_rights: AccessRights,
+    max_descendant_rights: AccessRights,
+) -> Result<PortalOfferId, Error> {
+    let op = PortalOp::OfferWithDescendants { handle, max_rights, max_descendant_rights };
+    sys_invoke(session, &Invocation::Portal(op)).map_err(Error::from)
+}
+
+pub fn accept_handle_with_descendants(
+    session: HandleID,
+    offer_id: PortalOfferId,
+    requested_rights: AccessRights,
+    requested_descendant_rights: AccessRights,
+) -> Result<HandleID, Error> {
+    let op = PortalOp::AcceptWithDescendants {
+        offer_id, requested_rights, requested_descendant_rights,
+    };
+    sys_invoke(session, &Invocation::Portal(op)).map(HandleID).map_err(Error::from)
 }
 
 pub fn revoke_offer(session: HandleID, offer_id: PortalOfferId) -> Result<(), Error> {

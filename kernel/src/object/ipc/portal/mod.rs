@@ -1,12 +1,11 @@
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
     AccessRights,
-    BrokerOp,
     CapabilityID,
     HandleID,
     Invocation,
@@ -21,10 +20,9 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::ipc::socket::SocketEndpoint;
-use crate::object::obj::KernelObject;
+use crate::object::obj::{HandleEntry, KernelObject};
 use crate::process::{
-    Process,
-    current_process,
+    Process, ProcessControlBlock, current_process
 };
 use crate::sync::Mutex;
 
@@ -32,10 +30,18 @@ const MAX_SESSION_OFFERS: usize = 64;
 
 #[derive(Debug)]
 pub struct Portal {
-    owner: Process,
+    /// weak so a published portal cannot keep a dead server's pcb alive
+    owner: Weak<ProcessControlBlock>,
     accept_tx: Arc<SocketEndpoint>,
     capability: CapabilityID,
     max_rights: AccessRights,
+}
+
+impl Portal {
+    pub(crate) fn create(owner: &Process, capability: CapabilityID, max_rights: AccessRights) -> Result<(Arc<Self>, Arc<SocketEndpoint>), InvocationError> {
+        let (accept_rx, accept_tx) = SocketEndpoint::new_pair(Some(owner.default_pool.state()))?;
+        Ok((Arc::new(Self { owner: Arc::downgrade(owner), accept_tx, capability, max_rights }), accept_rx))
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -45,15 +51,9 @@ enum PortalSessionRole {
 }
 
 #[derive(Debug)]
-struct OfferedHandle {
-    object: Arc<dyn KernelObject>,
-    max_rights: AccessRights,
-}
-
-#[derive(Debug)]
 struct OfferTable {
     next_id: usize,
-    entries: BTreeMap<usize, OfferedHandle>,
+    entries: BTreeMap<usize, HandleEntry>,
 }
 
 impl OfferTable {
@@ -119,8 +119,13 @@ impl PortalSession {
         }
     }
 
-    fn offer(&self, handle: HandleID, max_rights: AccessRights) -> Result<usize, InvocationError> {
-        if max_rights == AccessRights::new() {
+    fn offer(
+        &self,
+        handle: HandleID,
+        max_rights: AccessRights,
+        max_descendant_rights: AccessRights,
+    ) -> Result<usize, InvocationError> {
+        if max_rights.is_empty() && max_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
 
@@ -128,11 +133,9 @@ impl PortalSession {
 
         // resolve and pin the exact object now. closing or
         // reusing the original handle cannot change the offer.
-        let object = {
-            let handles = process.handles.read();
-            let entry = handles.resolve_entry(handle, max_rights)?;
-            entry.object.clone()
-        };
+        let offered = process.handles.read()
+            .resolve_entry(handle, max_rights)?
+            .attenuated(max_rights, max_descendant_rights)?;
 
         let mut offers = self.outgoing_offers().lock();
 
@@ -144,13 +147,13 @@ impl PortalSession {
 
         offers.next_id = offers.next_id.checked_add(1).ok_or(InvocationError::OutOfMemory)?;
 
-        offers.entries.insert(offer_id, OfferedHandle { object, max_rights });
+        offers.entries.insert(offer_id, offered);
 
         Ok(offer_id)
     }
 
-    fn accept(&self, offer_id: usize, requested_rights: AccessRights) -> Result<usize, InvocationError> {
-        if requested_rights == AccessRights::new() {
+    fn accept(&self, offer_id: usize, requested_rights: AccessRights, requested_descendant_rights: AccessRights) -> Result<usize, InvocationError> {
+        if requested_rights.is_empty() && requested_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
 
@@ -160,14 +163,12 @@ impl PortalSession {
             let mut offers = self.incoming_offers().lock();
             let offered = offers.entries.get(&offer_id).ok_or(InvocationError::InvalidArgument)?;
 
-            if !offered.max_rights.contains(requested_rights) {
-                return Err(InvocationError::AccessDenied);
-            }
-
-            offers.entries.remove(&offer_id).ok_or(InvocationError::InvalidArgument)?
+            let accepted = offered.attenuated(requested_rights, requested_descendant_rights)?;
+            offers.entries.remove(&offer_id);
+            accepted
         };
 
-        let handle = process.handles.write().insert(offered.object, requested_rights);
+        let handle = process.handles.write().insert_entry(offered);
 
         Ok(handle.0)
     }
@@ -181,9 +182,11 @@ impl PortalSession {
 
 #[async_trait]
 impl KernelObject for Portal {
+    fn type_name(&self) -> &'static str { "Portal" }
+
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         calling_rights.err_if_no(AccessRights::READ)?;
-        let Invocation::Broker(BrokerOp::Request { capability, requested_rights }) = invocation else {
+        let Invocation::Portal(PortalOp::Connect { capability, requested_rights }) = invocation else {
             return Err(InvocationError::UnsupportedOperation);
         };
 
@@ -192,57 +195,37 @@ impl KernelObject for Portal {
         }
 
         let granted_rights = requested_rights & self.max_rights;
-        if granted_rights == AccessRights::new() {
+        if granted_rights.is_empty() {
             return Err(InvocationError::AccessDenied);
         }
 
+        let owner = self.owner.upgrade().ok_or(InvocationError::BrokenPipe)?;
         let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-        let (client_endpoint, server_endpoint) = SocketEndpoint::new_pair();
+        let (client_endpoint, server_endpoint) = SocketEndpoint::new_pair(Some(caller.default_pool.state()))?;
         let (client_session, server_session) =
-            PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), self.owner.clone());
-        let client_handle = caller.handles.write().insert(client_session, granted_rights);
-        let server_handle = self.owner.handles.write().insert(server_session, AccessRights::READ | AccessRights::WRITE);
+            PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), owner.clone());
 
-        let caller_process_handle = self.owner.handles.write().insert(caller.clone(), AccessRights::READ);
+        let (server_handle, caller_process_handle) = {
+            let mut handles = owner.handles.write();
+            if handles.sealed() {
+                return Err(InvocationError::BrokenPipe);
+            }
+            let server = handles.insert(server_session, AccessRights::READ | AccessRights::WRITE);
+            let process = handles.insert(caller.clone(), AccessRights::READ);
+            (server, process)
+        };
+        let client_handle = caller.handles.write().insert(client_session, granted_rights);
 
         if let Err(error) = write_accept_message(&self.accept_tx, server_handle, caller_process_handle, ctx).await {
             let client = caller.handles.write().remove(client_handle);
             let (server, caller_process) = {
-                let mut handles = self.owner.handles.write();
+                let mut handles = owner.handles.write();
                 (handles.remove(server_handle), handles.remove(caller_process_handle))
             };
             drop((client, server, caller_process));
             return Err(error);
         }
         Ok(client_handle.0)
-    }
-}
-
-#[derive(Debug)]
-pub struct PortalFactory;
-
-#[async_trait]
-impl KernelObject for PortalFactory {
-    fn type_name(&self) -> &'static str { "PortalFactory" }
-
-    async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
-        calling_rights.err_if_no(AccessRights::CREATE)?;
-        let Invocation::Portal(PortalOp::Create { capability, max_rights }) = invocation else {
-            return Err(InvocationError::UnsupportedOperation);
-        };
-
-        let owner = current_process().ok_or(InvocationError::InvalidHandle)?;
-
-        let (accept_rx, accept_tx) = SocketEndpoint::new_pair();
-
-        let portal = Arc::new(Portal { owner: owner.clone(), accept_tx, capability, max_rights });
-
-        let mut handles = owner.handles.write();
-        let portal_handle = handles.insert(portal, AccessRights::READ);
-        let accept_handle = handles.insert(accept_rx, AccessRights::READ);
-        Ok((portal_handle.0 & 0xffff_ffff) | ((accept_handle.0 & 0xffff_ffff) << 32))
     }
 }
 
@@ -265,17 +248,31 @@ impl KernelObject for PortalSession {
         match invocation {
             Invocation::Portal(PortalOp::Offer { handle, max_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
-                self.offer(handle, max_rights)
+                self.offer(handle, max_rights, AccessRights::new())
             },
             Invocation::Portal(PortalOp::Accept { offer_id, requested_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
-                self.accept(offer_id, requested_rights)
+                self.accept(offer_id, requested_rights, AccessRights::new())
+            },
+            Invocation::Portal(PortalOp::OfferWithDescendants {
+                handle, max_rights, max_descendant_rights,
+            }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                self.offer(handle, max_rights, max_descendant_rights)
+            },
+            Invocation::Portal(PortalOp::AcceptWithDescendants {
+                offer_id, requested_rights, requested_descendant_rights,
+            }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                self.accept(offer_id, requested_rights, requested_descendant_rights)
             },
             Invocation::Portal(PortalOp::Revoke { offer_id }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.revoke(offer_id)
             },
-            Invocation::Portal(PortalOp::Create { .. }) => Err(InvocationError::UnsupportedOperation),
+            Invocation::Portal(PortalOp::Connect { .. }) => {
+                Err(InvocationError::UnsupportedOperation)
+            },
             other => self.endpoint.invoke(other, calling_rights, ctx).await,
         }
     }

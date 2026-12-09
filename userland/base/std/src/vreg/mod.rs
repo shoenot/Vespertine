@@ -151,7 +151,7 @@ fn validate_lengths(values: &[Field<'_>]) -> Result<(), Error> {
 }
 
 pub const VREG_SERVICE: ServiceDescriptor = ServiceDescriptor {
-    path: "/System/Services/VRegistry",
+    path: "/Services/VRegistry",
     capability: CAP_VREG_CONNECT,
     rights: AccessRights::READ.union(AccessRights::WRITE),
 };
@@ -162,6 +162,10 @@ pub struct VRegistryClient {
 
 impl VRegistryClient {
     pub fn connect() -> Result<Self, Error> { Ok(Self { session: ServiceClient::connect(VREG_SERVICE)? }) }
+
+    pub fn connect_from(root: vespertine_abi::HandleID, cwd: vespertine_abi::HandleID) -> Result<Self, Error> {
+        Ok(Self { session: ServiceClient::connect_from(VREG_SERVICE, root, cwd)? })
+    }
 
     pub fn resolve(&mut self, name: &str) -> Result<ResolvedApplication, Error> {
         let argument = encode_text(name, MAX_APP_NAME)?;

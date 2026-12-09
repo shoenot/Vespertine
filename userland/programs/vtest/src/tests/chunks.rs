@@ -1,4 +1,5 @@
 use vespertine_abi::packet::{KIND_BYTES, KIND_VALUE};
+use vstd::launcher::{Program, Stdio};
 use vstd::typed::{DATETIME_HAS_OFFSET, DateTimeValue};
 use vstd::packet::{
     Packet, PacketOutput, PacketReader, Presentation, ServicePacketReader, decode_datetime_value, decode_u64_value, encode_datetime_value, encode_u64_value,
@@ -29,13 +30,15 @@ fn next_packet(
 
 pub fn posix_packet_adapter_test() -> Result<(), Error> {
     use vespertine_abi::{Invocation, ProcTermReason, Signal, WaitItem, WaitOp};
-    use vstd::hesper::Launcher;
+    use vstd::launcher::{Launcher, Place};
     use vstd::packet::record::encode_description;
 
     let mut launcher = Launcher::connect()?;
     let mut run = |mode: &str, source: &Socket, sink: &Socket| -> Result<(), Error> {
         let child = launcher.launch_with_capabilities(
-            "ctest", &[mode.into()], source.handle(), sink.handle(), env::cwd(), &[],
+            Program::App("ctest"), &[mode.into()],
+            Stdio { source: source.handle(), sink: sink.handle(), report: env::report() },
+            Place::root(), Place::cwd(), &[], &[],
         )?;
         let result = (|| {
             child.resume()?;

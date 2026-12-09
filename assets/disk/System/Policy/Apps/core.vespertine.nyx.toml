@@ -1,0 +1,4 @@
+app = "core.vespertine.nyx"
+
+[[bind]]
+service = "VRegistry"

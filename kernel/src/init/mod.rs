@@ -1,4 +1,4 @@
 mod initialization;
-pub mod vfs_init;
 
 pub use initialization::initializer;
+pub use initialization::BLOCK_DEVICE;

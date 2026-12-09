@@ -13,15 +13,7 @@ use core::{
 };
 
 use vespertine_abi::{
-    AT_VESPERTINE_INITPKG,
-    AccessRights,
-    BrokerOp,
-    CapabilityID,
-    DirectoryOp,
-    HandleID,
-    Invocation,
-    ProcessInitPackage,
-    SysError,
+    AT_VESPERTINE_INITPKG, AccessRights, CapabilityID, DirectoryOp, HandleID, Invocation, PortalOp, ProcessInitPackage, SysError
 };
 use vespertine_io::{
     IoError,
@@ -54,7 +46,7 @@ fn init_package() -> Result<&'static ProcessInitPackage, SysError> {
     unsafe { (address as *const ProcessInitPackage).as_ref() }.ok_or(SysError::NotFound)
 }
 
-fn resolve_path(package: &ProcessInitPackage, path: &str, rights: AccessRights) -> Result<HandleID, SysError> {
+pub fn resolve_path(package: &ProcessInitPackage, path: &str, rights: AccessRights) -> Result<HandleID, SysError> {
     let op = Invocation::Directory(DirectoryOp::Resolve {
         start: package.cwd_handle,
         path_ptr: path.as_ptr() as usize,
@@ -64,26 +56,32 @@ fn resolve_path(package: &ProcessInitPackage, path: &str, rights: AccessRights) 
     sys_invoke(package.root_handle, &op).map(HandleID)
 }
 
-fn request_service(package: &ProcessInitPackage, path: &str, capability: CapabilityID, rights: AccessRights) -> Result<HandleID, SysError> {
-    let broker = resolve_path(package, path, AccessRights::READ)?;
-    let op = Invocation::Broker(BrokerOp::Request { capability, requested_rights: rights });
-    let result = sys_invoke(broker, &op);
-    let _ = sys_close(broker);
+fn connect_service(package: &ProcessInitPackage, path: &str, capability: CapabilityID, rights: AccessRights) -> Result<HandleID, SysError> {
+    let portal = resolve_path(package, path, AccessRights::READ)?;
+    let op = Invocation::Portal(PortalOp::Connect { capability, requested_rights: rights });
+    let result = sys_invoke(portal, &op);
+    let _ = sys_close(portal);
     result.map(HandleID)
 }
 
 /// use a service handle for the duration of an operation
 /// callback borrows the service and leaves it open
 pub(crate) fn with_service<T>(
-    path: &str, capability: CapabilityID, rights: AccessRights, operation: impl FnOnce(HandleID) -> Result<T, SysError>,
+    capability: CapabilityID,
+    rights: AccessRights,
+    acquire: impl FnOnce(&ProcessInitPackage) -> Result<HandleID, SysError>,
+    operation: impl FnOnce(HandleID) -> Result<T, SysError>,
 ) -> Result<T, SysError> {
     let package = init_package()?;
     if package.capabilities_len != 0 {
-        if let Some(grant) = package.capabilities().iter().find(|grant| grant.capability == capability && grant.rights.contains(rights)) {
+        if let Some(grant) = package.capabilities().iter().find(|grant| {
+            grant.capability == capability && grant.rights.contains(rights)
+        }) {
             return operation(grant.id);
         }
     }
-    let handle = request_service(package, path, capability, rights)?;
+
+    let handle = acquire(package)?;
     let result = operation(handle);
     let _ = sys_close(handle);
     result
@@ -175,7 +173,7 @@ pub unsafe extern "C" fn vespertine_service_open(path: *const c_char, capability
     };
 
     let handle = match init_package()
-        .and_then(|package| request_service(package, path, CapabilityID(capability), AccessRights::READ | AccessRights::WRITE))
+        .and_then(|package| connect_service(package, path, CapabilityID(capability), AccessRights::READ | AccessRights::WRITE))
     {
         Ok(handle) => handle,
         Err(error) => return error as u32,

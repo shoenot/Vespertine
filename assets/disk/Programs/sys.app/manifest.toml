@@ -5,6 +5,8 @@ id = "core.vespertine.sys"
 [entrypoints.main]
 binary = "sys"
 
-[permissions]
-filesystem = "mutable"
-capabilities = [ "procman-list" ]
+[[bind]]
+capability = "procman-list"
+
+[[bind]]
+service = "Auth"

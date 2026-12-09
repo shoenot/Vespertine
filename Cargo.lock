@@ -71,6 +71,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dawn"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-app",
+ "vespertine-config",
+ "vespertine-rt",
+ "vespertine-std",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "details"
 version = "0.1.0"
 dependencies = [
@@ -125,18 +137,6 @@ dependencies = [
  "vespertine-std",
  "vespertine-sys",
  "vte",
-]
-
-[[package]]
-name = "hesper"
-version = "0.1.0"
-dependencies = [
- "vespertine-abi",
- "vespertine-app",
- "vespertine-config",
- "vespertine-rt",
- "vespertine-std",
- "vespertine-sys",
 ]
 
 [[package]]

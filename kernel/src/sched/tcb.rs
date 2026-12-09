@@ -81,6 +81,7 @@ pub struct Thread {
     pub reap_pins: AtomicUsize,
     pub process: Arc<ProcessControlBlock>,
     pub next: *mut Thread,
+    pub fault_nosleep: AtomicUsize,
 }
 
 impl PartialEq for Thread {
@@ -127,6 +128,7 @@ impl Thread {
             ptr::write(&mut self.reap_pins, AtomicUsize::new(0));
             ptr::write(&mut self.process, proc);
             ptr::write(&mut self.next, ptr::null_mut());
+            ptr::write(&mut self.fault_nosleep, AtomicUsize::new(0));
         }
     }
 

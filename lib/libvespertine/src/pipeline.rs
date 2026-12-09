@@ -95,8 +95,8 @@ pub enum ReaderState {
     Retry,
 }
 
-// One pass can decode a full ordinary byte write, including its framing.
-// Larger items and metadata chains can resume after releasing the input lock.
+// One pass can decode a full ordinary byte write, including its framing
+// Larger items and metadata chains can resume after releasing the input lock
 const PROBE_WIRE_BYTES: usize = OUTPUT_CHUNK_LIMIT + HEADER_LEN + START_PREFIX_LEN;
 
 struct TrySocket {

@@ -4,28 +4,26 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
+use vstd::portal::create_portal;
 use core::fmt::Write as _;
 use core::str;
 use core::task::Poll;
 
 use vespertine_abi::tag::{
-    CAP_LOGGER,
-    CAP_SERIAL_WRITE,
+    CAP_LOGGER, CAP_SERIAL_WRITE, CAP_SERVICE_PUBLISH,
 };
 use vespertine_abi::{
     MAX_LOG_PAYLOAD_BYTES,
     ProcInfo,
 };
 use vespertine_common::datetime::epoch_to_datetime;
-use vstd::broker::Broker;
-use vstd::clock::Time;
+use vstd::time::Time;
 use vstd::fs::{
     link_object,
     resolve,
 };
 use vstd::log::LogMessage;
 use vstd::packet::ServicePacketReader;
-use vstd::portal::PortalFactory;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::{
@@ -40,20 +38,17 @@ const MAX_RECORD_BYTES: usize = 4096;
 const RETAIN_BOOT_COUNT: usize = 8;
 
 fn publish_log() -> Result<Socket, Error> {
-    let services = resolve(&Path::new("/System/Services"), AccessRights::CREATE)?;
-    let res = (|| {
-        let factory = PortalFactory::request()?;
-        let (portal, accept) = factory.create(CAP_LOGGER, AccessRights::WRITE)?;
-        let accept = Socket::from_handle(accept);
+    let publisher = env::capability(CAP_SERVICE_PUBLISH)
+        .ok_or_else(|| Error::access_denied(
+            "vlog requires a service publication handle".into(),
+        ))?;
 
-        let linked = link_object(services, "Log", portal);
-        let _ = sys_close(portal);
-        linked?;
-        Ok(accept)
-    })();
-
-    let _ = sys_close(services);
-    res
+    let (portal, accept) = create_portal(CAP_LOGGER, AccessRights::WRITE)?;
+    let linked = link_object(publisher.id, "Log", portal.handle());
+    vstd::ready::announce()?;
+    portal.close();
+    linked.map_err(|e| e.context("publishing /Services/Log"))?;
+    Ok(accept)
 }
 
 struct Client {
@@ -87,13 +82,11 @@ impl AppendFile {
 }
 
 fn open_serial_sink() -> Result<Socket, Error> {
-    let serial_grant =
-        env::capability(CAP_SERIAL_WRITE).ok_or_else(|| Error::access_denied("vlog requires a serial opener grant".into()))?;
-
-    let serial_broker = Broker::from_handle(serial_grant.id);
-    let serial_socket_id = serial_broker.request(CAP_SERIAL_WRITE, AccessRights::WRITE)?;
-    Ok(Socket::from_handle(serial_socket_id))
+    let handle = resolve(&Path::new("/Devices/Serial"), AccessRights::WRITE)
+        .map_err(|e| e.context("opening the serial sink"))?;
+    Ok(Socket::from_handle(handle))
 }
+
 
 #[vapp::main]
 fn main() -> Result<(), Error> {
@@ -237,7 +230,7 @@ fn push_json_escaped(dst: &mut String, value: &[u8]) {
 }
 
 fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
-    let (ts_sec, ts_nsec) = Time::now();
+    let (ts_sec, ts_nsec) = Time::now().expect("could not get time");
     let mut record = format!("{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{},\"user\":{},\"process\":", caller.pid, caller.user.0,);
     push_json_string(&mut record, caller.name());
     record.push_str(&format!(",\"level\":\"{level}\",\"dropped\":0,\"message\":"));
@@ -247,7 +240,7 @@ fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
 }
 
 fn boot_id() -> String {
-    let (seconds, _) = Time::now();
+    let (seconds, _) = Time::now().expect("could not get time");
     let dt = epoch_to_datetime(seconds as i64);
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }

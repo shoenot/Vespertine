@@ -4,13 +4,9 @@ mod file;
 pub use dir::*;
 pub use file::*;
 use vespertine_abi::{
-    AccessRights,
-    DirectoryOp,
-    FileStat,
-    HandleID,
-    Invocation, UserID,
+    AccessRights, DirectoryOp, FileStat, HandleID, Invocation, ObjectType, PathEdit, UserID
 };
-use vsys::{sys_invoke, sys_remove_dir, sys_rename, sys_unlink};
+use vsys::sys_invoke;
 
 use super::prelude::alloc::format;
 use crate::{
@@ -39,6 +35,21 @@ pub fn resolve_from(path: &Path<'_>, root: HandleID, cwd: HandleID, rights: Acce
     })
 }
 
+pub fn open_directory_from(
+    path: &Path<'_>, root: HandleID, cwd: HandleID, rights: AccessRights,
+    descendant_rights: AccessRights,
+) -> Result<HandleID, Error> {
+    path.validate().map_err(Error::from)?;
+    let op = DirectoryOp::OpenDirectory {
+        start: cwd,
+        path_ptr: path.as_str().as_ptr() as usize,
+        path_len: path.as_str().len(),
+        rights,
+        descendant_rights,
+    };
+    sys_invoke(root, &Invocation::Directory(op)).map(HandleID).map_err(Error::from)
+}
+
 pub fn stat(path: &Path<'_>) -> Result<FileStat, Error> {
     let handle = resolve(path, AccessRights::new())?;
     let file = File::from_handle(handle);
@@ -50,41 +61,34 @@ pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> Result<(),
     sys_invoke(parent, &Invocation::Directory(op)).map(|_| ()).map_err(Error::from)
 }
 
-fn open_parent<'a>(path: &'a Path<'a>, rights: AccessRights) -> Result<(Dir, &'a str), Error> {
-    let (parent, name) = split_parent_name(path)?;
-    let dir = Dir::open_with_rights(&parent.as_path(), rights)?;
-    Ok((dir, name))
+fn edit_path(path: &Path<'_>, edit: PathEdit) -> Result<usize, Error> {
+    path.validate()?;
+    let op = DirectoryOp::EditPath {
+        start: env::cwd(), path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), edit,
+    };
+    sys_invoke(env::root(), &Invocation::Directory(op)).map_err(Error::from)
 }
 
 pub fn remove_file(path: &Path<'_>) -> Result<(), Error> {
-    let context = |error: Error| error.context(format_args!("cannot remove file '{}'", path.as_str()));
-    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
-
-    sys_unlink(parent.handle(), name).map_err(|error| context(error.into()))
+    edit_path(path, PathEdit::Unlink).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove file '{}'", path)))
 }
 
 pub fn remove_dir(path: &Path<'_>) -> Result<(), Error> {
-    let context = |error: Error| error.context(format_args!("cannot remove directory '{}'", path.as_str()));
-    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
-
-    sys_remove_dir(parent.handle(), name).map_err(|error| context(error.into()))
+    edit_path(path, PathEdit::RemoveDirectory).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove directory '{}'", path)))
 }
 
 pub fn rename(from: &Path<'_>, to: &Path<'_>) -> Result<(), Error> {
-    let context = |error: Error| {
-        error.context(format_args!("cannot rename '{}' to '{}'", from.as_str(), to.as_str()))
+    let run = || -> Result<(), Error> {
+        from.validate()?;
+        to.validate()?;
+        let op = DirectoryOp::RenamePath {
+            start: env::cwd(), from_ptr: from.as_str().as_ptr() as usize, from_len: from.as_str().len(),
+            to_ptr: to.as_str().as_ptr() as usize, to_len: to.as_str().len(),
+        };
+        sys_invoke(env::root(), &Invocation::Directory(op))?;
+        Ok(())
     };
-
-    let (source, source_name) = open_parent(from, AccessRights::REMOVE).map_err(context)?;
-    let (destination, destination_name) = match open_parent(to, AccessRights::CREATE | AccessRights::REMOVE) {
-        Err(error) if error.kind == ErrorKind::AccessDenied => {
-            open_parent(to, AccessRights::CREATE).map_err(context)?
-        },
-        result => result.map_err(context)?,
-    };
-
-    sys_rename(source.handle(), destination.handle(), source_name, destination_name)
-        .map_err(|error| context(error.into()))
+    run().map_err(|e| e.context(format_args!("cannot rename '{}' to '{}'", from, to)))
 }
 
 pub fn set_permissions(path: &Path<'_>, permissions: Permissions) -> Result<(), Error> {
@@ -106,8 +110,23 @@ pub fn set_owner(path: &Path<'_>, owner: UserID) -> Result<(), Error> {
 }
 
 pub fn remove(path: &Path<'_>) -> Result<(), Error> {
-    let context = |error: Error| error.context(format_args!("cannot remove '{}'", path.as_str()));
-    let (parent, name) = open_parent(path, AccessRights::REMOVE).map_err(context)?;
-    let res = parent.remove_child(name);
-    res.map_err(|error| context(error.into()))
+    if path.as_str().ends_with('/') { return remove_dir(path); }
+    match remove_file(path) {
+        Err(error) if error.kind == ErrorKind::IsDirectory => remove_dir(path),
+        result => result,
+    }
+}
+pub fn open_typed_from(path: &Path<'_>, root: HandleID, cwd: HandleID, rights: AccessRights, expected: ObjectType) -> Result<HandleID, Error> {
+    path.validate().map_err(Error::from)?;
+    let op = DirectoryOp::OpenTyped {
+        start: cwd,
+        path_ptr: path.as_str().as_ptr() as usize,
+        path_len: path.as_str().len(),
+        rights,
+        expected,
+    };
+
+    sys_invoke(root, &Invocation::Directory(op))
+        .map(HandleID)
+        .map_err(|e| Error::from(e).context(format_args!("opening '{}' as {expected:?} with {rights:?}", path.as_str())))
 }

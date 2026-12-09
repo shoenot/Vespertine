@@ -9,10 +9,8 @@ use vespertine_abi::{
 };
 use vespertine_common::once::KernelOnceCell;
 
-use crate::object::fs::directory::Directory;
 use crate::object::handle::HandleTable;
-use crate::object::namespace::DirLocation;
-use crate::object::vfs::ROOT_DIRECTORY;
+use crate::object::namespace::resolver::adapter::ProcessNamespace;
 use crate::security::credentials::Credentials;
 
 pub mod notifications;
@@ -20,6 +18,7 @@ pub mod procman;
 pub mod thread_object;
 
 pub static KERNEL_PROCESS: KernelOnceCell<Process> = KernelOnceCell::new();
+pub static INIT_PID: KernelOnceCell<usize> = KernelOnceCell::new();
 
 pub fn current_process<'a>() -> Option<&'a Process> {
     let thread = crate::cpu::current_core_mut().scheduler.get_current_thread();
@@ -33,13 +32,9 @@ pub fn init_kernel_process() {
         if let Some(p) = Arc::get_mut(&mut proc) {
             p.root_addr = get_cr3() as usize & 0x000F_FFFF_FFFF_F000;
         }
-        let root = ROOT_DIRECTORY
-            .get_or_init(|| {
-                let root_mem = Arc::new(Directory::new());
-                DirLocation::root(root_mem)
-            })
-            .clone();
-        proc.handles.write().insert_at(HandleID(0), root, AccessRights::all());
+        let (namespace, cwd) = ProcessNamespace::bootstrap().expect("empty bootstrap namespace");
+        proc.handles.write().insert_entry_at(HandleID(0), namespace);
+        proc.handles.write().insert_entry_at(HandleID(5), cwd);
         proc.handles.write().insert_at(HandleID(1), proc.clone(), AccessRights::all());
         proc
     });

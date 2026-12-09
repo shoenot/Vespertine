@@ -1,5 +1,3 @@
-pub mod broker;
-pub mod clock;
 pub mod event;
 pub mod framebuffer;
 pub mod fs;
@@ -10,9 +8,12 @@ pub mod io_queue;
 pub mod ipc;
 pub mod memman;
 pub mod mempool;
-pub mod mount;
 pub mod namespace;
 pub mod obj;
 pub mod system;
 pub mod vfs;
 pub mod vmo;
+pub mod volume;
+pub mod local;
+
+pub use obj::*;

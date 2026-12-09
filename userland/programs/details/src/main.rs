@@ -3,15 +3,10 @@
 
 extern crate alloc;
 
-use vstd::packet::{format_field, format_record, format_record_field};
+use vstd::packet::format_record;
 
-use alloc::format;
-use alloc::string::{
-    String,
-    ToString,
-};
-use vstd::typed::{UserValue, decode_user_value, format_user};
-use core::fmt::Write as _;
+use alloc::string::ToString;
+use vstd::typed::{decode_user_value, format_user};
 
 use vcli::args::{
     Command,
@@ -24,8 +19,6 @@ use vespertine_abi::packet::{
     MAX_FRAME_BODY, TYPE_USER,
 };
 use vstd::packet::record::{
-    Field,
-    RecordSchema,
     SchemaTable,
     decode_fields,
 };

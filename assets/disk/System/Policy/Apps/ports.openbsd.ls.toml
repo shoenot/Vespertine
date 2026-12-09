@@ -1,0 +1,7 @@
+app = "ports.openbsd.ls"
+
+[arguments]
+rights = ["traverse", "list", "read"]
+
+[cwd]
+rights = ["traverse", "list", "read"]

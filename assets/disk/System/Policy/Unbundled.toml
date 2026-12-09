@@ -1,0 +1,7 @@
+app = "unbundled"
+
+[arguments]
+rights = ["read", "write", "create"]
+
+[run]
+rights = ["traverse", "list", "read", "write", "create", "remove"]

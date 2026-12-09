@@ -5,5 +5,8 @@ id = "ports.openbsd.ls"
 [entrypoints.main]
 binary = "ls"
 
-[permissions]
-capabilities = ["runtime-libc"]
+[arguments]
+rights = ["traverse", "list", "read"]
+
+[cwd]
+rights = ["traverse", "list", "read"]
