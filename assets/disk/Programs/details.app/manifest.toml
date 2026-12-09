@@ -1,6 +1,0 @@
-[application]
-name = "details"
-id = "core.vespertine.details"
-
-[entrypoints.main]
-binary = "details"

@@ -12,8 +12,3 @@ target
 /build
 /ports/mlibc/
 
-assets/**/*.app/bin/
-
-assets/disk/System/Core/*
-assets/disk/System/Libraries/*
-assets/disk/System/Headers/*

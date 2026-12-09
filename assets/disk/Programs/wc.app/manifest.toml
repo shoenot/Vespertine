@@ -1,9 +1,0 @@
-[application]
-name = "wc"
-id = "ports.openbsd.wc"
-
-[entrypoints.main]
-binary = "wc"
-
-[arguments]
-rights = ["read"]

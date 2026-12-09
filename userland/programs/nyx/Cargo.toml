@@ -15,3 +15,5 @@ vsys = { workspace = true }
 vstd = { workspace = true }
 vapp = { workspace = true }
 vcli = { workspace = true }
+vconfig = { workspace = true }
+vpackage = { workspace = true }

@@ -5,7 +5,9 @@ use std::process::Command;
 
 mod disk;
 mod ports;
+mod packages;
 use disk::{ensure_disk_layout, preserve_users};
+use vpackage::record::PackageMeta;
 
 use clap::{Parser, Subcommand};
 
@@ -13,6 +15,7 @@ const TARGET_NAME: &str = "x86_64-unknown-none";
 const PART_START: u64 = 2048;
 const PART_SECTORS: u64 = 260_063;
 
+const SYSTEM_PACKAGE: &str = "os.vespertine.system";
 const CORE_DAEMONS: &[&str] = &[
     "auth",
 	"dawn",
@@ -73,8 +76,6 @@ enum Commands {
         #[arg(short, long)]
         package: Option<String>,
     },
-    /// generate C ABI headers 
-    Headers,
     /// build the native C library, install mlibc, and package the ports
     Ports,
     /// build and stage libvespertine and its C header
@@ -123,7 +124,6 @@ fn run() -> Result<(), String> {
     let cli = Cli::parse();
     let root = repo_root();
 
-    let assets_disk = root.join("assets/disk");
     let stage = root.join("target/build_deps/disk");
     let disk = root.join("target/disk.img");
     let iso = root.join("target/build/kernel-x86_64.iso");
@@ -138,35 +138,34 @@ fn run() -> Result<(), String> {
             }
 
             if ports {
-                ports::build_ports(&root, &assets_disk)?;
+                ports::build_ports(&root)?;
             }
 
             if build_all || userland {
-                build_userland(&root, None, None, &assets_disk)?;
+                build_userland(&root, None, None)?;
             } else if let Some(pkg) = package {
-                build_userland(&root, Some(&pkg), None, &assets_disk)?;
+                build_userland(&root, Some(&pkg), None)?;
             }
             Ok(())
         },
-        Commands::Headers => build_headers(&root),
-        Commands::Ports => ports::build_ports(&root, &assets_disk),
-        Commands::Libvespertine => ports::build_libvespertine(&root, &assets_disk),
-        Commands::Mlibc => ports::build_mlibc(&root, &assets_disk),
+        Commands::Ports => ports::build_ports(&root),
+        Commands::Libvespertine => ports::build_libvespertine(&root),
+        Commands::Mlibc => ports::build_mlibc(&root),
         Commands::UpdateDisk => {
-            build_userland(&root, None, None, &assets_disk)?;
+            build_userland(&root, None, None)?;
             stage_disk(&root, &stage)?;
             update_disk_image(&stage, &disk)
         },
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
-            build_userland(&root, Some("dawn"), None, &assets_disk)?;
+            build_userland(&root, Some("dawn"), None)?;
             build_iso(&root, &iso)
         },
         Commands::Prep => {
             build_kernel_asm(&root)?;
             build_kernel(&root, None)?;
-            build_userland(&root, None, None, &assets_disk)?;
+            build_userland(&root, None, None)?;
             stage_disk(&root, &stage)?;
             update_disk_image(&stage, &disk)?;
             build_iso(&root, &iso)?;
@@ -193,12 +192,6 @@ fn run_cmd(mut cmd: Command, desc: &str) -> Result<(), String> {
         return Err(format!("{} exited with status {}", desc, status));
     }
     Ok(())
-}
-
-fn build_headers(root: &Path) -> Result<(), String> {
-    let mut cmd = Command::new("make");
-    cmd.current_dir(root).args(["-C", "lib"]);
-    run_cmd(cmd, "generating ABI headers")
 }
 
 fn build_kernel_asm(root: &Path) -> Result<(), String> {
@@ -241,12 +234,7 @@ fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), String> {
     run_cmd(cmd, "building kernel")
 }
 
-fn build_userland(
-    root: &Path,
-    specific_package: Option<&str>,
-    features: Option<&str>,
-    assets_disk: &Path,
-) -> Result<(), String> {
+fn build_userland(root: &Path, specific_package: Option<&str>, features: Option<&str>) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
         .env(
@@ -270,35 +258,33 @@ fn build_userland(
     }
     run_cmd(cmd, "building userland package(s)")?;
 
+    // a partial build only refreshes target/. full builds stage every native package
+    if specific_package.is_some() {
+        return Ok(());
+    }
     let release_dir = root.join("target").join(TARGET_NAME).join("release");
 
-    // Core daemons -> /System/Core/<name>
-    let sys_core = assets_disk.join("System/Core");
-    create_dir(&sys_core)?;
+    let system = PackageMeta {
+        id: SYSTEM_PACKAGE.into(),
+        version: packages::git_revision(root),
+        name: Some("Vespertine system services".into()),
+    };
+    let staged = packages::stage(root, &system)?;
+    let core = staged.join("System/Core");
+    create_dir(&core)?;
     for &daemon in CORE_DAEMONS {
-        if specific_package.is_none() || specific_package == Some(daemon) {
-            let src = release_dir.join(daemon);
-            let dst = sys_core.join(daemon);
-            copy_file(&src, &dst)?;
-        }
+        copy_file(&release_dir.join(daemon), &core.join(daemon))?;
     }
+    packages::finish(root, &staged)?;
 
-    // App bundles -> /Programs/<app>.app/
-    let programs_dir = assets_disk.join("Programs");
     for &app in BUNDLE_APPS {
-        if specific_package.is_none() || specific_package == Some(app) {
-            let bundle_dir = programs_dir.join(format!("{}.app", app));
-            let bin_dir = bundle_dir.join("bin");
-            create_dir(&bin_dir)?;
-
-            let src_bin = release_dir.join(app);
-            let dst_bin = bin_dir.join(app);
-            copy_file(&src_bin, &dst_bin)?;
-
-            let src_manifest = root.join("userland/programs").join(app).join("manifest.toml");
-            let dst_manifest = bundle_dir.join("manifest.toml");
-            copy_file(&src_manifest, &dst_manifest)?;
-        }
+        let manifest = root.join("userland/programs").join(app).join("manifest.toml");
+        let staged = packages::stage(root, &packages::meta_from_manifest(&manifest)?)?;
+        let bundle = staged.join(format!("Programs/{app}.app"));
+        create_dir(&bundle.join("bin"))?;
+        copy_file(&release_dir.join(app), &bundle.join("bin").join(app))?;
+        copy_file(&manifest, &bundle.join("manifest.toml"))?;
+        packages::finish(root, &staged)?;
     }
     Ok(())
 }
@@ -330,6 +316,7 @@ fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
     let mut cp = Command::new("cp");
     cp.arg("-a").arg(format!("{}/.", assets.display())).arg(stage);
     run_cmd(cp, "mirroring assets/disk to staging tree")?;
+    packages::install(root, stage)?;
 
     fs::create_dir_all(stage.join("System/Logs"))
         .map_err(|err| format!("creating system logs directory: {err}"))?;

@@ -5,3 +5,5 @@ edition = "2024"
 
 [dependencies]
 clap = { version = "4.6.6", features = ["derive"] }
+vconfig = { package = "vespertine-config", path = "../userland/libraries/config" }
+vpackage = { package = "vespertine-package", path = "../lib/vespertine-package", features = ["hash"] }

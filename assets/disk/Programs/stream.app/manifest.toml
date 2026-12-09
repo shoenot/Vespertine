@@ -1,9 +1,0 @@
-[application]
-name = "stream"
-id = "core.vespertine.stream"
-
-[entrypoints.main]
-binary = "stream"
-
-[arguments]
-rights = ["read", "write", "create"]

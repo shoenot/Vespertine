@@ -54,6 +54,8 @@ struct OwnerClass;
 #[derive(Debug)]
 struct Ext2Access {
     owner_class: Arc<OwnerClass>,
+    /// the account this access was issued for. what's created through it belongs to it
+    user: UserID,
 }
 
 impl Ext2Access {
@@ -649,7 +651,7 @@ impl Ext2FileSystem {
     fn issue_access(&self, account: UserID) -> Arc<Ext2Access> {
         let mut owners = self.owners.lock();
         let owner_class = owners.entry(account.0).or_insert_with(|| Arc::new(OwnerClass)).clone();
-        Arc::new(Ext2Access { owner_class })
+        Arc::new(Ext2Access { owner_class, user: account })
     }
 
     async fn begin_namespace_mutation(&self, at: CommitAt) -> Result<AsyncMutexGuard<'_, u64>, InvocationError> {

@@ -2,3 +2,12 @@ app = "core.vespertine.nyx"
 
 [[bind]]
 service = "VRegistry"
+
+[[bind]]
+tree = "/Programs"
+rights = ["traverse", "list", "read"]
+
+[[bind]]
+tree = "/System/Policy/Apps"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+

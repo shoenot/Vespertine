@@ -1,9 +1,0 @@
-[application]
-name = "hexdump"
-id = "ports.openbsd.hexdump"
-
-[entrypoints.main]
-binary = "hexdump"
-
-[arguments]
-rights = ["read"]

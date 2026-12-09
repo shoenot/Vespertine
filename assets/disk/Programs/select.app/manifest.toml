@@ -1,6 +1,0 @@
-[application]
-name = "select"
-id = "core.vespertine.select"
-
-[entrypoints.main]
-binary = "select"

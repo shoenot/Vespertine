@@ -8,25 +8,49 @@ use std::{
     fs,
 };
 
+use vpackage::record::PackageMeta;
+
+use crate::packages::{
+    self,
+    sysroot,
+};
 use crate::{
+    TARGET_NAME,
     copy_file,
     create_dir,
     remove_dir,
     run_cmd,
-    TARGET_NAME,
 };
 
 // Source checkout defaults. Relative paths are resolved from the home directory.
 const VESPERTINE_PORTS_DIR: &str = "projects/vespertine/ports";
 const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
 
-const LIBVESPERTINE_HEADERS: &[&str] = &[
-    "system.h",
-    "service.h",
-    "pipeline.h",
-];
+const LIBVESPERTINE_HEADERS: &[&str] = &["system.h", "service.h", "pipeline.h"];
 
-pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(), String> {
+/// ports that install libraries rather than a launchable bundle, built before the apps
+const LIBRARY_PORTS: &[&str] = &["ncurses"];
+
+struct Toolchain {
+    base: PathBuf,
+    clang: PathBuf,
+    sysroot: PathBuf,
+}
+
+impl Toolchain {
+    fn env(&self, command: &mut Command) {
+        command
+            .env("VESPERTINE_CLANG_CONFIG", &self.clang)
+            .env("VESPERTINE_BASE_CONFIG", &self.base)
+            .env("VESPERTINE_SYSTEM_LIBS", self.sysroot.join("System/Libraries"));
+    }
+}
+
+fn meta(id: &str, name: &str, version: String) -> PackageMeta {
+    PackageMeta { id: id.into(), version, name: Some(name.into()) }
+}
+
+pub(crate) fn build_libvespertine(root: &Path) -> Result<(), String> {
     let target_dir = root.join("target/ports/libvespertine");
     let mut cargo = Command::new("cargo");
     cargo.current_dir(root)
@@ -38,26 +62,27 @@ pub(crate) fn build_libvespertine(root: &Path, assets_disk: &Path) -> Result<(),
     run_cmd(cargo, "building libvespertine")?;
 
     let archive = target_dir.join(TARGET_NAME).join("release/libvespertine.a");
-
     let include = root.join("lib/libvespertine/include/vespertine");
-    let libraries = assets_disk.join("System/Libraries");
-    let headers = assets_disk.join("System/Headers/vespertine");
 
+    let staged = packages::stage(root, &meta("core.vespertine.libvespertine", "libvespertine", packages::git_revision(root)))?;
+    let libraries = staged.join("System/Libraries");
+    let headers = staged.join("System/Headers/vespertine");
     create_dir(&libraries)?;
     create_dir(&headers)?;
     copy_file(&archive, &libraries.join("libvespertine.a"))?;
-
     for name in LIBVESPERTINE_HEADERS {
         copy_file(&include.join(name), &headers.join(name))?;
     }
-
-    Ok(())
+    packages::finish(root, &staged)
 }
 
-pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String> {
-    build_libvespertine(root, assets_disk)?;
+pub(crate) fn build_mlibc(root: &Path) -> Result<(), String> {
+    build_libvespertine(root)?;
     let source = checkout("VESPERTINE_MLIBC_DIR", VESPERTINE_MLIBC_DIR, "meson.build")?;
     let build = root.join("target/ports/mlibc");
+    let sysroot = sysroot(root);
+    let sysroot_option = format!("-Dvespertine_sysroot={}", sysroot.display());
+
     if !build.join("build.ninja").is_file() {
         create_dir(build.parent().expect("mlibc build directory has a parent"))?;
         let mut meson = Command::new("meson");
@@ -68,7 +93,7 @@ pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String>
             "-Dlibgcc_dependency=false",
             "-Ddefault_library=shared",
         ]);
-        meson.arg(format!("-Dvespertine_sysroot={}", assets_disk.display()));
+        meson.arg(&sysroot_option);
         run_cmd(meson, "configuring mlibc")?;
     } else {
         // Meson build directories remember their source checkout.
@@ -82,17 +107,29 @@ pub(crate) fn build_mlibc(root: &Path, assets_disk: &Path) -> Result<(), String>
                 source.display(),
             ));
         }
+        // older build directories still point the sysroot option at assets/disk
+        let options = fs::read_to_string(build.join("meson-info/intro-buildoptions.json"))
+            .map_err(|e| format!("reading mlibc build options: {e}"))?;
+        if !options.contains(&format!("\"{}\"", sysroot.display())) {
+            let mut meson = Command::new("meson");
+            meson.arg("configure").arg(&build).arg(&sysroot_option);
+            run_cmd(meson, "pointing mlibc at the sysroot")?;
+        }
     }
 
+    let staged = packages::stage(root, &meta("ports.managarm.mlibc", "mlibc", packages::git_revision(&source)))?;
     let mut ninja = Command::new("ninja");
-    ninja.arg("-C").arg(&build).arg("install").env("DESTDIR", assets_disk);
-    run_cmd(ninja, "building and installing mlibc")
+    ninja.arg("-C").arg(&build).arg("install").env("DESTDIR", &staged);
+    run_cmd(ninja, "building and installing mlibc")?;
+    packages::finish(root, &staged)
 }
 
-pub(crate) fn build_ports(root: &Path, assets_disk: &Path) -> Result<(), String> {
+pub(crate) fn build_ports(root: &Path) -> Result<(), String> {
     let ports = checkout("VESPERTINE_PORTS_DIR", VESPERTINE_PORTS_DIR, "recipes/application.mk")?;
     let apps = port_apps(&ports)?;
-    build_mlibc(root, assets_disk)?;
+    // the sysroot is rebuilt from the packages staged below
+    remove_dir(&sysroot(root))?;
+    build_mlibc(root)?;
 
     let work = root.join("target/ports");
     let sources = work.join("sources");
@@ -101,36 +138,40 @@ pub(crate) fn build_ports(root: &Path, assets_disk: &Path) -> Result<(), String>
     copy_port_source(&ports.join("recipes"), &sources)?;
 
     let toolchain = work.join("toolchain");
-    let base_config = toolchain.join("x86_64-vespertine-base.cfg");
-    let clang_config = toolchain.join("x86_64-vespertine.cfg");
-    configure_clang(&ports, &toolchain, assets_disk)?;
+    let tools = Toolchain {
+        base: toolchain.join("x86_64-vespertine-base.cfg"),
+        clang: toolchain.join("x86_64-vespertine.cfg"),
+        sysroot: sysroot(root),
+    };
+    configure_clang(&ports, &toolchain, &tools.sysroot)?;
 
-    if apps.iter().any(|app| app.file_name().is_some_and(|name| name == "grep" || name == "minigzip")) {
-        install_zlib(&ports, &sources, assets_disk, &clang_config)?;
-    }
+    build_zlib(root, &ports, &sources, &tools)?;
 
-    let sdk = work.join("ncurses-sdk");
-    let ncurses = ports.join("ncurses");
-    if ncurses.join("vespertine.mk").is_file() {
-        let mut make = port_make(&ncurses, "install", assets_disk, &clang_config, &base_config);
-        make.arg(format!("BUILD={}", work.join("ncurses-build").display())).arg(format!("SDK={}", sdk.display()));
-        run_cmd(make, "building and installing ncurses")?;
+    for library in LIBRARY_PORTS {
+        let dir = ports.join(library);
+        let staged = packages::stage(root, &packages::read_source(&dir.join("package.toml"))?)?;
+        let mut make = port_make(&dir, "install", &tools, &staged);
+        make.arg(format!("BUILD={}", work.join(format!("{library}-build")).display()));
+        run_cmd(make, &format!("building {library}"))?;
+        packages::finish(root, &staged)?;
     }
 
     for app in apps {
         let name = app.file_name().expect("port app path has a name");
+        let staged = packages::stage(root, &packages::meta_from_manifest(&app.join("manifest.toml"))?)?;
         let make = if name == "nano" {
-            let mut make = port_make(&app, "package", assets_disk, &clang_config, &base_config);
-            make.arg(format!("BUILD={}", work.join("nano-build").display())).arg(format!("NCURSES_SDK={}", sdk.join("System").display()));
+            let mut make = port_make(&app, "package", &tools, &staged);
+            make.arg(format!("BUILD={}", work.join("nano-build").display()));
             make
         } else {
             copy_port_source(&app, &sources)?;
-            let mut make = port_make(&sources.join(name), "package", assets_disk, &clang_config, &base_config);
+            let mut make = port_make(&sources.join(name), "package", &tools, &staged);
             // The checkout may contain binaries and objects from a previous toolchain.
             make.arg("-B");
             make
         };
         run_cmd(make, &format!("packaging port {}", app.display()))?;
+        packages::finish(root, &staged)?;
     }
     Ok(())
 }
@@ -152,7 +193,8 @@ fn port_apps(ports: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = fs::read_dir(ports).map_err(|e| format!("reading {}: {e}", ports.display()))?;
     for entry in entries {
         let path = entry.map_err(|e| format!("reading {}: {e}", ports.display()))?.path();
-        if path.file_name().is_some_and(|name| name != "ncurses") && path.join("vespertine.mk").is_file() {
+        let library = path.file_name().is_some_and(|name| LIBRARY_PORTS.iter().any(|library| name == *library));
+        if !library && path.join("vespertine.mk").is_file() {
             apps.push(path);
         }
     }
@@ -160,14 +202,14 @@ fn port_apps(ports: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(apps)
 }
 
-fn configure_clang(ports: &Path, toolchain: &Path, assets_disk: &Path) -> Result<(), String> {
+fn configure_clang(ports: &Path, toolchain: &Path, sysroot: &Path) -> Result<(), String> {
     create_dir(toolchain)?;
-    let assets = assets_disk.to_str().ok_or("disk asset path must be UTF-8")?;
-    let assets = assets.replace('\\', "\\\\").replace('"', "\\\"");
+    let sysroot = sysroot.to_str().ok_or("sysroot path must be UTF-8")?;
+    let sysroot = sysroot.replace('\\', "\\\\").replace('"', "\\\"");
     for name in ["x86_64-vespertine-base.cfg", "x86_64-vespertine.cfg"] {
         let template = ports.join(name);
         let config = fs::read_to_string(&template).map_err(|e| format!("reading {}: {e}", template.display()))?;
-        let config = config.replace("<CFGDIR>/../assets/disk", &assets);
+        let config = config.replace("<CFGDIR>/../assets/disk", &sysroot);
         let output = toolchain.join(name);
         if fs::read_to_string(&output).ok().as_deref() != Some(config.as_str()) {
             fs::write(&output, config).map_err(|e| format!("writing {}: {e}", output.display()))?;
@@ -176,48 +218,39 @@ fn configure_clang(ports: &Path, toolchain: &Path, assets_disk: &Path) -> Result
     Ok(())
 }
 
-fn port_make(app: &Path, target: &str, assets_disk: &Path, clang_config: &Path, base_config: &Path) -> Command {
+fn port_make(dir: &Path, target: &str, tools: &Toolchain, staged: &Path) -> Command {
     let mut make = Command::new("make");
-    make.current_dir(app)
+    make.current_dir(dir)
         .args(["-rR", "-f", "vespertine.mk", target])
-        .arg(format!("ASSETS_ROOT={}", assets_disk.display()))
-        .arg(format!("CLANG_CONFIG={}", clang_config.display()))
-        .env("VESPERTINE_CLANG_CONFIG", clang_config)
-        .env("VESPERTINE_BASE_CONFIG", base_config)
-        .env("VESPERTINE_SYSTEM_LIBS", assets_disk.join("System/Libraries"));
+        .arg(format!("SYSROOT={}", tools.sysroot.display()))
+        .arg(format!("DESTDIR={}", staged.display()))
+        .arg(format!("CLANG_CONFIG={}", tools.clang.display()));
+    tools.env(&mut make);
     make
 }
 
-fn copy_port_source(source: &Path, destination: &Path) -> Result<(), String> {
-    let mut cp = Command::new("cp");
-    cp.arg("-a").arg(source).arg(destination);
-    run_cmd(cp, &format!("copying port sources from {}", source.display()))
-}
-
-fn install_zlib(ports: &Path, sources: &Path, assets_disk: &Path, clang_config: &Path) -> Result<(), String> {
+fn build_zlib(root: &Path, ports: &Path, sources: &Path, tools: &Toolchain) -> Result<(), String> {
     let source = ports.join("zlib");
     if !source.join("zlib.h").is_file() {
         let mut git = Command::new("git");
         git.current_dir(ports).args(["submodule", "update", "--init", "--", "zlib"]);
         run_cmd(git, "initializing pinned zlib source")?;
     }
-
     copy_port_source(&source, sources)?;
-    let source = sources.join("zlib");
-    let mut make = Command::new("make");
-    make.current_dir(&source)
-        .args(["-rR", "-B", "-f", "../recipes/zlib.mk"])
-        .arg(format!("CC=clang --config {}", clang_config.display()))
-        .args(["AR=llvm-ar", "RANLIB=llvm-ranlib"]);
-    run_cmd(make, "building zlib")?;
 
-    let libraries = assets_disk.join("System/Libraries");
-    let headers = assets_disk.join("System/Headers");
-    create_dir(&libraries)?;
-    create_dir(&headers)?;
-    copy_file(&source.join("libz.a"), &libraries.join("libz.a"))?;
-    for name in ["zlib.h", "zconf.h"] {
-        copy_file(&source.join(name), &headers.join(name))?;
-    }
-    Ok(())
+    let staged = packages::stage(root, &packages::read_source(&ports.join("recipes/zlib.toml"))?)?;
+    let mut make = Command::new("make");
+    make.current_dir(sources.join("zlib"))
+        .args(["-rR", "-B", "-f", "../recipes/zlib.mk", "install"])
+        .arg(format!("CC={}", ports.join("vespertine-cc").display()))
+        .arg(format!("DESTDIR={}", staged.display()));
+    tools.env(&mut make);
+    run_cmd(make, "building zlib")?;
+    packages::finish(root, &staged)
+}
+
+fn copy_port_source(source: &Path, destination: &Path) -> Result<(), String> {
+    let mut cp = Command::new("cp");
+    cp.arg("-a").arg(source).arg(destination);
+    run_cmd(cp, &format!("copying port sources from {}", source.display()))
 }

@@ -1,9 +1,0 @@
-[application]
-name = "grep"
-id = "ports.openbsd.grep"
-
-[entrypoints.main]
-binary = "grep"
-
-[arguments]
-rights = ["read", "traverse", "list"]

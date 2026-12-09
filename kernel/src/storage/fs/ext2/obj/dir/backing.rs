@@ -72,16 +72,15 @@ impl BackingDirectory for Ext2BackingDir {
             Ext2Entry::Directory(dir) => {
                 let here = parent.below & self.access.rights(&dir.fs, dir.live_permissions()?);
                 let rights = request.authorize(ObjectType::Directory, Rights::new(here, parent.below))?;
-                // POSIX reports ETXTBSY at open and writes through older descriptions are refused too
-                if rights.here.contains(AccessRights::WRITE) && file.file_vmo.is_executing() {
-                    return Err(InvocationError::TextBusy);
-                }
                 Ok(BackingOpened { value: OpenValue::Directory { id: dir.clone(), dir: self.child(dir) }, rights })
             },
             Ext2Entry::File(file) => {
                 let snapshot = file.access_snapshot();
                 let here = parent.below & self.access.rights(&self.dir.fs, snapshot.permissions);
                 let rights = request.authorize(ObjectType::File, Rights::new(here, AccessRights::new()))?;
+                if rights.here.contains(AccessRights::WRITE) && file.file_vmo.is_executing() {
+                    return Err(InvocationError::TextBusy);
+                }
                 let description = Arc::new(FileDescription::from_access_snapshot(file.clone(), snapshot));
                 Ok(BackingOpened { value: OpenValue::Object { id: file, description }, rights })
             },
@@ -96,12 +95,12 @@ impl BackingDirectory for Ext2BackingDir {
         Ok(self.dir.list_page_locked(offset, limit.get()).await?)
     }
 
-    async fn create(
-        &self, name: Name<'_>, parent: Rights, kind: CreateKind, owner: UserID, at: CommitAt,
-    ) -> InvocationResult<BackingOpened> {
+    async fn create(&self, name: Name<'_>, parent: Rights, kind: CreateKind, _caller: UserID, at: CommitAt) -> InvocationResult<BackingOpened> {
         let _guard = self.dir.fs.begin_namespace_mutation(at).await?;
         let parent = self.available(parent)?;
         parent.here.err_if_no(AccessRights::CREATE)?;
+        // what's created through a grant belongs to the account the grant was issued for
+        let owner = self.access.user;
         let (value, here) = match kind {
             CreateKind::File => {
                 let file = self.dir.create_file_locked(name.as_str(), owner).await?;

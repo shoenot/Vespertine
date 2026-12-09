@@ -1,6 +1,0 @@
-[application]
-name = "envprobe"
-id = "core.vespertine.envprobe"
-
-[entrypoints.main]
-binary = "envprobe"

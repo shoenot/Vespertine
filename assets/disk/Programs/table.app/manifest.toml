@@ -1,7 +1,0 @@
-[application]
-name = "table"
-id = "core.vespertine.table"
-
-[entrypoints.main]
-binary = "table"
-
