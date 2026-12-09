@@ -14,9 +14,10 @@ use vespertine_abi::{
 
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError as Error;
+use crate::object::vfs::FileDescription;
 use crate::object::{
     InvocationResult as Result,
-    KObj,
+    KObj, KernelFile,
 };
 use crate::storage::fs::backing::{
     BackingOpened,
@@ -51,6 +52,7 @@ enum Node {
     Synthetic(Children),
     Backing { id: Identity, dir: DirRef },
     Object { id: Identity, kind: ObjectType, description: Option<KObj> },
+    File { id: Identity, file: Arc<dyn KernelFile>, opened_generation: u64 },
     Slot { dir: DirRef, parent: Authority },
 }
 
@@ -59,14 +61,14 @@ impl Node {
         match self {
             Self::Synthetic(_) | Self::Backing { .. } => ObjectType::Directory,
             Self::Object { kind, .. } => *kind,
-            Self::Slot { .. } => ObjectType::File,
+            Self::File { .. } | Self::Slot { .. } => ObjectType::File,
         }
     }
 
     fn identity(&self) -> Option<&Identity> {
         match self {
             Self::Synthetic(_) | Self::Slot { .. } => None,
-            Self::Backing { id, .. } | Self::Object { id, .. } => Some(id),
+            Self::Backing { id, .. } | Self::Object { id, .. } | Self::File { id, .. } => Some(id),
         }
     }
 }
@@ -501,6 +503,13 @@ fn finish(location: Location, held: Authority) -> Result<Opened> {
     match location.edge().node.as_ref() {
         Node::Object { description, .. } => {
             let description = description.clone().ok_or(Error::TypeMismatch)?;
+            Ok(Opened::Object { location, description, rights: held.here })
+        },
+        Node::File { file, opened_generation, .. } => {
+            if held.here.contains(R::WRITE) && file.page_cache().is_some_and(|cache| cache.is_executing()) {
+                return Err(Error::TextBusy);
+            }
+            let description: KObj = Arc::new(FileDescription::with_generation(file.clone(), *opened_generation));
             Ok(Opened::Object { location, description, rights: held.here })
         },
         _ => Ok(Opened::Directory(DirectoryCap { location, held })),

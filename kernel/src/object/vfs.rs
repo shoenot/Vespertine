@@ -135,6 +135,14 @@ impl FileDescription {
         Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false), opened_generation: snapshot.ownership_generation }
     }
 
+    pub(crate) fn with_generation(inner: Arc<dyn KernelFile>, opened_generation: u64) -> Self {
+        Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false), opened_generation }
+    }
+
+    pub(crate) fn file(&self) -> &Arc<dyn KernelFile> { &self.inner }
+
+    pub(crate) fn opened_generation(&self) -> u64 { self.opened_generation }
+
     async fn file_size(&self, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let mut stat = MaybeUninit::<FileStat>::uninit();
         self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers()).await?;
@@ -150,6 +158,8 @@ impl FileDescription {
 
 #[async_trait]
 impl KernelObject for FileDescription {
+    fn as_any(&self) -> &dyn core::any::Any { self }
+
     async fn invoke(&self, mut invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match &mut invocation {
             Invocation::File(FileOp::Read { offset, .. }) => {

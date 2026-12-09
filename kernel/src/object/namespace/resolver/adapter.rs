@@ -83,12 +83,23 @@ impl CheckedBinding {
         {
             return Err(InvocationError::InvalidArgument);
         }
+        // a file binds as the file, not as the binder's open of it
+        // its cursor and append flag stay with the binder and every open in the view starts fresh
+        let file = entry
+            .object
+            .as_any()
+            .downcast_ref::<FileDescription>()
+            .map(|description| (description.file().clone(), description.opened_generation()));
+        let node = match file {
+            Some((file, opened_generation)) => Node::File { id: Arc::new(()), file, opened_generation },
+            None => Node::Object { id: Arc::new(()), kind: entry.object.object_type(), description: Some(entry.object) },
+        };
         Ok(Self(Binding {
             at: AbsolutePathBuf::new(path)?,
             source: BindingSource::Object(ObjectGrant(Edge {
                 binding: None,
                 volume: None,
-                node: Arc::new(Node::Object { id: Arc::new(()), kind: entry.object.object_type(), description: Some(entry.object) }),
+                node: Arc::new(node),
                 ceiling: Authority::new(ceiling, NONE),
             })),
         }))

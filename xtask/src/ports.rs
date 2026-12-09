@@ -34,6 +34,7 @@ const LIBRARY_PORTS: &[&str] = &["ncurses"];
 struct Toolchain {
     base: PathBuf,
     clang: PathBuf,
+    cc: PathBuf,
     sysroot: PathBuf,
 }
 
@@ -42,6 +43,7 @@ impl Toolchain {
         command
             .env("VESPERTINE_CLANG_CONFIG", &self.clang)
             .env("VESPERTINE_BASE_CONFIG", &self.base)
+            .env("VESPERTINE_CC", &self.cc)
             .env("VESPERTINE_SYSTEM_LIBS", self.sysroot.join("System/Libraries"));
     }
 }
@@ -141,6 +143,7 @@ pub(crate) fn build_ports(root: &Path) -> Result<(), String> {
     let tools = Toolchain {
         base: toolchain.join("x86_64-vespertine-base.cfg"),
         clang: toolchain.join("x86_64-vespertine.cfg"),
+        cc: ports.join("vespertine-cc"),
         sysroot: sysroot(root),
     };
     configure_clang(&ports, &toolchain, &tools.sysroot)?;
@@ -242,7 +245,7 @@ fn build_zlib(root: &Path, ports: &Path, sources: &Path, tools: &Toolchain) -> R
     let mut make = Command::new("make");
     make.current_dir(sources.join("zlib"))
         .args(["-rR", "-B", "-f", "../recipes/zlib.mk", "install"])
-        .arg(format!("CC={}", ports.join("vespertine-cc").display()))
+        .arg(format!("CC={}", tools.cc.display()))
         .arg(format!("DESTDIR={}", staged.display()));
     tools.env(&mut make);
     run_cmd(make, "building zlib")?;
