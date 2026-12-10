@@ -139,11 +139,6 @@ impl Launcher {
 
         for bind in &plan.binds {
             match bind {
-                PlannedBind::Service(name) => {
-                    let path = format!("/Services/{name}");
-                    let handle = Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ)?);
-                    bindings.push(Binding { at: AbsPath::new(&path)?, source: BindingSource::Object { handle, rights: R::READ } });
-                },
                 PlannedBind::Capability(spec) => {
                     for &(tag, rights) in spec.slots {
                         slots.push(Slot { tag, handle: self.system_capability(tag, rights)?, rights, descendant_rights: R::new() });
@@ -173,6 +168,10 @@ impl Launcher {
                     bindings.push(Binding { at: AbsPath::new(&self.account.root)?, source });
                     trees.push((self.account.root.clone(), *rights));
                 },
+                PlannedBind::Service(name) => {
+                    bindings.push(boot::service_binding(&self.view, name)?);
+                },
+                PlannedBind::Device { .. } => {},
             }
         }
 
@@ -190,6 +189,17 @@ impl Launcher {
                     trees.push((LIBRARIES.into(), LIBRARY_RIGHTS));
                 },
             }
+        }
+
+        for bind in &plan.binds {
+            let PlannedBind::Device { name, at, rights } = bind else { continue };
+            if let Some(clash) = bindings.iter().find(|binding| within(at, binding.at.as_str()) || within(binding.at.as_str(), at)) {
+                return Err(Error::invalid_argument(format!(
+                    "device '{name}' at {at} overlaps the binding at {}",
+                    clash.at.as_str()
+                )));
+            }
+            bindings.push(boot::device_binding(&self.view, name, at, *rights)?);
         }
 
         let view = match plan.root {

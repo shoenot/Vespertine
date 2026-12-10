@@ -36,6 +36,7 @@ pub struct BootCaps {
     pub sysinfo: HandleID,
     pub serial: HandleID,
     pub framebuffer: HandleID,
+    pub null: HandleID,
 }
 
 fn required(tag: CapabilityID) -> Result<HandleID, Error> {
@@ -55,6 +56,7 @@ impl BootCaps {
             sysinfo: required(CAP_SYSINFO)?,
             serial: required(CAP_SERIAL_WRITE)?,
             framebuffer: required(CAP_BOOT_FRAMEBUFFER)?,
+            null: required(CAP_NULL)?,
         })
     }
 }
@@ -76,7 +78,7 @@ pub fn management_view(caps: &BootCaps) -> Result<Namespace, Error> {
         },
         NamespaceBinding {
             destination: "/Devices",
-            source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::WRITE },
+            source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::READ | R::WRITE },
             ceiling: R::TRAVERSE | R::LIST,
         },
     ])
@@ -87,6 +89,7 @@ pub fn management_view(caps: &BootCaps) -> Result<Namespace, Error> {
 pub fn publish_kernel_objects(caps: &BootCaps) -> Result<(), Error> {
     link_object(caps.service_publish, "System", caps.sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
+    link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
     Ok(())
 }
 
@@ -96,22 +99,34 @@ pub struct Provider {
     pub name: &'static str,
     pub memory: usize,
     pub trees: &'static [(&'static str, R)],
-    pub objects: &'static [(&'static str, R)],
+    pub services: &'static [&'static str],
+    pub devices: &'static [(&'static str, R)],
 }
 
 /// started in order so each provider may bind what the providers before it published
 pub const PROVIDERS: &[Provider] = &[
-    Provider { name: "vlog", memory: 16 * MIB, trees: &[("/System/Logs", WRITE_TREE)], objects: &[("/Devices/Serial", R::WRITE)] },
-    Provider { name: "auth", memory: 16 * MIB, trees: &[("/System/Accounts", READ_TREE)], objects: &[("/Services/Log", R::READ)] },
+    Provider {
+        name: "vlog",
+        memory: 16 * MIB,
+        trees: &[("/System/Logs", WRITE_TREE)],
+        services: &[],
+        devices: &[("Serial", R::WRITE)],
+    },
+    Provider {
+        name: "auth",
+        memory: 16 * MIB,
+        trees: &[("/System/Accounts", READ_TREE)],
+        services: &["Log"],
+        devices: &[],
+    },
     Provider {
         name: "vreg",
         memory: 16 * MIB,
         trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
-        objects: &[("/Services/Log", R::READ)],
+        services: &["Log"],
+        devices: &[],
     },
-];
-
-pub struct Running {
+];pub struct Running {
     pub name: &'static str,
     pub process: Process,
 }
@@ -130,13 +145,15 @@ pub fn start(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<R
 }
 
 fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: Owned) -> Result<ChildSpec, Error> {
-    let mut bindings = Vec::with_capacity(provider.trees.len() + provider.objects.len());
+    let mut bindings = Vec::with_capacity(provider.trees.len() + provider.services.len() + provider.devices.len());
     for &(path, ceiling) in provider.trees {
         bindings.push(Binding { at: AbsPath::new(path)?, source: export_tree(view, path, ceiling)? });
     }
-    for &(path, rights) in provider.objects {
-        let handle = Owned::new(resolve_from(&Path::new(path), view.handle(), HandleID::NONE, rights)?);
-        bindings.push(Binding { at: AbsPath::new(path)?, source: BindingSource::Object { handle, rights } });
+    for &name in provider.services {
+        bindings.push(service_binding(view, name)?);
+    }
+    for &(name, rights) in provider.devices {
+        bindings.push(device_binding(view, name, &format!("/Devices/{name}"), rights)?);
     }
 
     let executable = format!("/Volumes/Root/System/Core/{}", provider.name);
@@ -210,4 +227,18 @@ pub fn connect_log(view: &Namespace) -> Result<SystemLog, Error> {
     let portal = Owned::new(resolve_from(&Path::new("/Services/Log"), view.handle(), HandleID::NONE, R::READ)?);
     let session = vstd::portal::connect(portal.id(), CAP_LOGGER, R::WRITE)?;
     Ok(SystemLog::from_handle(session))
+}
+
+pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
+    let path = format!("/Services/{name}");
+    let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, R::READ)
+        .map_err(|error| error.context(format_args!("binding service '{name}'")))?;
+    Ok(Binding { at: AbsPath::new(&path)?, source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ } })
+}
+
+pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Result<Binding, Error> {
+    let path = format!("/Devices/{name}");
+    let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, rights)
+        .map_err(|error| error.context(format_args!("binding device '{name}'")))?;
+    Ok(Binding { at: AbsPath::new(at)?, source: BindingSource::Object { handle: Owned::new(handle), rights } })
 }

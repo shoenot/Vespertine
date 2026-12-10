@@ -15,5 +15,6 @@ pub mod vfs;
 pub mod vmo;
 pub mod volume;
 pub mod local;
+pub mod null;
 
 pub use obj::*;

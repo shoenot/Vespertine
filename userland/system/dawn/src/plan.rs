@@ -35,6 +35,7 @@ pub const CATALOG: &[CapSpec] = &[
 pub enum PlannedBind {
     Service(String),
     Capability(&'static CapSpec),
+    Device { name: String, at: String, rights: R },
     Tree { path: String, rights: R },
     Home { rights: R },
     System { rights: R },
@@ -91,7 +92,16 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
                 PlannedBind::Service(name.clone())
             },
             BindKey::Capability(name) => PlannedBind::Capability(spec(name, Supplier::Dawn)?),
-            BindKey::Tree(path) => PlannedBind::Tree { path: absolute(path)?, rights: tree_rights(want, allow)? },
+            BindKey::Device(name) => {
+                validate_component(name, "device name").map_err(config_error)?;
+                // the manifest places it; the policy only approves the device and its rights
+                let at = match &want.at {
+                    Some(path) => absolute(path, "device path")?,
+                    None => format!("/Devices/{name}"),
+                };
+                PlannedBind::Device { name: name.clone(), at, rights: device_rights(want, allow)? }
+            },
+            BindKey::Tree(path) => PlannedBind::Tree { path: absolute(path, "tree path")?, rights: tree_rights(want, allow)? },
             BindKey::Home => PlannedBind::Home { rights: tree_rights(want, allow)? },
             BindKey::System => PlannedBind::System { rights: tree_rights(want, allow)? },
             BindKey::Account => PlannedBind::Account { rights: tree_rights(want, allow)? },
@@ -166,9 +176,20 @@ fn tree_rights(want: &BindRule, allow: &BindRule) -> Result<R, Error> {
     Ok(approved)
 }
 
-fn absolute(path: &str) -> Result<String, Error> {
+fn device_rights(want: &BindRule, allow: &BindRule) -> Result<R, Error> {
+    let approved = rights(&want.rights)? & rights(&allow.rights)?;
+    if approved.is_empty() {
+        return Err(Error::access_denied("no device rights were approved".into()));
+    }
+    if !(R::READ | R::WRITE | R::MUTATE).contains(approved) {
+        return Err(Error::invalid_argument("device rights are some of read, write and mutate".into()));
+    }
+    Ok(approved)
+}
+
+fn absolute(path: &str, what: &str) -> Result<String, Error> {
     if !path.starts_with('/') || path == "/" || path.split('/').skip(1).any(|part| part.is_empty() || part == "." || part == "..") {
-        return Err(Error::invalid_argument(format!("invalid tree path '{path}'")));
+        return Err(Error::invalid_argument(format!("invalid {what} '{path}'")));
     }
     Ok(path.into())
 }

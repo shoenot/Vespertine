@@ -15,14 +15,7 @@ use alloc::vec::Vec;
 use async_trait::async_trait;
 use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
-    AccessRights,
-    FileOp,
-    FileStat,
-    HandleID,
-    Invocation,
-    IoCompletion,
-    ObjectType,
-    SysError,
+    AccessRights, FileOp, FileStat, HandleID, Invocation, IoCompletion, ObjectType, STAT_DEVICE_EXT2, SysError
 };
 
 use crate::executor::Executor;
@@ -117,7 +110,7 @@ impl KernelObject for Ext2File {
                     user: inode.uid,
                     _group: 0,
                     inode: self.inode_num as u64,
-                    device: 1,
+                    device: STAT_DEVICE_EXT2,
                     size: inode.size as u64,
                     block_size: self.fs.block_size as u32,
                     blocks: inode.blocks as u64,

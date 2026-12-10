@@ -4,7 +4,12 @@ pub enum ObjectType {
     File = 1,
     Directory = 2,
     Other = 3,
+    Device = 4, 
 }
+
+pub const STAT_DEVICE_INITRD: u64 = 0;
+pub const STAT_DEVICE_EXT2: u64 = 1;
+pub const STAT_DEVICE_KERNEL: u64 = 2;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]

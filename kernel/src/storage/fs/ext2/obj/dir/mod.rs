@@ -16,7 +16,7 @@ use core::{
 };
 
 use async_trait::async_trait;
-use vespertine_abi::DirEntryType;
+use vespertine_abi::{DirEntryType, STAT_DEVICE_EXT2};
 use vespertine_abi::{
     AccessRights,
     FileStat,
@@ -474,7 +474,7 @@ impl Ext2Directory {
             user: inode.uid,
             _group: 0,
             inode: self.inode_num as u64,
-            device: 1,
+            device: STAT_DEVICE_EXT2,
             size: inode.size as u64,
             block_size: self.fs.block_size as u32,
             blocks: inode.blocks as u64,

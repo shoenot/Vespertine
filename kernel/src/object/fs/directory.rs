@@ -28,7 +28,7 @@ use vespertine_abi::{
     FileStat,
     HandleID,
     Invocation,
-    ObjectType,
+    ObjectType, STAT_DEVICE_INITRD,
 };
 use vpacket::packet::record::{
     Field,
@@ -190,7 +190,7 @@ impl Directory {
             user: 0,
             _group: 0,
             inode: self as *const _ as u64,
-            device: 0,
+            device: STAT_DEVICE_INITRD,
             size: 0 as u64,
             block_size: PAGE_SIZE_4K as u32,
             blocks: 0,

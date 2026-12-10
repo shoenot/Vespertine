@@ -28,6 +28,7 @@ use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::memman::MemoryManager;
 use crate::object::mempool::MemPool;
 use crate::object::namespace::resolver::adapter::BackingGrant;
+use crate::object::null::Null;
 use crate::object::system::System;
 use crate::object::vfs::{
     kernel_close,
@@ -177,7 +178,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
 
     let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
         .await.expect("boot services tree");
-    let devices_tree = BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::WRITE))
+    let devices_tree = BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE))
         .await.expect("boot devices tree");
 
     alloc::vec![
@@ -190,6 +191,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
         boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE)),
         boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE)),
         boot_grant(CAP_SYSINFO, HandleEntry::direct(system, R::READ)),
+        boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE)),
     ]
 }
 

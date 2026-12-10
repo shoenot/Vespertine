@@ -27,6 +27,12 @@ pub struct BindRule {
     pub account: bool,
     #[serde(default)]
     pub rights: Vec<String>,
+    /// a published device in /Devices
+    #[serde(default)]
+    pub device: Option<String>,
+    /// where a device appears in child's view. default is /Devices 
+    #[serde(default)]
+    pub at: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -40,6 +46,7 @@ pub struct ArgumentsRule {
 pub enum BindKey {
     Service(String),
     Capability(String),
+    Device(String),
     Tree(String),
     Home,
     System,
@@ -48,17 +55,25 @@ pub enum BindKey {
 
 impl BindRule {
     pub fn key(&self) -> Result<BindKey, ConfigError> {
-        let named = [self.service.is_some(), self.capability.is_some(), self.tree.is_some(), self.home, self.system, self.account];
+        let named = [
+            self.service.is_some(),
+            self.capability.is_some(),
+            self.device.is_some(),
+            self.tree.is_some(),
+            self.home,
+            self.system,
+            self.account,
+        ];
         if named.iter().filter(|&&set| set).count() != 1 {
-            return Err(ConfigError::invalid(
-                "a [[bind]] names exactly one of service, capability, tree, home, system or account".into(),
-            ));
+            return Err(ConfigError::invalid("a [[bind]] names exactly one of service, capability, device, tree, home, system or account".into()));
         }
 
         let key = if let Some(name) = &self.service {
             BindKey::Service(name.clone())
         } else if let Some(name) = &self.capability {
             BindKey::Capability(name.clone())
+        } else if let Some(name) = &self.device {
+            BindKey::Device(name.clone())
         } else if let Some(path) = &self.tree {
             BindKey::Tree(path.clone())
         } else if self.home {
@@ -68,6 +83,11 @@ impl BindRule {
         } else {
             BindKey::Account
         };
+
+        // placement is the app's choice, and only a single object can be placed
+        if self.at.is_some() && !matches!(key, BindKey::Device(_)) {
+            return Err(ConfigError::invalid("only a device [[bind]] takes `at`".into()));
+        }
 
         let wants_rights = !matches!(key, BindKey::Service(_) | BindKey::Capability(_));
         if wants_rights == self.rights.is_empty() {

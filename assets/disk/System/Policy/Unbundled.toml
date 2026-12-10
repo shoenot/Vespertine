@@ -5,3 +5,8 @@ rights = ["read", "write", "create"]
 
 [run]
 rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+device = "Null"
+at = "/dev/null"
+rights = ["read", "write"]

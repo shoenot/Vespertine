@@ -8,7 +8,7 @@ use vespertine_abi::{
     AccessRights,
     FileStat,
     Invocation,
-    ObjectType,
+    ObjectType, STAT_DEVICE_INITRD,
 };
 
 use crate::memory::PAGE_SIZE_4K;
@@ -62,11 +62,11 @@ impl KernelObject for FileObj {
             Invocation::File(FileOp::Stat { stat_ptr }) => {
                 let stat = FileStat {
                     object_type: ObjectType::File as u32,
-                    mode: 0x8000 | 0o444,
+                    mode: 0o444,
                     user: 0,
                     _group: 0,
                     inode: self.addr as u64,
-                    device: 0,
+                    device: STAT_DEVICE_INITRD,
                     size: self.size as u64,
                     block_size: PAGE_SIZE_4K as u32,
                     blocks: self.size.div_ceil(512) as u64,

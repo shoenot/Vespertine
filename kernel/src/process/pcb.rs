@@ -617,20 +617,13 @@ impl ProcessControlBlock {
         };
         let handles = self.resolve_exec_handles(exec_handle, interpreter, cwd_handle, source, sink, report)?;
 
-        let t0 = crate::time::get_uptime_ns();
         let claim = self.begin_exec()?;
-        let image = self.build_image(ctx, &bufs, handles, caught).await;
-        let t1 = crate::time::get_uptime_ns();
-        klogln_serial!("exec pid {}: build_image {} us ({})", self.proc_id, (t1 - t0) / 1000, image.is_ok());
-        let image = image?;
+        let image = self.build_image(ctx, &bufs, handles, caught).await?;
 
         let me = unsafe { (*current_core_mut().scheduler.get_current_thread()).thread_id };
         ctx.wait(OthersGone { process: self, me, waiter: AsyncWaiter::new() }).await?;
-        let t2 = crate::time::get_uptime_ns();
-        klogln_serial!("exec pid {}: others gone {} us", self.proc_id, (t2 - t1) / 1000);
 
         let entry = self.commit_exec(claim, image)?;
-        klogln_serial!("exec pid {}: commit {} us", self.proc_id, (crate::time::get_uptime_ns() - t2) / 1000);
 
         let thread = current_core_mut().scheduler.get_current_thread();
         unsafe {

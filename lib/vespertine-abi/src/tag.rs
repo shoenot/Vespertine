@@ -13,6 +13,7 @@ pub const CAP_SYSINFO: CapabilityID = CapabilityID(0x2009);
 pub const CAP_BOOT_VOLUME: CapabilityID = CapabilityID(0x200a);
 pub const CAP_READY: CapabilityID = CapabilityID(0x200b);
 pub const CAP_SPAWN: CapabilityID = CapabilityID(0x200c);
+pub const CAP_NULL: CapabilityID = CapabilityID(0x200d);
 
 pub const CAP_LAUNCHER_CONNECT: CapabilityID = CapabilityID(0x2100);
 pub const CAP_VREG_CONNECT: CapabilityID = CapabilityID(0x2101);
