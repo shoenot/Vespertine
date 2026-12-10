@@ -226,7 +226,11 @@ pub fn allocate_bootstrap_extended_context(alloc: BootAllocFn) -> *mut u8 {
         fpu_ptr
     } else {
         let fpu_size = FPU_CXT_SIZE.load(Ordering::Relaxed);
-        alloc(fpu_size, 16) as *mut u8
+        let fpu_ptr = alloc(fpu_size, 16) as *mut u8;
+        let clean = CLEAN_LEGACY_FPU_CXT.lock();
+        let clean = clean.as_ref().expect("Clean FPU not initialized");
+        unsafe { copy_nonoverlapping(clean as *const LegacyXtCxt, fpu_ptr as *mut LegacyXtCxt, 1) };
+        fpu_ptr
     };
     fpu_ptr
 }

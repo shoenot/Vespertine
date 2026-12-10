@@ -117,6 +117,7 @@ fn init_default_fpu_avx_cxt(alloc: BootAllocFn) -> Option<()> {
 }
 
 fn init_default_fpu_legacy_cxt() {
+    FPU_CXT_SIZE.store(size_of::<LegacyXtCxt>(), Ordering::Relaxed);
     let mut clean_state = LegacyXtCxt::new();
     unsafe {
         clean_state.init_default_state();
