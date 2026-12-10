@@ -32,6 +32,10 @@ pub struct ProcessInitPackage {
     pub root_descendant_rights: AccessRights,
     pub cwd_rights: AccessRights,
     pub cwd_descendant_rights: AccessRights,
+
+    pub startup_ptr: *const u8,
+    pub startup_len: usize,
+    pub notifications_handle: HandleID,
 }
 
 impl ProcessInitPackage {

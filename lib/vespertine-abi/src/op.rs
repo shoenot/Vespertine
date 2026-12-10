@@ -228,6 +228,31 @@ pub enum ProcOp {
     Abort {
         code: u32,
     },
+    Execute {
+        name_ptr: usize,
+        name_len: usize,
+
+        exec_handle: HandleID,
+        interpreter: HandleID,
+        cwd_handle: HandleID,
+        source: HandleID,
+        sink: HandleID,
+        report: HandleID,
+
+        capabilities_ptr: usize,
+        capabilities_len: usize,
+
+        args_buffer_ptr: usize,
+        args_buffer_len: usize,
+
+        env_buffer_ptr: usize,
+        env_buffer_len: usize,
+
+        caught: ProcSignalSet,
+
+        startup_ptr: usize,           // added for mlibc signal purposes. kernel can use it for whatever else
+        startup_len: usize,           // when it comes to native apps. 
+    },
 }
 
 #[repr(C)]
@@ -285,6 +310,9 @@ pub enum ProcManOp {
         has_descendant_grants: bool,
         pool: HandleID,
         interpreter: HandleID,
+
+        startup_ptr: usize,           // added for mlibc signal purposes. kernel can use it for whatever else
+        startup_len: usize,           // when it comes to native apps. 
     } = 4,
     List {
         request_id: u32,

@@ -52,6 +52,7 @@ pub mod context {
         SyscallFrame,
         allocate_bootstrap_extended_context,
         deallocate_extended_context,
+        reset_extended_context,
         init_bootstrap_thread_stack,
         init_thread_stack,
         switch_from_bootstrap,

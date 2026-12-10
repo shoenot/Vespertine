@@ -161,3 +161,29 @@ pub fn init_fpu(bsp: bool, alloc: BootAllocFn) {
         }
     }
 }
+
+/// puts the clean fpu state into area and into the live registers
+/// pls disable interrupts
+pub unsafe fn load_clean_state(area: *mut u8) {
+    if use_xsave() {
+        let clean = CLEAN_FPU_CXT.load(Ordering::Relaxed);
+        let size = FPU_CXT_SIZE.load(Ordering::Relaxed);
+        unsafe {
+            copy_nonoverlapping(clean, area, size);
+            asm!(
+                "xrstor64 [{}]",
+                in(reg) area,
+                in("eax") 0x7u32,
+                in("edx") 0u32,
+                options(nostack, preserves_flags),
+            );
+        }
+    } else {
+        let clean = CLEAN_LEGACY_FPU_CXT.lock();
+        let clean = clean.as_ref().expect("Clean FPU not initialized");
+        unsafe {
+            copy_nonoverlapping(clean as *const LegacyXtCxt, area as *mut LegacyXtCxt, 1);
+            asm!("fxrstor64 [{}]", in(reg) area, options(nostack, preserves_flags));
+        }
+    }
+}

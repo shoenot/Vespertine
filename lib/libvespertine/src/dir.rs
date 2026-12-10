@@ -2,7 +2,6 @@ use alloc::boxed::Box;
 use core::ptr;
 
 use vespertine_abi::{
-    AccessRights,
     DirectoryOp,
     HandleID,
     Invocation,

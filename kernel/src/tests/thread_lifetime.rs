@@ -397,7 +397,7 @@ fn test_smp_address_space_reap() {
         let entered = AtomicUsize::new(0);
         let args: [SmpReapWorker<'_>; 2] = core::array::from_fn(|i| SmpReapWorker {
             core: cores[i],
-            root: child.root_addr,
+            root: child.root_addr.load(Ordering::Acquire),
             addr: addr + i * PAGE,
             marker: 0x40 + i as u8,
             bit: 1 << i,

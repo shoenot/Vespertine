@@ -1,4 +1,11 @@
 mod process;
+mod pcb;
+pub mod notifications;
+pub mod procman;
+pub mod thread_object;
+
+use core::sync::atomic::Ordering;
+
 use alloc::sync::Arc;
 
 use hal::mmu::get_cr3;
@@ -11,11 +18,9 @@ use vespertine_common::once::KernelOnceCell;
 
 use crate::object::handle::HandleTable;
 use crate::object::namespace::resolver::adapter::ProcessNamespace;
+pub use crate::process::pcb::Process;
+pub use crate::process::pcb::ProcessControlBlock;
 use crate::security::credentials::Credentials;
-
-pub mod notifications;
-pub mod procman;
-pub mod thread_object;
 
 pub static KERNEL_PROCESS: KernelOnceCell<Process> = KernelOnceCell::new();
 pub static INIT_PID: KernelOnceCell<usize> = KernelOnceCell::new();
@@ -30,7 +35,7 @@ pub fn init_kernel_process() {
     KERNEL_PROCESS.get_or_init(|| {
         let mut proc = ProcessControlBlock::new(HandleTable::new(), "Vespertine".into(), Credentials::system());
         if let Some(p) = Arc::get_mut(&mut proc) {
-            p.root_addr = get_cr3() as usize & 0x000F_FFFF_FFFF_F000;
+            p.root_addr.store(get_cr3() as usize & 0x000F_FFFF_FFFF_F000, Ordering::Release);
         }
         let (namespace, cwd) = ProcessNamespace::bootstrap().expect("empty bootstrap namespace");
         proc.handles.write().insert_entry_at(HandleID(0), namespace);

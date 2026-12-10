@@ -1,12 +1,12 @@
 use alloc::boxed::Box;
 use core::cell::Cell;
 use core::task::Poll;
-use core::{ptr, slice};
+use core::ptr;
 
 use vespertine_abi::packet::{HEADER_LEN, KIND_BYTES, PUBLISH_HAS_DISPLAY, PUBLISH_NONBLOCK, START_PREFIX_LEN};
 use vespertine_abi::{HandleID, Invocation, SocketOp, SysError};
 use vespertine_io::Read;
-use vpacket::packet::{Packet, PacketRef, PipelineReadError, PipelineReader, write_packet};
+use vpacket::packet::{Packet, PipelineReadError, PipelineReader};
 
 use crate::service::{BorrowedSocket, TransportError};
 

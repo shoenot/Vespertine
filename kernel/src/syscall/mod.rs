@@ -135,6 +135,16 @@ unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
             },
         };
 
+        let thread = current_core_mut().scheduler.get_current_thread();
+        if let Some(entry) = (*thread).exec_entry.take() {
+            core::ptr::write_bytes(frame, 0, 1);
+            (*frame).rcx = entry.ip; // sysret RIP
+            (*frame).r11 = 0x202; // sysret RFLAGS: IF set
+            (*frame).user_rsp = entry.sp;
+            (*frame).rdi = entry.arg;
+            return;
+        }
+
         match ret {
             Ok(payload) => {
                 (*frame).rax = SysError::Success as usize;

@@ -2,7 +2,7 @@ use crate::{
     AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
 };
 
-pub const INVOCATION_WIRE_LEN: usize = 176;
+pub const INVOCATION_WIRE_LEN: usize = 192;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -136,6 +136,8 @@ fn decode_spawn(body: &[u8], has_descendant_rights: bool) -> Result<ProcManOp, S
         has_descendant_grants: has_descendant_rights && bool_at(body, 137)?,
         pool: HandleID(word(body, 144)?),
         interpreter: HandleID(word(body, 152)?),
+        startup_ptr: word(body, 160)?,
+        startup_len: word(body, 168)?,
     })
 }
 
@@ -275,6 +277,7 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         9 => ProcOp::ClaimNotifications { signals: ProcSignalSet::from_bits_truncate(word(b, 0)? as u64) },
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
         11 => ProcOp::Abort { code: u32_at(b, 0)? },
+        12 => decode_execute(op)?,
         _ => return Err(BAD),
     })
 }
@@ -353,5 +356,35 @@ fn decode_notification(op: &[u8]) -> Result<NotificationOp, SysError> {
         0 => NotificationOp::TakeNotification,
         1 => NotificationOp::SetMask { signals: ProcSignalSet::from_bits_truncate(word(b, 0)? as u64) },
         _ => return Err(BAD),
+    })
+}
+
+
+fn decode_execute(op: &[u8]) -> Result<ProcOp, SysError> {
+    let body = op.get(8..).ok_or(BAD)?;
+    Ok(ProcOp::Execute {
+        name_ptr: word(body, 0)?,
+        name_len: word(body, 8)?,
+
+        exec_handle: HandleID(word(body, 16)?),
+        interpreter: HandleID(word(body, 24)?),
+        cwd_handle: HandleID(word(body, 32)?),
+        source: HandleID(word(body, 40)?),
+        sink: HandleID(word(body, 48)?),
+        report: HandleID(word(body, 56)?),
+
+        capabilities_ptr: word(body, 64)?,
+        capabilities_len: word(body, 72)?,
+
+        args_buffer_ptr: word(body, 80)?,
+        args_buffer_len: word(body, 88)?,
+
+        env_buffer_ptr: word(body, 96)?,
+        env_buffer_len: word(body, 104)?,
+
+        caught: ProcSignalSet::from_bits_truncate(word(body, 112)? as u64),
+
+        startup_ptr: word(body, 120)?,
+        startup_len: word(body, 128)?,
     })
 }

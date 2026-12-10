@@ -6,12 +6,15 @@ mod chunks;
 pub use chunks::*;
 mod namespace;
 pub use namespace::*;
+mod exec;
+pub use exec::*;
 
 use vstd::Error;
 
 pub fn run_all() -> Result<(), Error> {
     asyncio::async_write_read()?;
     threads::thread_tests()?;
+    exec::exec_test()?;
     Ok(())
 }
 

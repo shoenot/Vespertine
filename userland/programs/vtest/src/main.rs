@@ -36,6 +36,9 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "all" => tests::run_all()?,
         "asyncio" => tests::async_write_read()?,
         "threads" => tests::thread_tests()?,
+        "exec" => tests::exec_test()?,
+        "exec-stage1" => return tests::exec_stage1(),
+        "exec-stage2" => tests::exec_stage2(),
         "posix-packet-adapter" => tests::posix_packet_adapter_test()?,
 
         "interrupt" => return tests::interrupt_probe(),

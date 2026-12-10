@@ -168,6 +168,8 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         has_descendant_grants: true,
         pool: spec.pool.id(),
         interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
+        startup_ptr: 0,
+        startup_len: 0,
     };
 
     let handle = sys_invoke(manager, &Invocation::ProcessManager(op)).map_err(|error| context(Error::from(error)))?;

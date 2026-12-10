@@ -171,6 +171,8 @@ impl KernelObject for ProcessManager {
                 has_descendant_grants,
                 pool,
                 interpreter,
+                startup_ptr,
+                startup_len,
             }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
                 let parent_proc = current_process().ok_or(InvocationError::OutOfMemory)?;
@@ -205,15 +207,18 @@ impl KernelObject for ProcessManager {
 
                 ProcessNamespace::validate_spawn(&new_proc_root, &new_proc_cwd).await?;
 
-                let grant_bytes = capabilities_len.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
+                let bufs = unsafe {
+                    StartupBuffers::copy_in(
+                        ctx, 
+                        (name_ptr, name_len), 
+                        (capabilities_ptr, capabilities_len), 
+                        (args_buffer_ptr, args_buffer_len), 
+                        (env_buffer_ptr, env_buffer_len), 
+                        (startup_ptr, startup_len),
+                    )?
+                };
 
-                // checked before copying, so a huge length can't make us allocate
-                if capabilities_len > SPAWN_GRANTS_MAX
-                    || args_buffer_len.checked_add(env_buffer_len).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX) {
-                    return Err(InvocationError::InvalidArgument);
-                }
-
-                let mut new_proc_table = HandleTable::new(); // create a blank table
+                let mut new_proc_table = HandleTable::new();
 
                 // root handle at 0
                 new_proc_table.insert_entry_at(HandleID(0), new_proc_root);
@@ -227,8 +232,6 @@ impl KernelObject for ProcessManager {
                     new_proc_table.insert_at(HandleID(3), sink, AccessRights::WRITE);
                 }
 
-                // memory pool at handle 4 created by ProcessControlBlock::new_unregistered() now
-
                 // cwd handle at 5
                 new_proc_table.insert_entry_at(HandleID(5), new_proc_cwd);
 
@@ -238,54 +241,17 @@ impl KernelObject for ProcessManager {
                     new_proc_table.insert_at(HandleID(6), diagnostics, AccessRights::WRITE);
                 }
 
-                // extract handles safely
-                let mut child_capabilities = Vec::new();
-                child_capabilities.try_reserve_exact(capabilities_len).map_err(|_| InvocationError::OutOfMemory)?;
-
-                let parent_grants = unsafe { copy_spawn_buffer(ctx, capabilities_ptr, grant_bytes)? };
-                for grant in parent_grants.chunks_exact(CAPABILITY_GRANT_LEN) {
-                    let id = HandleID(usize::from_le_bytes(grant[..8].try_into().unwrap()));
-                    let rights = AccessRights(grant[8]);
-                    let capability = CapabilityID(usize::from_le_bytes(grant[16..24].try_into().unwrap()));
-                    let descendant_rights = if has_descendant_grants { AccessRights(grant[9]) } else { AccessRights::new() };
-                    let entry = parent_proc.handles.read().resolve_entry(id, rights)?.attenuated(rights, descendant_rights)?;
-                    let id = new_proc_table.insert_entry(entry);
-                    child_capabilities.push(CapabilityGrant { id, rights, descendant_rights, capability });
-                }
-
-                if name_len == 0 || name_len > PROC_NAME_LEN_MAX {
-                    return Err(InvocationError::InvalidArgument);
-                }
-                let name_bytes = unsafe { copy_spawn_buffer(ctx, name_ptr, name_len)? };
-                let name_str = String::from_utf8(name_bytes).map_err(|_| InvocationError::InvalidArgument)?;
-                let args_buffer = unsafe { copy_spawn_buffer(ctx, args_buffer_ptr, args_buffer_len)? };
-                let env_buffer =
-                    if env_buffer_len == 0 { Vec::new() } else { unsafe { copy_spawn_buffer(ctx, env_buffer_ptr, env_buffer_len)? } };
-                for buffer in [args_buffer.as_slice(), env_buffer.as_slice()] {
-                    if !buffer.is_empty() && buffer.last() != Some(&0) {
-                        return Err(InvocationError::InvalidArgument);
-                    }
-                }
-                let argc = args_buffer.iter().filter(|&&b| b == 0).count();
-                let envc = env_buffer.iter().filter(|&&b| b == 0).count();
-                // each string's pointer counts against the limit too, as on Linux
-                if (argc + envc) * size_of::<usize>() + args_buffer.len() + env_buffer.len() > SPAWN_ARGS_MAX {
-                    return Err(InvocationError::InvalidArgument);
-                }
+                let child_capabilities =
+                    resolve_grants(&parent_proc.handles.read(), &mut new_proc_table, &bufs.grants, has_descendant_grants)?;
 
                 // create the process
-                let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, name_str, child_credentials, child_pool)?;
+                let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, bufs.name.clone(), child_credentials, child_pool)?;
 
                 // load_elf uses the parent's executable_handle since we are in the parent's context
-                let load_result = load_elf(&executable, interpreter, &new_proc, ctx).await.map_err(|error| match error {
-                    LoaderError::OutOfMemory => InvocationError::OutOfMemory,
-                    LoaderError::Terminating => InvocationError::Terminating,
-                    LoaderError::MissingInterpreter | LoaderError::InvalidInterpreter => InvocationError::InvalidArgument,
-                    _ => InvocationError::InvalidHandle,
-                })?;
+                let load_result = load_elf(&executable, interpreter, &new_proc.vmm, ctx).await?;
 
                 // stack building: a guard page, then the stack, with the startup payload at its top
-                let stack_size = ProcessEnvironment::stack_size(&child_capabilities, &args_buffer, argc, &env_buffer);
+                let stack_size = ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.startup);
                 let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, new_proc.default_pool.state());
 
                 // an overflow faults in the guard page instead of running into whatever is mapped below
@@ -317,6 +283,10 @@ impl KernelObject for ProcessManager {
                     root_descendant_rights,
                     cwd_rights,
                     cwd_descendant_rights,
+
+                    startup_ptr: null(),
+                    startup_len: bufs.startup.len(),
+                    notifications_handle: HandleID::NONE,
                 };
 
                 // inject the payload
@@ -326,9 +296,10 @@ impl KernelObject for ProcessManager {
                         stack.base,
                         stack.len,
                         &child_capabilities,
-                        &args_buffer,
-                        argc,
-                        &env_buffer,
+                        &bufs.args,
+                        bufs.argc,
+                        &bufs.env,
+                        &bufs.startup,
                         initpkg,
                         load_result.entry_point,
                         load_result.phdr_addr,
@@ -454,4 +425,78 @@ fn namespace_bindings_construct(bytes: &[u8], handles: &HandleTable) -> Result<V
     }
 
     Ok(bindings)
+}
+
+pub(crate) const STARTUP_MAX: usize = 4096;
+
+pub(crate) struct StartupBuffers {
+    pub name: String,
+    pub grants: Vec<u8>,
+    pub grant_count: usize,
+    pub args: Vec<u8>,
+    pub argc: usize,
+    pub env: Vec<u8>,
+    pub startup: Vec<u8>,
+}
+
+impl StartupBuffers {
+    pub(crate) unsafe fn copy_in(
+        ctx: InvokeContext<'_>,
+        name: (usize, usize),
+        grants: (usize, usize),
+        args: (usize, usize),
+        env: (usize, usize),
+        startup: (usize, usize),
+    ) -> Result<Self, InvocationError> {
+        let grant_bytes = grants.1.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
+        if grants.1 > SPAWN_GRANTS_MAX
+            || startup.1 > STARTUP_MAX
+            || args.1.checked_add(env.1).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX)
+        {
+            return Err(InvocationError::InvalidArgument);
+        }
+        if name.1 == 0 || name.1 > PROC_NAME_LEN_MAX {
+            return Err(InvocationError::InvalidArgument);
+        }
+
+        let copy = |(ptr, len): (usize, usize)| -> Result<Vec<u8>, InvocationError> {
+            if len == 0 { Ok(Vec::new()) } else { unsafe { copy_spawn_buffer(ctx, ptr, len) } }
+        };
+
+        let name = String::from_utf8(copy(name)?).map_err(|_| InvocationError::InvalidArgument)?;
+        let grants_buf = unsafe { copy_spawn_buffer(ctx, grants.0, grant_bytes)? };
+        let args = copy(args)?;
+        let env = copy(env)?;
+        let startup = copy(startup)?;
+
+        for buffer in [args.as_slice(), env.as_slice()] {
+            if !buffer.is_empty() && buffer.last() != Some(&0) {
+                return Err(InvocationError::InvalidArgument);
+            }
+        }
+        let argc = args.iter().filter(|&&b| b == 0).count();
+        let envc = env.iter().filter(|&&b| b == 0).count();
+        if (argc + envc) * size_of::<usize>() + args.len() + env.len() > SPAWN_ARGS_MAX {
+            return Err(InvocationError::InvalidArgument);
+        }
+
+        Ok(Self { name, grants: grants_buf, grant_count: grants.1, args, argc, env, startup })
+    }
+}
+
+pub(crate) fn resolve_grants(
+    from: &HandleTable, into: &mut HandleTable, records: &[u8], descendant: bool,
+) -> Result<Vec<CapabilityGrant>, InvocationError> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(records.len() / CAPABILITY_GRANT_LEN).map_err(|_| InvocationError::OutOfMemory)?;
+    for grant in records.chunks_exact(CAPABILITY_GRANT_LEN) {
+        let id = HandleID(usize::from_le_bytes(grant[..8].try_into().unwrap()));
+        let rights = AccessRights(grant[8]);
+        let capability = CapabilityID(usize::from_le_bytes(grant[16..24].try_into().unwrap()));
+        let descendant_rights = if descendant { AccessRights(grant[9]) } else { AccessRights::new() };
+        let entry = from.resolve_entry(id, rights)?.attenuated(rights, descendant_rights)?;
+        let id = into.insert_entry(entry);
+        out.push(CapabilityGrant { id, rights, descendant_rights, capability });
+    }
+    Ok(out)
 }

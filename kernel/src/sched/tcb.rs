@@ -46,6 +46,14 @@ impl ThreadState {
     }
 }
 
+/// where a thread resumes in user space after exec replaces its image
+#[derive(Debug, Clone, Copy)]
+pub struct UserEntry {
+    pub ip: usize,
+    pub sp: usize,
+    pub arg: usize,
+}
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct Thread {
@@ -71,6 +79,7 @@ pub struct Thread {
     pub managed_user_stack: Option<ManagedUserStack>,
     pub extended_context: *mut u8,
     pub fs_base: usize,
+    pub exec_entry: Option<UserEntry>,
 
     pub assigned_core: AtomicUsize,
     pub migration_disabled: AtomicBool,
@@ -118,6 +127,7 @@ impl Thread {
             ptr::write(&mut self.managed_user_stack, None);
             ptr::write(&mut self.extended_context, fpu_ptr);
             ptr::write(&mut self.fs_base, 0);
+            ptr::write(&mut self.exec_entry, None);
 
             ptr::write(&mut self.assigned_core, AtomicUsize::new(assigned_core));
             ptr::write(&mut self.migration_disabled, AtomicBool::new(false));

@@ -74,6 +74,7 @@ impl Invocation {
             Invocation::Proc(ProcOp::SendSignal { .. }) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::ClaimNotifications { .. }) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::Abort { .. }) => AccessRights::WRITE,
+            Invocation::Proc(ProcOp::Execute { .. }) => AccessRights::MUTATE,
             Invocation::Thread(ThreadOp::Kill) => AccessRights::WRITE,
             Invocation::Thread(ThreadOp::Join) => AccessRights::READ,
             Invocation::Thread(ThreadOp::GetID) => AccessRights::READ,

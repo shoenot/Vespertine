@@ -347,6 +347,8 @@ impl Exec {
             has_descendant_grants: true,
             pool: self.pool,
             interpreter: self.interpreter,
+            startup_ptr: 0,
+            startup_len: 0,
         };
 
         let id = sys_invoke(manager, &Invocation::ProcessManager(op))

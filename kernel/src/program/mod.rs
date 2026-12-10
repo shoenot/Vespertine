@@ -17,15 +17,7 @@ use vespertine_abi::{
 use crate::klogln;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmm::{
-    CachePolicy,
-    MapBehavior,
-    USER_NULL_GUARD_END,
-    USER_SPACE_LIMIT,
-    USER_INTERPRETER_BASE,
-    VmOptions,
-    VmPermissions,
-    VmaBacking,
-    VmaChargeKind,
+    CachePolicy, MapBehavior, USER_INTERPRETER_BASE, USER_NULL_GUARD_END, USER_SPACE_LIMIT, VirtMemManager, VmOptions, VmPermissions, VmaBacking, VmaChargeKind
 };
 use crate::memory::vmo::{AnonymousVmo, PagedBackingStore, PrivateFileVmo};
 use crate::object::KObj;
@@ -37,6 +29,7 @@ use crate::object::obj::KernelObject;
 use crate::process::{
     Process,
 };
+use crate::sync::RwLock;
 
 #[derive(Debug)]
 pub enum LoaderError {
@@ -83,6 +76,17 @@ impl From<InvocationError> for LoaderError {
     }
 }
 
+impl From<LoaderError> for InvocationError {
+    fn from(value: LoaderError) -> Self {
+        match value {
+            LoaderError::OutOfMemory => InvocationError::OutOfMemory,
+            LoaderError::Terminating => InvocationError::Terminating,
+            LoaderError::MissingInterpreter | LoaderError::InvalidInterpreter => InvocationError::InvalidArgument,
+            _ => InvocationError::InvalidHandle,
+        }
+    }
+}
+
 pub struct ElfLoadResult {
     pub entry_point: usize,
     pub phdr_addr: usize,
@@ -124,7 +128,11 @@ async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_
 }
 
 async fn map_elf_segments(
-    file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr, file_bytes: &[u8], proc: &Process, load_base: usize,
+    file_obj: &Arc<dyn KernelObject>, 
+    header: &Elf64_Ehdr, 
+    file_bytes: &[u8], 
+    vmm: &RwLock<Option<VirtMemManager>>, 
+    load_base: usize,
 ) -> Result<usize, LoaderError> {
     const PT_PHDR: u32 = 6;
 
@@ -211,7 +219,7 @@ async fn map_elf_segments(
             charge: VmaChargeKind::Private,
         };
 
-        let mut slot = proc.vmm.write();
+        let mut slot = vmm.write();
         let vmm = slot.as_mut().ok_or(LoaderError::InvalidBuffer)?;
         vmm.map_at(aligned_vaddr, map_size, options, VmaBacking::Vmo(backing), 0, MapBehavior::RequireVacant).map_err(|error| {
             klogln!("[ERROR] load_elf: Map at {:#x} failed: {:?}", aligned_vaddr, error,);
@@ -232,12 +240,17 @@ async fn map_elf_segments(
     Ok(phdr_addr)
 }
 
-pub async fn load_elf(file_obj: &KObj, interpreter: Option<KObj>, proc: &Process, ctx: InvokeContext<'_>) -> Result<ElfLoadResult, LoaderError> {
+pub async fn load_elf(
+    file_obj: &KObj, 
+    interpreter: Option<KObj>, 
+    vmm: &RwLock<Option<VirtMemManager>>,
+    ctx: InvokeContext<'_>
+) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
     let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?
         .any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
 
-    let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, proc, 0).await?;
+    let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, vmm, 0).await?;
     let mut result = ElfLoadResult {
         entry_point: header.e_entry as usize,
         phdr_addr,
@@ -257,7 +270,7 @@ pub async fn load_elf(file_obj: &KObj, interpreter: Option<KObj>, proc: &Process
         return Err(LoaderError::InvalidInterpreter);
     }
 
-    map_elf_segments(&interpreter, &interp_header, &interp_bytes, proc, USER_INTERPRETER_BASE).await?;
+    map_elf_segments(&interpreter, &interp_header, &interp_bytes, vmm, USER_INTERPRETER_BASE).await?;
     result.base_addr = USER_INTERPRETER_BASE;
     result.interpreter_entry = Some(USER_INTERPRETER_BASE + interp_header.e_entry as usize);
     Ok(result)

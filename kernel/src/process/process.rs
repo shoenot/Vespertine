@@ -39,7 +39,6 @@ use crate::executor::waiter::{
 };
 use crate::memory::vmm::{
     VirtMemManager,
-    VmAccounting,
     VmError,
     VmPermissions,
 };
@@ -51,6 +50,7 @@ use crate::memory::{
     ALLOCATOR,
     kernel_heap_allocated,
 };
+use crate::object::{HandleEntry, KObj};
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_proc_info;
@@ -69,6 +69,7 @@ use crate::process::notifications::{
     NotificationClaim,
     NotificationReceiver,
 };
+use crate::process::pcb::{Process, ProcessControlBlock};
 use crate::process::thread_object::ThreadObject;
 use crate::sched::dispatch::{
     create_user_tcb,
@@ -78,7 +79,7 @@ use crate::sched::dispatch::{
 use crate::sched::priority::ThreadPriority;
 use crate::sched::{
     Thread,
-    ThreadPin,
+    ThreadPin, UserEntry,
 };
 use crate::security::credentials::Credentials;
 use crate::sync::{
@@ -103,40 +104,12 @@ pub fn find_process(pid: usize) -> Option<Process> { PROCESS_REGISTRY.read().get
 
 pub fn get_new_pid() -> usize { GLOBAL_PID.fetch_add(1, core::sync::atomic::Ordering::Relaxed) }
 
-pub type Process = Arc<ProcessControlBlock>;
-
-#[repr(C)]
-#[derive(Debug)]
-pub struct ProcessControlBlock {
-    pub proc_id: usize,
-    pub proc_name: String,
-    pub credentials: Credentials,
-
-    pub handles: RwLock<HandleTable>,
-    pub vmm: RwLock<Option<VirtMemManager>>,
-    pub memory: Arc<VmAccounting>,
-    pub default_pool: Arc<MemPool>,
-    pub root_addr: usize,
-
-    // Bootstrap registration and scheduler retirement must not sleep.
-    threads: IrqTicketLock<Vec<*mut Thread>>,
-    pub active_threads: AtomicUsize,
-    unreaped_threads: AtomicUsize,
-
-    pub lifecycle: IrqTicketLock<LifecycleState>,
-    pub completion_waiters: IrqTicketLock<WaiterList>,
-
-    pub futexes: FutexTable,
-}
-
-unsafe impl Send for ProcessControlBlock {}
-unsafe impl Sync for ProcessControlBlock {}
-
 #[derive(Debug)]
 pub struct LifecycleState {
-    phase: ProcLifecycle,
-    initial_thread: Option<*mut Thread>,
-    notification_claim: Option<NotificationClaim>,
+    pub(super) phase: ProcLifecycle,
+    pub(super) initial_thread: Option<*mut Thread>,
+    pub(super) notification_claim: Option<NotificationClaim>,
+    pub(super) exec_in_progress: bool,
 }
 
 unsafe impl Send for LifecycleState {}
@@ -172,13 +145,13 @@ impl ProcTermination {
 const WAIT_ITEM_LEN: usize = size_of::<WaitItem>();
 const _: () = assert!(WAIT_ITEM_LEN == 16);
 
-struct WaitManyFuture<'a> {
-    ctx: InvokeContext<'a>,
-    items_ptr: usize,
-    bytes: Vec<u8>,
-    objects: Vec<(Signal, Arc<dyn KernelObject>)>,
-    waiter: Arc<AsyncWaiter>,
-    timeout: Option<AsyncSleep>,
+pub(super) struct WaitManyFuture<'a> {
+    pub(super) ctx: InvokeContext<'a>,
+    pub(super) items_ptr: usize,
+    pub(super) bytes: Vec<u8>,
+    pub(super) objects: Vec<(Signal, Arc<dyn KernelObject>)>,
+    pub(super) waiter: Arc<AsyncWaiter>,
+    pub(super) timeout: Option<AsyncSleep>,
 }
 
 impl Drop for WaitManyFuture<'_> {
@@ -186,7 +159,7 @@ impl Drop for WaitManyFuture<'_> {
 }
 
 impl<'a> WaitManyFuture<'a> {
-    unsafe fn new(
+    pub(super) unsafe fn new(
         owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
     ) -> Result<Self, InvocationError> {
         if count > 64 || (count == 0 && timeout.is_none()) {
@@ -279,301 +252,6 @@ impl Future for WaitManyFuture<'_> {
     }
 }
 
-impl ProcessControlBlock {
-    pub fn new_unregistered(mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>) -> Result<Process, VmError> {
-        init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
-
-        let vmm = VirtMemManager::try_new(&ALLOCATOR)?;
-        let memory = vmm.accounting();
-        let root_addr = vmm.address_space_root();
-
-        let lifecycle =
-            IrqTicketLock::new(LifecycleState { phase: ProcLifecycle::Running, initial_thread: None, notification_claim: None });
-
-        Ok(Arc::new(Self {
-            proc_id: get_new_pid(),
-            proc_name: name,
-            credentials,
-
-            handles: RwLock::new(init_table),
-            vmm: RwLock::new(Some(vmm)),
-            memory,
-            default_pool,
-            root_addr,
-
-            threads: IrqTicketLock::new(Vec::new()),
-            active_threads: AtomicUsize::new(0),
-            unreaped_threads: AtomicUsize::new(0),
-
-            lifecycle,
-            completion_waiters: IrqTicketLock::new(WaiterList::new()),
-
-            futexes: FutexTable::new(),
-        }))
-    }
-
-    pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
-        let pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
-        let proc = Self::new_unregistered(init_table, name, credentials, pool)
-            .expect("cannot create kernel process address space");
-        register_process(&proc);
-        proc
-    }
-
-    fn require_self(&self) -> Result<Process, InvocationError> {
-        let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-        if !core::ptr::eq(self, Arc::as_ptr(caller)) {
-            return Err(InvocationError::AccessDenied);
-        };
-        Ok(Arc::clone(caller))
-    }
-
-    pub fn snapshot_info(&self) -> ProcInfo {
-        let phase = self.lifecycle.lock().phase;
-        let (state, term_reason, term_code, term_detail) = match phase {
-            ProcLifecycle::Running => (ProcState::Running, ProcTermReason::None, 0, 0),
-            ProcLifecycle::Terminating(t) => (ProcState::Terminating, t.reason, t.code, t.detail),
-            ProcLifecycle::Terminated(t) => (ProcState::Terminated, t.reason, t.code, t.detail),
-        };
-
-        let memory_usage = if self.proc_id == 0 {
-            kernel_heap_allocated()
-        } else {
-            self.vmm.read().as_ref().map_or(0, |vmm| vmm.accounting().snapshot().resident_bytes)
-        };
-
-        let mut info = ProcInfo::zeroed();
-
-        info.pid = self.proc_id;
-        info.user = self.credentials.user();
-        info.set_name(&self.proc_name);
-        info.state = state;
-        info.active_threads = self.active_threads.load(Ordering::Acquire);
-        info.memory_usage = memory_usage;
-
-        info.term_reason = term_reason;
-        info.term_code = term_code;
-        info.term_detail = term_detail;
-
-        info
-    }
-
-    fn claim_notifications(&self, signals: ProcSignalSet) -> Result<usize, InvocationError> {
-        let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-        if !core::ptr::eq(self, Arc::as_ptr(&caller)) {
-            return Err(InvocationError::AccessDenied);
-        }
-
-        let receiver = Arc::new(NotificationReceiver::new(signals));
-
-        let mut handles = self.handles.write();
-        let mut lifecycle = self.lifecycle.lock();
-
-        if lifecycle.phase != ProcLifecycle::Running || lifecycle.notification_claim.is_some() {
-            return Err(InvocationError::InvalidArgument);
-        }
-
-        let owner_handle = handles.insert(receiver.clone(), AccessRights::READ);
-        lifecycle.notification_claim = Some(NotificationClaim { owner_handle, receiver });
-
-        Ok(owner_handle.0)
-    }
-
-    fn begin_termination_locked(lifecycle: &mut LifecycleState, termination: ProcTermination) -> bool {
-        if lifecycle.phase != ProcLifecycle::Running {
-            return false;
-        }
-
-        lifecycle.phase = ProcLifecycle::Terminating(termination);
-
-        if let Some(thread) = lifecycle.initial_thread.take() {
-            // the scheduler retires it before running the entry point
-            unsafe { enqueue_new_user_thread(thread) }
-        }
-
-        true
-    }
-
-    pub fn request_terminate(&self, termination: ProcTermination) -> bool {
-        self.handles.write().seal();
-        let started = {
-            let mut lifecycle = self.lifecycle.lock();
-            Self::begin_termination_locked(&mut lifecycle, termination)
-        };
-
-        if started {
-            self.cancel_threads_for_termination();
-        }
-
-        started
-    }
-
-    fn cancel_threads_for_termination(&self) {
-        for pin in self.pinned_thread_snapshot() {
-            request_thread_termination(&pin);
-        }
-    }
-
-    fn deliver_signal(&self, signal: ProcSignal, sender_pid: usize) {
-        let mut lifecycle = self.lifecycle.lock();
-        if lifecycle.phase != ProcLifecycle::Running {
-            return;
-        };
-
-        if let Some(claim) = &lifecycle.notification_claim {
-            if let Some(wakers) = claim.receiver.post(signal) {
-                drop(lifecycle);
-                wake_all(wakers);
-                return;
-            }
-        }
-
-        Self::begin_termination_locked(&mut lifecycle, ProcTermination::signal(signal, sender_pid));
-        drop(lifecycle);
-        self.cancel_threads_for_termination();
-    }
-
-    pub fn close_handle(&self, id: HandleID) -> Result<(), InvocationError> {
-        let mut handles = self.handles.write();
-        let removed = handles.remove(id)?;
-        let mut lifecycle = self.lifecycle.lock();
-
-        let owns_claim = lifecycle.notification_claim.as_ref().is_some_and(|claim| claim.owner_handle == id);
-
-        let wakers = if owns_claim {
-            let claim = lifecycle.notification_claim.take().unwrap();
-            claim.receiver.release()
-        } else {
-            Vec::new()
-        };
-
-        drop(lifecycle);
-        drop(handles);
-        drop(removed);
-
-        wake_all(wakers);
-        Ok(())
-    }
-
-    pub fn finish_thread_exit(&self, thread: *mut Thread, normal_exit_code: u32) -> bool {
-        if !self.unregister_thread(thread) {
-            return false;
-        }
-
-        let prev = self.active_threads.fetch_sub(1, Ordering::AcqRel);
-        if prev != 1 {
-            return true;
-        }
-
-        let mut lc = self.lifecycle.lock();
-
-        let termination = match lc.phase {
-            ProcLifecycle::Running => ProcTermination::exited(normal_exit_code),
-            ProcLifecycle::Terminating(t) => t,
-            ProcLifecycle::Terminated(_) => return false,
-        };
-
-        lc.phase = ProcLifecycle::Terminated(termination);
-
-        let notification_wakers = lc.notification_claim.take().map(|claim| claim.receiver.release()).unwrap_or_default();
-
-        drop(lc);
-        wake_all(notification_wakers);
-
-        unregister_process(self.proc_id);
-
-        let entries = {
-            let mut handles = self.handles.write();
-            handles.seal();
-            core::mem::take(&mut handles.entries)
-        };
-        drop(entries);
-
-        let wakers = self.completion_waiters.lock().take_wakers();
-        wake_all(wakers);
-        if INIT_PID.get() == Some(&self.proc_id) {
-            panic!("init (pid {}) terminated: {:?}", self.proc_id, termination);
-        }
-        true
-    }
-
-    pub fn is_terminating(&self) -> bool {
-        matches!(self.lifecycle.lock().phase, ProcLifecycle::Terminating(_) | ProcLifecycle::Terminated(_))
-    }
-
-    pub fn is_terminated(&self) -> bool { matches!(self.lifecycle.lock().phase, ProcLifecycle::Terminated(_)) }
-
-    pub fn register_thread(&self, thread: *mut Thread) {
-        if thread.is_null() {
-            return;
-        }
-        let mut threads = self.threads.lock();
-        if !threads.iter().any(|&cd| cd == thread) {
-            threads.push(thread);
-            self.unreaped_threads.fetch_add(1, Ordering::AcqRel);
-            self.active_threads.fetch_add(1, Ordering::AcqRel);
-        }
-    }
-
-    pub fn pinned_thread_snapshot(&self) -> Vec<ThreadPin> {
-        let threads = self.threads.lock();
-
-        threads.iter().map(|&thread| unsafe { ThreadPin::acquire_protected(thread) }).collect()
-    }
-
-    pub fn unregister_thread(&self, thread: *mut Thread) -> bool {
-        let mut threads = self.threads.lock();
-        let old_len = threads.len();
-        threads.retain(|&cd| cd != thread);
-        threads.len() != old_len
-    }
-
-    pub unsafe fn install_initial_thread(&self, thread: *mut Thread) {
-        assert!(!thread.is_null());
-
-        let mut lifecycle = self.lifecycle.lock();
-        assert!(matches!(lifecycle.phase, ProcLifecycle::Running));
-        assert!(lifecycle.initial_thread.is_none());
-        lifecycle.initial_thread = Some(thread);
-    }
-
-    pub fn resume_initial_thread(&self) {
-        let mut lifecycle = self.lifecycle.lock();
-        if !matches!(lifecycle.phase, ProcLifecycle::Running) {
-            return;
-        };
-
-        if let Some(thread) = lifecycle.initial_thread.take() {
-            unsafe {
-                enqueue_new_user_thread(thread);
-            }
-        }
-    }
-
-    pub fn finish_thread_reap(&self) {
-        let prev = self.unreaped_threads.fetch_sub(1, Ordering::AcqRel);
-        assert!(prev != 0, "unregistered thread reached the reaper");
-
-        if prev == 1 && self.proc_id != 0 {
-            debug_assert!(self.is_terminated());
-
-            let addr_space = self.vmm.write().take();
-            drop(addr_space);
-        }
-    }
-
-    async fn wait_many(
-        &self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
-    ) -> Result<usize, InvocationError> {
-        let owner = self.require_self()?;
-        ctx.wait(async {
-            let wait = unsafe { WaitManyFuture::new(owner.as_ref(), ctx, items_ptr, count, timeout)? };
-            wait.await
-        })
-        .await
-    }
-}
-
 #[async_trait]
 impl KernelObject for ProcessControlBlock {
     fn type_name(&self) -> &'static str { "Process" }
@@ -630,6 +308,9 @@ impl KernelObject for ProcessControlBlock {
                 let backing: Arc<dyn PagedBackingStore> = AnonymousVmo::new_in_pool(mapped_len, owner.default_pool.state())?;
                 let thread = {
                     let mut slot = owner.vmm.write();
+                    if self.lifecycle.lock().exec_in_progress {
+                        return Err(InvocationError::TextBusy);
+                    }
                     let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
                     let stack = vmm.reserve_thread_stack(usable, backing)?;
 
@@ -708,7 +389,11 @@ impl KernelObject for ProcessControlBlock {
                 owner.request_terminate(ProcTermination::aborted(code));
                 Ok(0)
             },
-
+            Invocation::Proc(op @ ProcOp::Execute { .. }) => {
+                calling_rights.err_if_no(AccessRights::MUTATE)?;
+                let owner = self.require_self()?;
+                owner.execute(ctx, op).await
+            },
             Invocation::Proc(ProcOp::SendSignal { code }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 let sender = current_process().ok_or(InvocationError::InvalidHandle)?;

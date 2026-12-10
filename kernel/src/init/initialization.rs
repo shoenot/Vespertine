@@ -119,6 +119,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             has_descendant_grants: true,
             pool: init_pool,
             interpreter: HandleID::NONE,
+            startup_ptr: 0,
+            startup_len: 0,
         };
 
         let dawn_handle = HandleID(

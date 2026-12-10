@@ -8,6 +8,13 @@ binary = "vtest"
 [[bind]]
 capability = "procman-create"
 
-[root]
-inherit = true
-rights = ["traverse", "list", "read", "write", "create", "remove"]
+[[bind]]
+system = true
+rights = ["traverse", "list", "read", "execute"]
+
+[[bind]]
+account = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

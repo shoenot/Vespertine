@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use crate::SyscallResult;
-use vespertine_abi::{CapabilityID, LocalOp, ProcSignalSet, SysError};
+use vespertine_abi::{CapabilityGrant, CapabilityID, LocalOp, ProcManOp, ProcSignalSet, SpawnCredentials, SysError};
 use vespertine_abi::{
     AccessRights, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
@@ -350,6 +350,112 @@ pub fn sys_abort(self_handle: HandleID, code: u32) -> SyscallResult<()> {
     sys_invoke(self_handle, &op)?;
     Ok(())
 }
+
+pub struct SysSpawnArgs<'a> {
+    pub name: &'a str,
+    pub exec_handle: HandleID,
+    pub interpreter: HandleID,
+    pub root_handle: HandleID,
+    pub root_rights: AccessRights,
+    pub root_descendant_rights: AccessRights,
+    pub cwd_handle: HandleID,
+    pub cwd_rights: AccessRights,
+    pub cwd_descendant_rights: AccessRights,
+    pub source: HandleID,
+    pub sink: HandleID,
+    pub report: HandleID,
+    pub credentials: SpawnCredentials,
+    pub capabilities: &'a [CapabilityGrant],
+    pub args: &'a [u8],
+    pub env: &'a [u8],
+    pub start_suspended: bool,
+    pub has_descendant_grants: bool,
+    pub pool: HandleID,
+    pub startup: &'a [u8],
+}
+
+pub fn sys_spawn(self_handle: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> {
+    let op = ProcManOp::Spawn { 
+        name_ptr: args.name.as_ptr() as usize,
+        name_len: args.name.len(),
+
+        exec_handle: args.exec_handle,
+        root_handle: args.root_handle,
+        root_rights: args.root_rights,
+        root_descendant_rights: args.root_descendant_rights,
+        cwd_handle: args.cwd_handle,
+        cwd_rights: args.cwd_rights,
+        cwd_descendant_rights: args.cwd_descendant_rights,
+        interpreter: args.interpreter,
+        source: args.source,
+        sink: args.sink,
+        report: args.report,
+        credentials: args.credentials,
+
+        capabilities_ptr: args.capabilities.as_ptr() as usize,
+        capabilities_len: args.capabilities.len(),
+
+        args_buffer_ptr: args.args.as_ptr() as usize,
+        args_buffer_len: args.args.len(),
+
+        env_buffer_ptr: args.env.as_ptr() as usize,
+        env_buffer_len: args.env.len(),
+
+        start_suspended: args.start_suspended,
+        has_descendant_grants: args.has_descendant_grants,
+        pool: args.pool,
+        startup_ptr: args.startup.as_ptr() as usize,
+        startup_len: args.startup.len(),
+    };
+    sys_invoke(self_handle, &Invocation::ProcessManager(op))
+}
+
+pub struct SysExecuteArgs<'a> {
+    pub name: &'a str,
+    pub exec_handle: HandleID,
+    pub interpreter: HandleID,
+    pub cwd: HandleID,
+    pub source: HandleID,
+    pub sink: HandleID,
+    pub report: HandleID,
+    pub capabilities: &'a [CapabilityGrant],
+    pub args: &'a [u8],
+    pub env: &'a [u8],
+    pub caught: ProcSignalSet,
+    pub startup: &'a [u8],
+}
+
+pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
+    let op = ProcOp::Execute {
+        name_ptr: args.name.as_ptr() as usize,
+        name_len: args.name.len(),
+
+        exec_handle: args.exec_handle,
+        interpreter: args.interpreter,
+        cwd_handle: args.cwd,
+        source: args.source,
+        sink: args.sink,
+        report: args.report,
+
+        capabilities_ptr: args.capabilities.as_ptr() as usize,
+        capabilities_len: args.capabilities.len(),
+
+        args_buffer_ptr: args.args.as_ptr() as usize,
+        args_buffer_len: args.args.len(),
+
+        env_buffer_ptr: args.env.as_ptr() as usize,
+        env_buffer_len: args.env.len(),
+
+        caught: args.caught,
+        startup_ptr: args.startup.as_ptr() as usize,
+        startup_len: args.startup.len(),
+    };
+    match sys_invoke(self_handle, &Invocation::Proc(op)) {
+        Ok(_) => unreachable!("A successful Execute never returns"),
+        Err(e) => e,
+    }
+}
+
 
 //----------------------------------------------------------//
 //---------------------- VOLUME HELPERS --------------------//

@@ -284,6 +284,8 @@ async fn test_failed_spawn_releases_child() {
         start_suspended: true,
         has_descendant_grants: false,
         interpreter: HandleID::NONE,
+        startup_ptr: 0,
+        startup_len: 0,
     };
 
     assert_eq!(

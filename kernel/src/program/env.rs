@@ -1,5 +1,5 @@
 use alloc::vec::Vec;
-use core::ptr::copy_nonoverlapping;
+use core::ptr::{copy_nonoverlapping, null};
 
 use vespertine_abi::{
     AT_VESPERTINE_INITPKG,
@@ -27,6 +27,7 @@ struct Layout {
     pkg: usize,
     capabilities: usize,
     strings: usize,
+    startup: usize,
     size: usize,
 }
 
@@ -34,13 +35,14 @@ const fn align16(offset: usize) -> usize { (offset + 15) & !15 }
 
 impl Layout {
     // from the bottom: argc, argv pointers, NULL, envp pointers, NULL, auxv, then the init
-    // package, the grants, and the strings. The stack pointer starts at offset 0.
-    fn new(capabilities_size: usize, strings_size: usize, argc: usize, envc: usize) -> Self {
+    // package, the grants, the strings and the startup blob. The stack pointer starts at offset 0.
+    fn new(capabilities_size: usize, strings_size: usize, startup_size: usize, argc: usize, envc: usize) -> Self {
         let sysv_size = (1 + (argc + 1) + (envc + 1)) * size_of::<usize>() + AUX_ENTRY_COUNT * size_of::<AuxEntry>();
         let pkg = align16(sysv_size);
         let capabilities = align16(pkg + size_of::<ProcessInitPackage>());
         let strings = align16(capabilities + capabilities_size);
-        Self { pkg, capabilities, strings, size: align16(strings + strings_size) }
+        let startup = align16(strings + strings_size);
+        Self { pkg, capabilities, strings, startup, size: align16(startup + startup_size) }
     }
 }
 
@@ -55,18 +57,34 @@ fn bytes_of<T>(values: &[T]) -> &[u8] {
 }
 
 impl ProcessEnvironment {
-    pub fn stack_size(capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize, env_buffer: &[u8]) -> usize {
-        let layout =
-            Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), argc, count_strings(env_buffer));
+    pub fn stack_size(capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize, env_buffer: &[u8], startup: &[u8]) -> usize {
+        let layout = Layout::new(
+            core::mem::size_of_val(capabilities),
+            args_buffer.len() + env_buffer.len(),
+            startup.len(),
+            argc,
+            count_strings(env_buffer),
+        );
         layout.size.next_multiple_of(PAGE_SIZE_4K) + USABLE_STACK
     }
 
     pub fn inject(
-        stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
-        env_buffer: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize, phnum: usize, base_addr: usize,
+        stack_vmo: &AnonymousVmo, 
+        stack_vaddr: usize, 
+        stack_size: usize, 
+        capabilities: &[CapabilityGrant], 
+        args_buffer: &[u8], 
+        argc: usize,
+        env_buffer: &[u8], 
+        startup: &[u8], 
+        mut initpkg: ProcessInitPackage, 
+        entry_point: usize, 
+        phdr_addr: usize, 
+        phnum: usize,
+        base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
         let envc = count_strings(env_buffer);
-        let layout = Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), argc, envc);
+        let layout = Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), startup.len(), argc, envc);
         if layout.size > stack_size {
             return Err(InvocationError::OutOfMemory);
         }
@@ -83,6 +101,7 @@ impl ProcessEnvironment {
         put(&mut payload, layout.strings, args_buffer);
         put(&mut payload, layout.strings + args_buffer.len(), env_buffer);
         put(&mut payload, layout.capabilities, bytes_of(capabilities));
+        put(&mut payload, layout.startup, startup);
 
         let mut at = 0;
         let mut word = |payload: &mut [u8], value: usize| {
@@ -120,6 +139,8 @@ impl ProcessEnvironment {
         initpkg.argc = argc;
         initpkg.argv = (base_vaddr + size_of::<usize>()) as *const *const u8;
         initpkg.envp = (base_vaddr + size_of::<usize>() * (argc + 2)) as *const *const u8;
+        initpkg.startup_ptr = if startup.is_empty() { null() } else { (base_vaddr + layout.startup) as *const u8 };
+        initpkg.startup_len = startup.len();
         put(&mut payload, layout.pkg, bytes_of(core::slice::from_ref(&initpkg)));
 
         let mut done = 0;

@@ -13,6 +13,7 @@ use core::ptr::{
 };
 use core::sync::atomic::Ordering;
 
+use crate::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
 use crate::x86_64::cpu::{
     BootAllocFn,
     KERNEL_CS,
@@ -21,14 +22,7 @@ use crate::x86_64::cpu::{
     USER_SS,
 };
 use crate::x86_64::fpu::{
-    CLEAN_FPU_CXT,
-    CLEAN_LEGACY_FPU_CXT,
-    FPU_CXT_SIZE,
-    FpuError,
-    LegacyXtCxt,
-    USE_XSAVE,
-    gen_avx_dummy_fpu,
-    use_xsave,
+    self, CLEAN_FPU_CXT, CLEAN_LEGACY_FPU_CXT, FPU_CXT_SIZE, FpuError, LegacyXtCxt, USE_XSAVE, gen_avx_dummy_fpu, use_xsave
 };
 
 #[derive(Debug)]
@@ -291,4 +285,12 @@ pub unsafe fn switch_from_bootstrap(new_stack_ptr: usize, new_extended_context: 
         }
     }
     Ok(())
+}
+
+/// resets the current thread's extended context to its init state
+pub unsafe fn reset_extended_context(area: *mut u8) {
+    let int_state = interrupts_enabled();
+    disable_interrupts();
+    unsafe { fpu::load_clean_state(area) };
+    if int_state { enable_interrupts() };
 }
