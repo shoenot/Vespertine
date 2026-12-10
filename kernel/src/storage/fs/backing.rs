@@ -21,10 +21,8 @@ use crate::object::{
     KObj,
 };
 
-/// Held by a mounted volume or the boot publisher. A derived directory exposes
-/// only BackingDirectory, so delegation cannot select a new account class.
 pub trait RootIssuer: Debug + Send + Sync {
-    fn issue(&self, user: UserID) -> (Identity, DirRef);
+    fn issue(&self) -> (Identity, DirRef);
 }
 
 pub type DirRef = Arc<dyn BackingDirectory>;
@@ -90,7 +88,6 @@ pub trait AncestryClock: Send + Sync + Debug {
     async fn epoch(&self) -> InvocationResult<u64>;
 }
 
-/// an identity pinned for as long as the reference is held
 pub type Identity = Arc<dyn Any + Send + Sync>;
 
 #[derive(Clone)]

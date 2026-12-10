@@ -1,7 +1,4 @@
-use core::sync::atomic::{AtomicU64, Ordering};
-
 use crate::object::obj::{
-    FileAccessSnapshot,
     FileMetadataChange,
     KernelFile,
     KernelObject,
@@ -56,7 +53,6 @@ use crate::object::vmo::{
 };
 use crate::process::current_process;
 use crate::storage::blockdev::BlockFlushError;
-use crate::storage::fs::ext2::permissions::file_permissions;
 use crate::storage::fs::ext2::structs::DiskInode;
 use crate::storage::fs::ext2::{
     Ext2Error,
@@ -78,7 +74,6 @@ pub struct Ext2File {
     pub inode_num: u32,
     pub inode_data: RwLock<DiskInode>,
     pub file_vmo: Arc<FileVmo>,
-    ownership_generation: AtomicU64,
     self_ref: Weak<Self>,
 }
 
@@ -205,7 +200,7 @@ impl Ext2File {
 
         let file = Arc::new_cyclic(|me: &Weak<Self>| {
             let node = me.clone() as Weak<dyn VfsNode>;
-            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), ownership_generation: AtomicU64::new(0), self_ref: me.clone() }
+            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), self_ref: me.clone() }
         });
         active.insert(inode_num, Arc::downgrade(&file));
         file
@@ -584,50 +579,28 @@ impl PagedBackingStore for Ext2File {
 
 #[async_trait]
 impl KernelFile for Ext2File {
-    fn access_snapshot(&self) -> FileAccessSnapshot {
-        let inode = self.inode_data.read();
-        FileAccessSnapshot {
-            permissions: file_permissions(inode.uid, inode.mode),
-            ownership_generation: self.ownership_generation.load(Ordering::Acquire),
-        }
-    }
-
-    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> Result<(), InvocationError> {
+    async fn change_metadata(&self, change: FileMetadataChange) -> Result<(), InvocationError> {
         let _guard = self.file_vmo.io_lock.lock().await;
         let mut inode = *self.inode_data.read();
-        let generation = self.ownership_generation.load(Ordering::Relaxed);
 
-        if generation != opened_generation { return Err(InvocationError::AccessDenied) };
         if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 { return Err(InvocationError::UnsupportedOperation) };
-        let next_generation = match change {
+        match change {
             FileMetadataChange::Permissions(new) => {
                 const PERMISSION_MASK: u16 = 0o707;
                 if new & !PERMISSION_MASK != 0 { return Err(InvocationError::InvalidArgument) };
                 inode.mode = (inode.mode & !PERMISSION_MASK) | new;
-                None
             },
             FileMetadataChange::Owner(new) => {
-                // MUTATE was issued from the owner class and the description's
-                // ownership generation was checked under this same metadata lock.
                 if new.0 == inode.uid {
                     return Ok(());
                 }
-
-                let next = generation.checked_add(1).ok_or(InvocationError::UnsupportedOperation)?;
                 inode.uid = new.0;
-                Some(next)
             },
-        };
+        }
 
         inode.ctime = get_realtime().0 as u32;
         self.fs.write_inode(self.inode_num, &inode).await?;
-
-        let mut live = self.inode_data.write();
-        *live = inode;
-        if let Some(next) = next_generation {
-            self.ownership_generation.store(next, Ordering::Release);
-        }
-
+        *self.inode_data.write() = inode;
         Ok(())
     }
 }

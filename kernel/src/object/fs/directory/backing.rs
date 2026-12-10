@@ -26,7 +26,7 @@ use crate::storage::fs::backing::*;
 struct ServiceBackingDir(Arc<Directory>);
 
 impl RootIssuer for Arc<Directory> {
-    fn issue(&self, _: UserID) -> (Identity, DirRef) { (self.clone(), Arc::new(ServiceBackingDir(self.clone()))) }
+    fn issue(&self) -> (Identity, DirRef) { (self.clone(), Arc::new(ServiceBackingDir(self.clone()))) }
 }
 
 #[async_trait]

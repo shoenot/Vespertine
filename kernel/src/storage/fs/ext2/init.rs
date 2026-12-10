@@ -20,7 +20,6 @@ mod tests;
 
 async fn ext2_writeback_daemon(fs: Arc<Ext2FileSystem>) {
     loop {
-        // sleep 5 seconds
         sleep_async(5000).await;
 
         fs.reap_pending().await;
@@ -69,8 +68,8 @@ async fn open_ext2_partition(partition: Arc<GptPartition>) -> Result<Arc<Ext2Dir
 struct Ext2Issuer(Arc<Ext2Directory>);
 
 impl crate::storage::fs::backing::RootIssuer for Ext2Issuer {
-    fn issue(&self, user: vespertine_abi::UserID) -> (crate::storage::fs::backing::Identity, crate::storage::fs::backing::DirRef) {
-        (self.0.clone(), super::obj::Ext2BackingDir::issued_root(self.0.clone(), user))
+    fn issue(&self) -> (crate::storage::fs::backing::Identity, crate::storage::fs::backing::DirRef) {
+        (self.0.clone(), super::obj::Ext2BackingDir::issued_root(self.0.clone()))
     }
 }
 

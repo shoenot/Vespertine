@@ -88,6 +88,7 @@ impl ShellContext {
                     let signal = ProcSignal::from_raw(info.term_code).map(|signal| signal.name()).unwrap_or("unknown signal");
                     format!("pid: {} terminated by {} ({}) from pid {}", info.pid, signal, info.term_code, info.term_detail)
                 },
+                ProcTermReason::Aborted => format!("pid: {}, aborted (code {})", info.pid, info.term_code),
             },
             _ => format!(""),
         }

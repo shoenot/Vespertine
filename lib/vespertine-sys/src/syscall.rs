@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use crate::SyscallResult;
-use vespertine_abi::{CapabilityID, LocalOp, SysError};
+use vespertine_abi::{CapabilityID, LocalOp, ProcSignalSet, SysError};
 use vespertine_abi::{
     AccessRights, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
@@ -327,15 +327,28 @@ pub fn sys_send_signal(process: HandleID, signal: ProcSignal) -> SyscallResult<(
     Ok(())
 }
 
-pub fn sys_claim_notifications(self_handle: HandleID) -> SyscallResult<HandleID> {
-    let op = Invocation::Proc(ProcOp::ClaimNotifications);
+pub fn sys_claim_notifications(self_handle: HandleID, signals: ProcSignalSet) -> SyscallResult<HandleID> {
+    let op = Invocation::Proc(ProcOp::ClaimNotifications { signals });
     let id = sys_invoke(self_handle, &op)?;
     Ok(HandleID(id))
 }
 
-pub fn sys_try_take_notifications(self_handle: HandleID) -> SyscallResult<usize> {
+pub fn sys_set_notification_mask(receiver: HandleID, signals: ProcSignalSet) -> SyscallResult<()> {
+    let op = Invocation::Notification(NotificationOp::SetMask { signals });
+    sys_invoke(receiver, &op)?;
+    Ok(())
+}
+
+pub fn sys_try_take_notifications(receiver: HandleID) -> SyscallResult<ProcSignalSet> {
     let op = Invocation::Notification(NotificationOp::TakeNotification);
-    sys_invoke(self_handle, &op)
+    let bits = sys_invoke(receiver, &op)?;
+    Ok(ProcSignalSet::from_bits_truncate(bits as u64))
+}
+
+pub fn sys_abort(self_handle: HandleID, code: u32) -> SyscallResult<()> {
+    let op = Invocation::Proc(ProcOp::Abort { code });
+    sys_invoke(self_handle, &op)?;
+    Ok(())
 }
 
 //----------------------------------------------------------//

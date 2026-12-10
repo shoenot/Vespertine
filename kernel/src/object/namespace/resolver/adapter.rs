@@ -8,7 +8,6 @@ use vespertine_abi::{
     FileStat,
     HandleID,
     Invocation,
-    UserID,
 };
 
 use super::*;
@@ -48,9 +47,9 @@ pub(crate) struct BackingGrant(TreeGrant);
 
 impl BackingGrant {
     pub(crate) async fn issued(
-        issuer: &dyn RootIssuer, user: UserID, volume: Option<Identity>, rights: Authority,
+        issuer: &dyn RootIssuer, volume: Option<Identity>, rights: Authority,
     ) -> InvocationResult<Self> {
-        let (id, dir) = issuer.issue(user);
+        let (id, dir) = issuer.issue();
         dir.authorize_directory(rights, directory_request(rights.here, rights.below)).await?;
         Ok(Self(TreeGrant(Edge { node: Arc::new(Node::Backing { id, dir }), binding: None, volume, ceiling: rights })))
     }
@@ -84,14 +83,13 @@ impl CheckedBinding {
             return Err(InvocationError::InvalidArgument);
         }
         // a file binds as the file, not as the binder's open of it
-        // its cursor and append flag stay with the binder and every open in the view starts fresh
         let file = entry
             .object
             .as_any()
             .downcast_ref::<FileDescription>()
-            .map(|description| (description.file().clone(), description.opened_generation()));
+            .map(|description| description.file().clone());
         let node = match file {
-            Some((file, opened_generation)) => Node::File { id: Arc::new(()), file, opened_generation },
+            Some(file) => Node::File { id: Arc::new(()), file },
             None => Node::Object { id: Arc::new(()), kind: entry.object.object_type(), description: Some(entry.object) },
         };
         Ok(Self(Binding {
@@ -175,7 +173,7 @@ impl ProcessNamespace {
     }
 
     pub(crate) async fn export_for_volume(
-        entry: &HandleEntry, path: &str, ceiling: R, volume: &Identity, account_root: Option<(Identity, DirRef)>,
+        entry: &HandleEntry, path: &str, ceiling: R, volume: &Identity,
     ) -> InvocationResult<BackingGrant> {
         let ns = entry
             .object
@@ -186,34 +184,8 @@ impl ProcessNamespace {
         let path = AbsolutePathBuf::new(path)?;
         let wanted = Authority::for_tree(ceiling);
         read_consistently!(attempt, {
-            let mut cursor = ns.root();
-            let mut rest = path.0.as_str();
-            if let Some((id, dir)) = account_root.as_ref() {
-                // Verify the mount in the supplied view. Only a privileged volume
-                // operation can supply another account's issued root. From this point
-                // use that authority for every component, including 0700 ancestors.
-                rest = rest.strip_prefix('/').ok_or(InvocationError::InvalidArgument)?;
-                while matches!(cursor.location.edge().node.as_ref(), Node::Synthetic(_)) {
-                    let (name, suffix) = rest.split_once('/').unwrap_or((rest, ""));
-                    if name.is_empty() {
-                        return Err(InvocationError::InvalidArgument);
-                    }
-                    cursor.step(attempt, name).await?;
-                    rest = suffix;
-                }
-                let mount = cursor.location.route.last_mut().unwrap();
-                if !mount.edge.volume.as_ref().is_some_and(|owner| Arc::ptr_eq(owner, volume)) ||
-                    !mount.edge.node.identity().is_some_and(|saved| Arc::ptr_eq(saved, id))
-                {
-                    return Err(InvocationError::AccessDenied);
-                }
-                mount.edge.node = Arc::new(Node::Backing { id: id.clone(), dir: dir.clone() });
-                if rest.is_empty() {
-                    rest = ".";
-                }
-            }
             let request = directory_request(wanted.here, wanted.below);
-            let source = cursor.walk(attempt, Path::new(rest)?, request).await?.directory()?;
+            let source = ns.root().walk(attempt, Path::new(path.0.as_str())?, request).await?.directory()?;
             if !source.location.edge().volume.as_ref().is_some_and(|owner| Arc::ptr_eq(owner, volume)) {
                 return Err(InvocationError::AccessDenied);
             }

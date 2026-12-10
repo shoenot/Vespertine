@@ -219,8 +219,13 @@ pub enum ProcOp {
     SendSignal {
         code: u32,
     },
-    ClaimNotifications,
+    ClaimNotifications {
+        signals: ProcSignalSet,
+    },
     Exit {
+        code: u32,
+    },
+    Abort {
         code: u32,
     },
 }
@@ -349,6 +354,7 @@ pub enum PortalOp {
 #[derive(Debug)]
 pub enum NotificationOp {
     TakeNotification,
+    SetMask { signals: ProcSignalSet },
 }
 
 #[repr(C)]
@@ -375,12 +381,5 @@ pub enum VolumeOp {
     },
     GetDiskUsage {
         buffer_ptr: usize,
-    },
-    ExportSubtreeForUser {
-        namespace: HandleID,
-        path_ptr: usize,
-        path_len: usize,
-        ceiling: AccessRights,
-        user: UserID,
     },
 }

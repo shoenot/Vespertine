@@ -55,6 +55,7 @@ pub enum ProcTermReason {
     Terminated = 2,
     Faulted = 3,
     TerminatedBySignal = 4,
+    Aborted = 5,
 }
 
 pub const PROC_FAULT_PAGE: u32 = 1;
@@ -130,6 +131,7 @@ impl ProcInfo {
             ProcTermReason::Terminated => 128 + self.term_code,
             ProcTermReason::Faulted => 128,
             ProcTermReason::TerminatedBySignal => 128 + self.term_code,
+            ProcTermReason::Aborted => 128,
         }
     }
 
@@ -146,30 +148,68 @@ impl ProcInfo {
             ProcTermReason::Terminated => "terminated",
             ProcTermReason::Faulted => "faulted",
             ProcTermReason::TerminatedBySignal => "terminated by signal",
+            ProcTermReason::Aborted => "aborted",
         }
     }
 }
 
 #[repr(C)]
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProcSignal {
+    // end now, never delivered to proc
     Kill = 1,
+    // cancel current activity 
     Interrupt = 2,
+    // shut down request
+    Terminate = 3,
 }
 
 impl ProcSignal {
     pub const fn from_raw(code: u32) -> Option<Self> {
         match code {
-            code if code == Self::Kill as u32 => Some(Self::Kill),
-            code if code == Self::Interrupt as u32 => Some(Self::Interrupt),
+            1 => Some(Self::Kill),
+            2 => Some(Self::Interrupt),
+            3 => Some(Self::Terminate),
             _ => None,
         }
     }
+
+    pub const fn bit(self) -> u64 { 1 << self as u32 }
 
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Kill => "Kill",
             Self::Interrupt => "Interrupt",
+            Self::Terminate => "Terminate",
         }
+    }
+}
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcSignalSet(u64);
+
+impl ProcSignalSet {
+    pub const EMPTY: Self = Self(0);
+    pub const ALL: Self = Self(ProcSignal::Kill.bit() | ProcSignal::Interrupt.bit() | ProcSignal::Terminate.bit());
+
+    pub const fn from_bits_truncate(bits: u64) -> Self { Self(bits & Self::ALL.0) }
+
+    pub const fn bits(self) -> u64 { self.0 }
+
+    pub const fn of(signal: ProcSignal) -> Self { Self(signal.bit()) }
+
+    pub const fn with(self, signal: ProcSignal) -> Self { Self(self.0 | signal.bit()) }
+
+    pub const fn without(self, signal: ProcSignal) -> Self { Self(self.0 & !signal.bit()) }
+
+    pub const fn contains(self, signal: ProcSignal) -> bool { self.0 & signal.bit() != 0 }
+
+    pub const fn intersection(self, other: Self) -> Self { Self(self.0 & other.0) }
+
+    pub const fn is_empty(self) -> bool { self.0 == 0 }
+
+    pub fn iter(self) -> impl Iterator<Item = ProcSignal> {
+        [ProcSignal::Kill, ProcSignal::Interrupt, ProcSignal::Terminate].into_iter().filter(move |signal| self.contains(*signal))
     }
 }

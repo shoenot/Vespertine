@@ -173,9 +173,9 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;
 
-    let services_tree = BackingGrant::issued(&services, SYSTEM_USER, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
+    let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
         .await.expect("boot services tree");
-    let devices_tree = BackingGrant::issued(&devices, SYSTEM_USER, None, Rights::new(directory_ops, R::WRITE))
+    let devices_tree = BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::WRITE))
         .await.expect("boot devices tree");
 
     alloc::vec![

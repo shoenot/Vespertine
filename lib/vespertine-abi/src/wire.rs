@@ -1,5 +1,5 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 176;
@@ -59,7 +59,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         10 => Invocation::Socket(decode_socket(op)?),
         11 => Invocation::Portal(decode_portal(op)?),
         12 => Invocation::Wait(decode_wait(op)?),
-        13 if u32_at(op, 0)? == 0 => Invocation::Notification(NotificationOp::TakeNotification),
+        13 => Invocation::Notification(decode_notification(op)?),
         14 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
         15 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
         16 => Invocation::Volume(decode_volume(op)?),
@@ -272,8 +272,9 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         6 => ProcOp::Unmap { vaddr: word(b, 0)?, len: word(b, 8)? },
         7 => ProcOp::Mprotect { vaddr: word(b, 0)?, len: word(b, 8)?, prot: word(b, 16)? },
         8 => ProcOp::SendSignal { code: u32_at(b, 0)? },
-        9 => ProcOp::ClaimNotifications,
+        9 => ProcOp::ClaimNotifications { signals: ProcSignalSet::from_bits_truncate(word(b, 0)? as u64) },
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
+        11 => ProcOp::Abort { code: u32_at(b, 0)? },
         _ => return Err(BAD),
     })
 }
@@ -342,13 +343,15 @@ fn decode_volume(op: &[u8]) -> Result<VolumeOp, SysError> {
         0 => VolumeOp::Mount { ceiling: rights(b, 0)? },
         1 => VolumeOp::ExportSubtree { namespace: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?, ceiling: rights(b, 24)? },
         2 => VolumeOp::GetDiskUsage { buffer_ptr: word(b, 0)? },
-        3 => VolumeOp::ExportSubtreeForUser {
-            namespace: handle(b, 0)?,
-            path_ptr: word(b, 8)?,
-            path_len: word(b, 16)?,
-            ceiling: rights(b, 24)?,
-            user: UserID(u16::from_le_bytes(read(b, 26)?)),
-        },
+        _ => return Err(BAD),
+    })
+}
+
+fn decode_notification(op: &[u8]) -> Result<NotificationOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => NotificationOp::TakeNotification,
+        1 => NotificationOp::SetMask { signals: ProcSignalSet::from_bits_truncate(word(b, 0)? as u64) },
         _ => return Err(BAD),
     })
 }

@@ -23,18 +23,11 @@ use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::security::permissions::FilePermissions;
 
 pub type KObj = Arc<dyn KernelObject>;
 
 pub type InvocationResult<T, E = InvocationError> = core::result::Result<T, E>;
 
-
-#[derive(Debug, Clone, Copy)]
-pub struct FileAccessSnapshot {
-    pub permissions: FilePermissions,
-    pub ownership_generation: u64,
-}
 
 #[derive(Debug, Clone, Copy)]
 pub enum FileMetadataChange {
@@ -44,11 +37,7 @@ pub enum FileMetadataChange {
 
 #[async_trait]
 pub trait KernelFile: KernelObject {
-    /// read permissions and the generation from the same committed state
-    fn access_snapshot(&self) -> FileAccessSnapshot;
-
-    /// a successful owner change publishes the new owner and generation together
-    async fn change_metadata(&self, change: FileMetadataChange, opened_generation: u64) -> InvocationResult<()>;
+    async fn change_metadata(&self, change: FileMetadataChange) -> InvocationResult<()>;
 }
 
 #[async_trait]

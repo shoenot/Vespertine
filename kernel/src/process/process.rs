@@ -21,16 +21,7 @@ use hal::cpu::set_user_thread_pointer;
 use hal::usercopy::USER_SPACE_LIMIT;
 use vespertine_abi::op::ProcOp;
 use vespertine_abi::{
-    AccessRights,
-    HandleID,
-    Invocation,
-    ProcInfo,
-    ProcSignal,
-    ProcState,
-    ProcTermReason,
-    Signal,
-    WaitItem,
-    WaitOp,
+    AccessRights, HandleID, Invocation, ProcInfo, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, Signal, WaitItem, WaitOp,
 };
 use vespertine_common::slab::PAGE_SIZE_4K;
 
@@ -171,13 +162,11 @@ impl ProcTermination {
 
     pub const fn faulted(code: u32, detail: usize) -> Self { Self { reason: ProcTermReason::Faulted, code, detail } }
 
-    pub const fn signal_kill(signal: ProcSignal, sender_pid: usize) -> Self {
+    pub const fn signal(signal: ProcSignal, sender_pid: usize) -> Self {
         Self { reason: ProcTermReason::TerminatedBySignal, code: signal as u32, detail: sender_pid }
     }
 
-    pub const fn signal_unhandled_interrupt(signal: ProcSignal, sender_pid: usize) -> Self {
-        Self { reason: ProcTermReason::TerminatedBySignal, code: signal as u32, detail: sender_pid }
-    }
+    pub const fn aborted(code: u32) -> Self { Self { reason: ProcTermReason::Aborted, code, detail: 0 } }
 }
 
 const WAIT_ITEM_LEN: usize = size_of::<WaitItem>();
@@ -369,13 +358,13 @@ impl ProcessControlBlock {
         info
     }
 
-    fn claim_notifications(&self) -> Result<usize, InvocationError> {
+    fn claim_notifications(&self, signals: ProcSignalSet) -> Result<usize, InvocationError> {
         let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
         if !core::ptr::eq(self, Arc::as_ptr(&caller)) {
             return Err(InvocationError::AccessDenied);
         }
 
-        let receiver = Arc::new(NotificationReceiver::new());
+        let receiver = Arc::new(NotificationReceiver::new(signals));
 
         let mut handles = self.handles.write();
         let mut lifecycle = self.lifecycle.lock();
@@ -425,22 +414,21 @@ impl ProcessControlBlock {
         }
     }
 
-    fn deliver_interrupt(&self, sender_pid: usize) {
+    fn deliver_signal(&self, signal: ProcSignal, sender_pid: usize) {
         let mut lifecycle = self.lifecycle.lock();
         if lifecycle.phase != ProcLifecycle::Running {
             return;
         };
 
         if let Some(claim) = &lifecycle.notification_claim {
-            let wakers = claim.receiver.post(sender_pid);
-            drop(lifecycle);
-            wake_all(wakers);
-            return;
+            if let Some(wakers) = claim.receiver.post(signal) {
+                drop(lifecycle);
+                wake_all(wakers);
+                return;
+            }
         }
 
-        // default action if interrupt not handled
-        let reason = ProcTermination::signal_unhandled_interrupt(ProcSignal::Interrupt, sender_pid);
-        Self::begin_termination_locked(&mut lifecycle, reason);
+        Self::begin_termination_locked(&mut lifecycle, ProcTermination::signal(signal, sender_pid));
         drop(lifecycle);
         self.cancel_threads_for_termination();
     }
@@ -714,21 +702,28 @@ impl KernelObject for ProcessControlBlock {
                 vmm.protect_range(vaddr, len, perms)?;
                 Ok(0)
             },
+            Invocation::Proc(ProcOp::Abort { code }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                let owner = self.require_self()?;
+                owner.request_terminate(ProcTermination::aborted(code));
+                Ok(0)
+            },
+
             Invocation::Proc(ProcOp::SendSignal { code }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 let sender = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let signal = ProcSignal::from_raw(code).ok_or(InvocationError::InvalidArgument)?;
                 match signal {
                     ProcSignal::Kill => {
-                        self.request_terminate(ProcTermination::signal_kill(signal, sender.proc_id));
+                        self.request_terminate(ProcTermination::signal(signal, sender.proc_id));
                     },
-                    ProcSignal::Interrupt => self.deliver_interrupt(sender.proc_id),
+                    ProcSignal::Interrupt | ProcSignal::Terminate => self.deliver_signal(signal, sender.proc_id),
                 }
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::ClaimNotifications) => {
+            Invocation::Proc(ProcOp::ClaimNotifications { signals }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
-                self.claim_notifications()
+                self.claim_notifications(signals)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

@@ -1,7 +1,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vespertine_abi::Signal;
+use vespertine_abi::{ProcSignal, ProcSignalSet, Signal};
 use vespertine_abi::app::termios::{
     ISIG,
     Termios,
@@ -30,7 +30,8 @@ pub struct Foreground {
 
 impl Foreground {
     pub fn start() -> Result<Self, Error> {
-        let foreground = Self { inbox: Arc::new(Notifications::claim()?), targets: Arc::new(Mutex::new(Vec::new())) };
+        let caught = ProcSignalSet::of(ProcSignal::Interrupt);
+        let foreground = Self { inbox: Arc::new(Notifications::claim(caught)?), targets: Arc::new(Mutex::new(Vec::new())) };
 
         let worker = foreground.clone();
         thread::spawn(move || {
@@ -49,9 +50,12 @@ impl Foreground {
 
             let targets = {
                 let targets = self.targets.lock();
-                if self.inbox.try_take()?.is_none() {
+                let Some(pending) = self.inbox.try_take()? else {
                     continue;
                 };
+                if !pending.contains(ProcSignal::Interrupt) {
+                    continue;
+                }
                 targets.clone()
             };
 

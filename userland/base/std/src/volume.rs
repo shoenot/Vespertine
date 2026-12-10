@@ -1,4 +1,4 @@
-use vespertine_abi::{AccessRights, HandleID, Invocation, UserID, VolumeOp};
+use vespertine_abi::{AccessRights, HandleID, Invocation, VolumeOp};
 use vsys::{sys_close, sys_export_subtree, sys_invoke, sys_mount_volume};
 
 use crate::{Error, Namespace, fs::Path};
@@ -30,26 +30,6 @@ impl Volume {
             self.handle, namespace.handle(), path_bytes.as_ptr(), path_bytes.len(), ceiling
         )?;
         Ok(SubtreeGrant(handle))
-    }
-
-    pub fn export_subtree_for_user(
-        &self,
-        namespace: &Namespace,
-        path: &Path<'_>,
-        ceiling: AccessRights,
-        user: UserID,
-    ) -> Result<SubtreeGrant, Error> {
-        path.validate().map_err(Error::from)?;
-        let bytes = path.as_str().as_bytes();
-        let op = VolumeOp::ExportSubtreeForUser {
-            namespace: namespace.handle(),
-            path_ptr: bytes.as_ptr() as usize,
-            path_len: bytes.len(),
-            ceiling,
-            user,
-        };
-        let handle = sys_invoke(self.handle, &Invocation::Volume(op))?;
-        Ok(SubtreeGrant(HandleID(handle)))
     }
 
     pub fn disk_usage(&self) -> Result<DiskUsage, Error> {

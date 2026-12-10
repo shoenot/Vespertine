@@ -1,5 +1,3 @@
-use vespertine_abi::{AccessRights, UserID};
-use crate::security::permissions::FilePermissions;
 use crate::storage::fs::backing::CommitAt;
 use alloc::collections::{
     BTreeMap,
@@ -42,31 +40,10 @@ mod directory;
 pub mod init;
 mod mount;
 pub mod obj;
-pub mod permissions;
 mod reclaim;
 pub mod structs;
 
 use reclaim::PointerEdit;
-
-#[derive(Debug)]
-struct OwnerClass;
-
-#[derive(Debug)]
-struct Ext2Access {
-    owner_class: Arc<OwnerClass>,
-    /// the account this access was issued for. what's created through it belongs to it
-    user: UserID,
-}
-
-impl Ext2Access {
-    fn rights(&self, fs: &Ext2FileSystem, permissions: FilePermissions) -> AccessRights {
-        if fs.owners.lock().get(&permissions.owner.0).is_some_and(|owner| Arc::ptr_eq(owner, &self.owner_class)) {
-            permissions.owner_rights
-        } else {
-            permissions.other_rights
-        }
-    }
-}
 
 #[derive(Default)]
 struct StagedFileBlock {
@@ -105,7 +82,6 @@ pub struct Ext2FileSystem {
     reclaim_queue: IrqTicketLock<VecDeque<reclaim::ReclaimJob>>,
     pub active_files: Mutex<BTreeMap<u32, Weak<Ext2File>>>,
     pub active_dirs: Mutex<BTreeMap<u32, Weak<Ext2Directory>>>,
-    owners: Mutex<BTreeMap<u16, Arc<OwnerClass>>>,
     pub dirty_files: Mutex<BTreeMap<u32, Arc<Ext2File>>>,
 }
 
@@ -646,12 +622,6 @@ impl Ext2FileSystem {
 
     pub async fn namespace_epoch(&self) -> u64 {
         *self.namespace_lock.lock().await
-    }
-
-    fn issue_access(&self, account: UserID) -> Arc<Ext2Access> {
-        let mut owners = self.owners.lock();
-        let owner_class = owners.entry(account.0).or_insert_with(|| Arc::new(OwnerClass)).clone();
-        Arc::new(Ext2Access { owner_class, user: account })
     }
 
     async fn begin_namespace_mutation(&self, at: CommitAt) -> Result<AsyncMutexGuard<'_, u64>, InvocationError> {

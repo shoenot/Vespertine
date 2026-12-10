@@ -251,7 +251,6 @@ impl Ext2FileSystem {
             namespace_lock: AsyncMutex::new(0),
             reclaim_queue: IrqTicketLock::new(VecDeque::new()),
             active_files: Mutex::new(BTreeMap::new()),
-            owners: Mutex::new(BTreeMap::new()),
             active_dirs: Mutex::new(BTreeMap::new()),
             dirty_files: Mutex::new(BTreeMap::new()),
         })

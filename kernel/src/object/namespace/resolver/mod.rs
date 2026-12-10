@@ -52,7 +52,7 @@ enum Node {
     Synthetic(Children),
     Backing { id: Identity, dir: DirRef },
     Object { id: Identity, kind: ObjectType, description: Option<KObj> },
-    File { id: Identity, file: Arc<dyn KernelFile>, opened_generation: u64 },
+    File { id: Identity, file: Arc<dyn KernelFile> },
     Slot { dir: DirRef, parent: Authority },
 }
 
@@ -103,7 +103,6 @@ enum BindingSource {
     Tree(TreeGrant),
     Object(ObjectGrant),
     Slot(SlotGrant),
-    /// an empty synthetic directory: the path exists, nothing is granted
     Directory,
 }
 
@@ -180,9 +179,6 @@ impl BuildDir {
         Err(Error::InvalidArgument)
     }
 
-    /// make sure a synthetic directory exists at `path`. merges with one that's already there
-    /// (made by a binding beneath it or another directory binding), refuses to sit on or under
-    /// a binding
     fn insert_directory(&mut self, path: &str) -> Result<()> {
         let mut parent = self;
         for name in path.split('/') {
@@ -358,7 +354,6 @@ impl ReadAttempt {
     }
 }
 
-// Check both successful and failed lookups against the observed edit epochs.
 macro_rules! read_consistently {
     ($attempt:ident, $body:block) => {{
         let mut retries = 0;
@@ -505,11 +500,11 @@ fn finish(location: Location, held: Authority) -> Result<Opened> {
             let description = description.clone().ok_or(Error::TypeMismatch)?;
             Ok(Opened::Object { location, description, rights: held.here })
         },
-        Node::File { file, opened_generation, .. } => {
+        Node::File { file, .. } => {
             if held.here.contains(R::WRITE) && file.page_cache().is_some_and(|cache| cache.is_executing()) {
                 return Err(Error::TextBusy);
             }
-            let description: KObj = Arc::new(FileDescription::with_generation(file.clone(), *opened_generation));
+            let description: KObj = Arc::new(FileDescription::new(file.clone()));
             Ok(Opened::Object { location, description, rights: held.here })
         },
         _ => Ok(Opened::Directory(DirectoryCap { location, held })),

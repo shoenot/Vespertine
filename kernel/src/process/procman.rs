@@ -377,24 +377,12 @@ impl KernelObject for ProcessManager {
             Invocation::ProcessManager(ProcManOp::Open { pid, rights }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
 
-                // READ observes (info, wait). WRITE controls (signal, terminate, resume)
-                // MUTATE reaches into the process (handle insertion, unmap, mprotect) and is
-                // never reopened by pid: only the spawner's handle carries it
-                if rights.is_empty() || !(AccessRights::READ | AccessRights::WRITE).contains(rights) {
+                if rights != AccessRights::READ {
                     return Err(InvocationError::AccessDenied);
                 }
 
                 let process = find_process(pid).ok_or(InvocationError::InvalidHandle)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-
-                // control needs control over the process manager, and only reaches the
-                // caller's own user unless the caller is the system
-                if rights.contains(AccessRights::WRITE) {
-                    calling_rights.err_if_no(AccessRights::WRITE)?;
-                    if !caller.credentials.is_system() && caller.credentials.user() != process.credentials.user() {
-                        return Err(InvocationError::AccessDenied);
-                    }
-                }
 
                 let handle = caller.handles.write().insert(process, rights);
                 Ok(handle.0)
@@ -442,7 +430,6 @@ fn namespace_bindings_construct(bytes: &[u8], handles: &HandleTable) -> Result<V
         let (path_bytes, rest) = tail.split_at_checked(path_len).ok_or(InvocationError::InvalidArgument)?;
         let path = core::str::from_utf8(path_bytes).map_err(|_| InvocationError::InvalidEncoding)?;
 
-        // an empty directory carries no authority, so there's no handle to check
         if kind == NAMESPACE_BINDING_DIRECTORY {
             if source.0 != 0 || !ceiling.is_empty() {
                 return Err(InvocationError::InvalidArgument);

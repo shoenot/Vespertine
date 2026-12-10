@@ -22,7 +22,7 @@ use crate::object::invoke::{
 };
 use crate::object::help::RightsWrapper;
 use crate::object::{
-    FileAccessSnapshot, FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, local
+    FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, local
 };
 use crate::process::{
     Process,
@@ -122,26 +122,12 @@ pub struct FileDescription {
     inner: Arc<dyn KernelFile>,  // the globally shared file
     cursor: AtomicUsize,         // shared by every handle to this description
     append: AtomicBool,          // O_APPEND
-    opened_generation: u64,
 }
 
 impl FileDescription {
-    pub fn new(inner: Arc<dyn KernelFile>) -> Self {
-        let snapshot = inner.access_snapshot();
-        Self::from_access_snapshot(inner, snapshot)
-    }
-
-    pub fn from_access_snapshot(inner: Arc<dyn KernelFile>, snapshot: FileAccessSnapshot) -> Self {
-        Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false), opened_generation: snapshot.ownership_generation }
-    }
-
-    pub(crate) fn with_generation(inner: Arc<dyn KernelFile>, opened_generation: u64) -> Self {
-        Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false), opened_generation }
-    }
+    pub fn new(inner: Arc<dyn KernelFile>) -> Self { Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false) } }
 
     pub(crate) fn file(&self) -> &Arc<dyn KernelFile> { &self.inner }
-
-    pub(crate) fn opened_generation(&self) -> u64 { self.opened_generation }
 
     async fn file_size(&self, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let mut stat = MaybeUninit::<FileStat>::uninit();
@@ -151,7 +137,7 @@ impl FileDescription {
 
     async fn change_metadata(&self, change: FileMetadataChange, rights: AccessRights) -> InvocationResult<usize> {
         rights.err_if_no(AccessRights::MUTATE)?;
-        self.inner.change_metadata(change, self.opened_generation).await?;
+        self.inner.change_metadata(change).await?;
         Ok(0)
     }
 }
@@ -168,7 +154,6 @@ impl KernelObject for FileDescription {
                     *offset = self.cursor.load(Ordering::SeqCst);
                 }
 
-                // Delegate to Ext2File with the explicit offset
                 let bytes = self.inner.invoke(invocation, rights, ctx).await?;
 
                 if use_cursor {
@@ -178,7 +163,6 @@ impl KernelObject for FileDescription {
             },
             Invocation::File(FileOp::Write { offset, .. }) => {
                 let use_cursor = *offset == usize::MAX;
-                // POSIX: with O_APPEND, every write goes to the end and leaves the cursor there
                 let append = use_cursor && self.append.load(Ordering::SeqCst);
                 if append {
                     *offset = WRITE_AT_END;

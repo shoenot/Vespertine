@@ -18,25 +18,21 @@ use crate::storage::fs::backing::{
     RemoveKind,
     Rights,
 };
-use crate::storage::fs::ext2::Ext2Access;
 
 #[derive(Debug)]
 pub(in crate::storage::fs::ext2) struct Ext2BackingDir {
     dir: Arc<Ext2Directory>,
-    access: Arc<Ext2Access>,
 }
 
 impl Ext2BackingDir {
-    pub(in crate::storage::fs::ext2) fn issued_root(dir: Arc<Ext2Directory>, user: UserID) -> DirRef {
-        let access = dir.fs.issue_access(user);
-        Arc::new(Self { dir, access })
-    }
+    pub(in crate::storage::fs::ext2) fn issued_root(dir: Arc<Ext2Directory>) -> DirRef { Arc::new(Self { dir }) }
 
-    fn child(&self, dir: Arc<Ext2Directory>) -> DirRef { Arc::new(Self { dir, access: self.access.clone() }) }
+    fn child(&self, dir: Arc<Ext2Directory>) -> DirRef { Arc::new(Self { dir }) }
 
+    /// mode bits are metadata: what a grant reaches is decided by its ceiling alone
     fn available(&self, parent: Rights) -> InvocationResult<Rights> {
-        let permissions = self.dir.live_permissions()?;
-        Ok(Rights::new(parent.here & self.access.rights(&self.dir.fs, permissions), parent.below))
+        self.dir.check_live()?;
+        Ok(parent)
     }
 }
 
@@ -50,7 +46,7 @@ impl BackingDirectory for Ext2BackingDir {
     fn as_any(&self) -> &dyn Any { self }
     fn clock(&self) -> ClockRef { self.dir.fs.clone() }
 
-    async fn check_live(&self) -> InvocationResult<()> { self.dir.live_permissions().map(|_| ()) }
+    async fn check_live(&self) -> InvocationResult<()> { self.dir.check_live() }
 
     async fn authorize_directory(&self, available: Rights, request: OpenRequest) -> InvocationResult<Rights> {
         request.authorize(ObjectType::Directory, self.available(available)?)
@@ -70,18 +66,16 @@ impl BackingDirectory for Ext2BackingDir {
         self.available(parent)?.here.err_if_no(AccessRights::TRAVERSE)?;
         match self.dir.lookup_entry_locked(name.as_str()).await? {
             Ext2Entry::Directory(dir) => {
-                let here = parent.below & self.access.rights(&dir.fs, dir.live_permissions()?);
-                let rights = request.authorize(ObjectType::Directory, Rights::new(here, parent.below))?;
+                dir.check_live()?;
+                let rights = request.authorize(ObjectType::Directory, Rights::new(parent.below, parent.below))?;
                 Ok(BackingOpened { value: OpenValue::Directory { id: dir.clone(), dir: self.child(dir) }, rights })
             },
             Ext2Entry::File(file) => {
-                let snapshot = file.access_snapshot();
-                let here = parent.below & self.access.rights(&self.dir.fs, snapshot.permissions);
-                let rights = request.authorize(ObjectType::File, Rights::new(here, AccessRights::new()))?;
+                let rights = request.authorize(ObjectType::File, Rights::new(parent.below, AccessRights::new()))?;
                 if rights.here.contains(AccessRights::WRITE) && file.file_vmo.is_executing() {
                     return Err(InvocationError::TextBusy);
                 }
-                let description = Arc::new(FileDescription::from_access_snapshot(file.clone(), snapshot));
+                let description = Arc::new(FileDescription::new(file.clone()));
                 Ok(BackingOpened { value: OpenValue::Object { id: file, description }, rights })
             },
         }
@@ -95,31 +89,27 @@ impl BackingDirectory for Ext2BackingDir {
         Ok(self.dir.list_page_locked(offset, limit.get()).await?)
     }
 
-    async fn create(&self, name: Name<'_>, parent: Rights, kind: CreateKind, _caller: UserID, at: CommitAt) -> InvocationResult<BackingOpened> {
+    async fn create(&self, name: Name<'_>, parent: Rights, kind: CreateKind, caller: UserID, at: CommitAt) -> InvocationResult<BackingOpened> {
         let _guard = self.dir.fs.begin_namespace_mutation(at).await?;
         let parent = self.available(parent)?;
         parent.here.err_if_no(AccessRights::CREATE)?;
-        // what's created through a grant belongs to the account the grant was issued for
-        let owner = self.access.user;
+        // the owner is a label for POSIX tools: the creating process's user, the way unix stamps it
         let (value, here) = match kind {
             CreateKind::File => {
-                let file = self.dir.create_file_locked(name.as_str(), owner).await?;
-                let snapshot = file.access_snapshot();
-                let mut here = self.access.rights(&self.dir.fs, snapshot.permissions);
+                let file = self.dir.create_file_locked(name.as_str(), caller).await?;
+                let mut here = parent.below;
                 if !parent.here.contains(AccessRights::MUTATE) {
                     here = here.difference(AccessRights::MUTATE);
                 }
-                let description = Arc::new(FileDescription::from_access_snapshot(file.clone(), snapshot));
+                let description = Arc::new(FileDescription::new(file.clone()));
                 (OpenValue::Object { id: file, description }, here)
             },
             CreateKind::Directory => {
-                let dir = self.dir.create_dir_locked(name.as_str(), owner).await?;
-                let inode = *dir.inode_data.read();
-                let here = self.access.rights(&dir.fs, directory_permissions(inode.uid, inode.mode));
-                (OpenValue::Directory { id: dir.clone(), dir: self.child(dir) }, here)
+                let dir = self.dir.create_dir_locked(name.as_str(), caller).await?;
+                (OpenValue::Directory { id: dir.clone(), dir: self.child(dir) }, parent.below)
             },
         };
-        Ok(BackingOpened { value, rights: Rights::new(parent.below & here, AccessRights::new()) })
+        Ok(BackingOpened { value, rights: Rights::new(here, AccessRights::new()) })
     }
 
     async fn unlink(&self, name: Name<'_>, parent: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()> {

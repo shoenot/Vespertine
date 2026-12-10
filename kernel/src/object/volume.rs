@@ -7,7 +7,6 @@ use vespertine_abi::{
     AccessRights,
     HandleID,
     Invocation,
-    UserID,
     VolumeOp,
 };
 
@@ -66,9 +65,7 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(
-        &self, namespace: HandleID, path: &str, ceiling: AccessRights, user: UserID, select_account: bool,
-    ) -> Result<usize, InvocationError> {
+    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> Result<usize, InvocationError> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
@@ -78,8 +75,7 @@ impl Volume {
             let entry = handles.resolve_entry(namespace, AccessRights::TRAVERSE)?;
             entry.attenuated(entry.rights, entry.descendant_rights)?
         };
-        let account_root = if select_account { Some(self.issuer().await?.issue(user)) } else { None };
-        let grant = ProcessNamespace::export_for_volume(&entry, path, ceiling, &self.identity, account_root).await?;
+        let grant = ProcessNamespace::export_for_volume(&entry, path, ceiling, &self.identity).await?;
         let handle = proc.handles.write().insert_entry(grant.into_entry());
         Ok(handle.0)
     }
@@ -107,24 +103,14 @@ impl KernelObject for Volume {
                 self.max_ceiling.err_if_no(ceiling)?;
                 ceiling.err_if_no(AccessRights::TRAVERSE)?;
                 let issuer = self.issuer().await?;
-                let grant =
-                    BackingGrant::issued(issuer.as_ref(), proc.credentials.user(), Some(self.identity.clone()), Rights::for_tree(ceiling))
-                        .await?;
+                let grant = BackingGrant::issued(issuer.as_ref(), Some(self.identity.clone()), Rights::for_tree(ceiling)).await?;
                 let handle = proc.handles.write().insert_entry(grant.into_entry());
                 Ok(handle.0)
             },
             Invocation::Volume(VolumeOp::ExportSubtree { namespace, path_ptr, path_len, ceiling }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
                 let path = copy_path(path_ptr, path_len, ctx)?;
-                self.export_subtree(namespace, &path, ceiling, proc.credentials.user(), false).await
-            },
-            Invocation::Volume(VolumeOp::ExportSubtreeForUser { namespace, path_ptr, path_len, ceiling, user }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-                if !proc.credentials.is_system() {
-                    return Err(InvocationError::AccessDenied);
-                }
-                let path = copy_path(path_ptr, path_len, ctx)?;
-                self.export_subtree(namespace, &path, ceiling, user, true).await
+                self.export_subtree(namespace, &path, ceiling).await
             },
             Invocation::Volume(VolumeOp::GetDiskUsage { buffer_ptr }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;

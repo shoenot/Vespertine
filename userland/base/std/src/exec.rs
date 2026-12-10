@@ -113,6 +113,8 @@ impl Process {
     pub fn send_kill(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Kill) }
 
     pub fn send_interrupt(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Interrupt) }
+
+    pub fn send_terminate(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Terminate) }
 }
 
 #[derive(Debug, Clone, Copy)]

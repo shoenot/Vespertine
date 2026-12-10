@@ -32,16 +32,9 @@ use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
 };
-use crate::object::obj::{
-    KernelFile,
-    InvocationResult,
-};
+use crate::object::obj::InvocationResult;
 use crate::object::vfs::FileDescription;
-use crate::security::permissions::{
-    FilePermissions,
-};
 use crate::storage::fs::backing::Page;
-use crate::storage::fs::ext2::permissions::directory_permissions;
 use crate::storage::fs::ext2::structs::{
     DiskDirHeader,
     DiskInode,
@@ -331,11 +324,7 @@ impl Ext2Directory {
         Ok(Ext2Entry::File(Ext2File::get_or_open(&self.fs, ino, inode)))
     }
 
-    pub(crate) fn live_permissions(&self) -> InvocationResult<FilePermissions> {
-        let inode = self.inode_data.read();
-        Self::check_live_parent(&inode)?;
-        Ok(directory_permissions(inode.uid, inode.mode))
-    }
+    pub(crate) fn check_live(&self) -> InvocationResult<()> { Self::check_live_parent(&self.inode_data.read()) }
 
     fn write_record(&self, bytes: &mut [u8], inode: u32, file_type: u8, name: &[u8]) {
         const HEADER_SIZE: usize = size_of::<DiskDirHeader>();

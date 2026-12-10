@@ -1,6 +1,6 @@
 use alloc::format;
 use alloc::string::String;
-use vespertine_abi::{AccessRights as R, HandleID, Invocation, VolumeOp};
+use vespertine_abi::{AccessRights as R, HandleID};
 use vespertine_abi::{SYSTEM_USER, SpawnCredentials, UserID};
 use vstd::auth::AuthClient;
 use vstd::exec::Namespace;
@@ -40,20 +40,12 @@ pub fn default_account(view: &Namespace) -> Result<Account, Error> {
     })
 }
 
-/// export the volume path `path` as the account, so ext2 mode bits are checked as that user
-pub fn export_for_user(volume: HandleID, view: &Namespace, account: &Account, path: &str, rights: R) -> Result<BindingSource, Error> {
+pub fn export(volume: HandleID, view: &Namespace, path: &str, rights: R) -> Result<BindingSource, Error> {
     let source = if path == "/" { String::from("/Volumes/Root") } else { format!("/Volumes/Root{path}") };
-    let op = VolumeOp::ExportSubtreeForUser {
-        namespace: view.handle(),
-        path_ptr: source.as_ptr() as usize,
-        path_len: source.len(),
-        ceiling: rights,
-        user: account.identity.user(),
-    };
-    let grant = Owned::new(HandleID(vsys::sys_invoke(volume, &Invocation::Volume(op))?));
+    let grant = Owned::new(vsys::sys_export_subtree(volume, view.handle(), source.as_ptr(), source.len(), rights)?);
     Ok(BindingSource::Tree { grant, here: rights.directory_operations(), below: rights })
 }
 
 pub fn export_home(volume: HandleID, view: &Namespace, account: &Account, rights: R) -> Result<BindingSource, Error> {
-    export_for_user(volume, view, account, &account.home, rights)
+    export(volume, view, &account.home, rights)
 }

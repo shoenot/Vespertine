@@ -73,6 +73,7 @@ impl Invocation {
             Invocation::Proc(ProcOp::Mprotect { .. }) => AccessRights::MUTATE,
             Invocation::Proc(ProcOp::SendSignal { .. }) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::ClaimNotifications { .. }) => AccessRights::WRITE,
+            Invocation::Proc(ProcOp::Abort { .. }) => AccessRights::WRITE,
             Invocation::Thread(ThreadOp::Kill) => AccessRights::WRITE,
             Invocation::Thread(ThreadOp::Join) => AccessRights::READ,
             Invocation::Thread(ThreadOp::GetID) => AccessRights::READ,
@@ -91,10 +92,11 @@ impl Invocation {
             Invocation::Portal(..) => AccessRights::WRITE,
             Invocation::Wait(..) => AccessRights::READ,
             Invocation::Notification(NotificationOp::TakeNotification) => AccessRights::READ,
+            Invocation::Notification(NotificationOp::SetMask { .. }) => AccessRights::READ,
             Invocation::IoQueue(IoQueueOp::Pop { .. }) => AccessRights::READ,
             Invocation::SetEvent { .. } => AccessRights::MUTATE,
             Invocation::Volume(VolumeOp::GetDiskUsage { .. }) => AccessRights::READ,
-            Invocation::Volume(VolumeOp::Mount { .. } | VolumeOp::ExportSubtree { .. } | VolumeOp::ExportSubtreeForUser { .. }) => AccessRights::CREATE,
+            Invocation::Volume(VolumeOp::Mount { .. } | VolumeOp::ExportSubtree { .. }) => AccessRights::CREATE,
         }
     }
 }
