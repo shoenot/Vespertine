@@ -485,6 +485,8 @@ fn retire_queued_thread(thread: *mut Thread, exit_code: u32) -> bool {
 
         (*thread).exit_code = exit_code;
         (*thread).set_state(ThreadState::Terminated);
+        publish_thread_exit(thread, exit_code);
+        proc.finish_thread_retire();
         GRAVEYARD.lock().push(thread);
 
         true
@@ -508,9 +510,20 @@ fn retire_current_thread(thread: *mut Thread, exit_code: u32) -> bool {
 
         (*thread).exit_code = exit_code;
         (*thread).set_state(ThreadState::Terminated);
+        publish_thread_exit(thread, exit_code);
 
         true
     }
 }
 
-extern "sysv64" fn publish_retired_thread(arg: *mut ()) { GRAVEYARD.lock().push(arg.cast::<Thread>()); }
+unsafe fn publish_thread_exit(thread: *mut Thread, exit_code: u32) {
+    if let Some(object) = unsafe { (*thread).handle.as_ref() } {
+        object.publish_exited(exit_code);
+    }
+}
+
+extern "sysv64" fn publish_retired_thread(arg: *mut ()) { 
+    let thread = arg.cast::<Thread>();
+    unsafe { (*thread).process.finish_thread_retire() };
+    GRAVEYARD.lock().push(arg.cast::<Thread>()); 
+}

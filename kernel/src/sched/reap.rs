@@ -85,18 +85,12 @@ fn reap_thread(thread: *mut Thread) {
         let stack_layout = Layout::from_size_align(stack_size, 4096).expect("invalid thread stack layout");
         dealloc(stack_base, stack_layout);
 
-        let exit_code = (*thread).exit_code;
-        let object = (*thread).handle.take();
-
         deallocate_extended_context(extended_context).expect("failed to deallocate thread extended context");
         drop_in_place(thread);
         let tcb_layout = Layout::new::<Thread>();
         dealloc(thread as *mut u8, tcb_layout);
         proc.finish_thread_reap();
 
-        if let Some(object) = object {
-            object.publish_reaped(exit_code);
-        }
         #[cfg(feature = "diagnostics")]
         crate::tests::note_thread_reaped(tid);
     }

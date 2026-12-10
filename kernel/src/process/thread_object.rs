@@ -75,10 +75,10 @@ impl ThreadObject {
         request_thread_termination(&pin);
     }
 
-    pub fn publish_reaped(&self, exit_code: u32) {
+    pub fn publish_exited(&self, exit_code: u32) {
         let wakers = {
             let mut completion = self.completion.lock();
-            assert!(completion.exit_code.is_none(), "thread reaped twice");
+            assert!(completion.exit_code.is_none(), "thread exited twice");
             completion.exit_code = Some(exit_code);
             completion.waiters.take_wakers()
         };

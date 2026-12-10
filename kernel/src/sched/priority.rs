@@ -4,12 +4,13 @@ use core::ops::*;
 #[derive(Eq, Copy, Clone, Debug)]
 pub struct ThreadPriority(u8);
 
+// lower number = higher priority
 impl ThreadPriority {
     pub const MAXIMUM: ThreadPriority = ThreadPriority(0);
     pub const HIGH: ThreadPriority = ThreadPriority(4);
+    pub const REAPER: ThreadPriority = ThreadPriority(6);
     pub const MEDIUM: ThreadPriority = ThreadPriority(8);
     pub const LOW: ThreadPriority = ThreadPriority(12);
-    pub const REAPER: ThreadPriority = ThreadPriority(30);
     pub const IDLE: ThreadPriority = ThreadPriority(31);
 
     pub const BOOST_LIMIT: ThreadPriority = ThreadPriority(1);

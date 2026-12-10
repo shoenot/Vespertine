@@ -4,7 +4,7 @@ use alloc::{string::String, sync::Arc, vec::Vec};
 use hal::{context::reset_extended_context, cpu::set_user_thread_pointer, interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled}, mmu::load_cr3};
 use vespertine_abi::{AccessRights, HandleID, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage};
 
-use crate::{cpu::current_core_mut, executor::{async_sleep::AsyncSleep, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::{ALLOCATOR, PAGE_SIZE_4K, kernel_heap_allocated, vmm::{VirtMemManager, VmError}, vmo::AnonymousVmo}, object::{HandleEntry, KObj, handle::HandleTable, invoke::{InvocationError, InvokeContext}, mempool::MemPool}, process::{DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, INIT_PID, LifecycleState, ProcLifecycle, ProcTermination, WaitManyFuture, current_process, get_new_pid, notifications::{NotificationClaim, NotificationReceiver}, procman::{StartupBuffers, resolve_grants}, register_process, unregister_process}, program::{env::ProcessEnvironment, load_elf}, sched::{Thread, ThreadPin, UserEntry, dispatch::{enqueue_new_user_thread, request_thread_termination}}, security::credentials::Credentials, sync::{IrqTicketLock, RwLock}, syscall::futex::FutexTable};
+use crate::{cpu::current_core_mut, executor::{async_sleep::AsyncSleep, waiter::{AsyncWaiter, WaiterList, wake_all}}, klogln_serial, memory::{ALLOCATOR, PAGE_SIZE_4K, kernel_heap_allocated, vmm::{VirtMemManager, VmError}, vmo::AnonymousVmo}, object::{HandleEntry, KObj, handle::HandleTable, invoke::{InvocationError, InvokeContext}, mempool::MemPool}, process::{DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, INIT_PID, LifecycleState, ProcLifecycle, ProcTermination, WaitManyFuture, current_process, get_new_pid, notifications::{NotificationClaim, NotificationReceiver}, procman::{StartupBuffers, resolve_grants}, register_process, unregister_process}, program::{env::ProcessEnvironment, load_elf}, sched::{Thread, ThreadPin, UserEntry, dispatch::{enqueue_new_user_thread, request_thread_termination}}, security::credentials::Credentials, sync::{IrqTicketLock, RwLock}, syscall::futex::FutexTable};
 
 
 pub type Process = Arc<ProcessControlBlock>;
@@ -24,7 +24,8 @@ pub struct ProcessControlBlock {
     // Bootstrap registration and scheduler retirement must not sleep.
     pub(super) threads: IrqTicketLock<Vec<*mut Thread>>,
     pub active_threads: AtomicUsize,
-    pub(super) unreaped_threads: AtomicUsize,
+    unretired_threads: AtomicUsize,
+    unreaped_threads: AtomicUsize,
 
     pub lifecycle: IrqTicketLock<LifecycleState>,
     pub completion_waiters: IrqTicketLock<WaiterList>,
@@ -79,7 +80,7 @@ impl Future for OthersGone<'_> {
                 request_thread_termination(&pin);
             }
         }
-        if self.process.unreaped_threads.load(Ordering::Acquire) == 1 { Poll::Ready(Ok(())) } else { Poll::Pending }
+        if self.process.unretired_threads.load(Ordering::Acquire) == 1 { Poll::Ready(Ok(())) } else { Poll::Pending }
     }
 }
 
@@ -124,6 +125,7 @@ impl ProcessControlBlock {
 
             threads: IrqTicketLock::new(Vec::new()),
             active_threads: AtomicUsize::new(0),
+            unretired_threads: AtomicUsize::new(0),
             unreaped_threads: AtomicUsize::new(0),
 
             lifecycle,
@@ -333,6 +335,7 @@ impl ProcessControlBlock {
         if !threads.iter().any(|&cd| cd == thread) {
             threads.push(thread);
             self.unreaped_threads.fetch_add(1, Ordering::AcqRel);
+            self.unretired_threads.fetch_add(1, Ordering::AcqRel);
             self.active_threads.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -372,11 +375,15 @@ impl ProcessControlBlock {
         }
     }
 
+    pub fn finish_thread_retire(&self) {
+        let prev = self.unretired_threads.fetch_sub(1, Ordering::AcqRel);
+        assert!(prev != 0, "unregistered thread retired");
+        wake_all(self.exec_waiters.lock().take_wakers());
+    }
+
     pub fn finish_thread_reap(&self) {
         let prev = self.unreaped_threads.fetch_sub(1, Ordering::AcqRel);
         assert!(prev != 0, "unregistered thread reached the reaper");
-
-        wake_all(self.exec_waiters.lock().take_wakers());
 
         if prev == 1 && self.proc_id != 0 {
             debug_assert!(self.is_terminated());
@@ -610,14 +617,20 @@ impl ProcessControlBlock {
         };
         let handles = self.resolve_exec_handles(exec_handle, interpreter, cwd_handle, source, sink, report)?;
 
+        let t0 = crate::time::get_uptime_ns();
         let claim = self.begin_exec()?;
-        let image = self.build_image(ctx, &bufs, handles, caught).await?;
+        let image = self.build_image(ctx, &bufs, handles, caught).await;
+        let t1 = crate::time::get_uptime_ns();
+        klogln_serial!("exec pid {}: build_image {} us ({})", self.proc_id, (t1 - t0) / 1000, image.is_ok());
+        let image = image?;
 
-        // point of no return once this resolves, the other threads are gone
         let me = unsafe { (*current_core_mut().scheduler.get_current_thread()).thread_id };
         ctx.wait(OthersGone { process: self, me, waiter: AsyncWaiter::new() }).await?;
+        let t2 = crate::time::get_uptime_ns();
+        klogln_serial!("exec pid {}: others gone {} us", self.proc_id, (t2 - t1) / 1000);
 
         let entry = self.commit_exec(claim, image)?;
+        klogln_serial!("exec pid {}: commit {} us", self.proc_id, (crate::time::get_uptime_ns() - t2) / 1000);
 
         let thread = current_core_mut().scheduler.get_current_thread();
         unsafe {
