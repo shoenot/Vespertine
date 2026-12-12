@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.table"
+name = "table"
+version = "0.1.1"
+
+[bundle]

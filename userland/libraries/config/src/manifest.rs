@@ -26,10 +26,16 @@ pub struct AppMetadata {
     pub version: Option<String>,
 }
 
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct EntrypointMetadata {
     pub binary: String,
+
+    /// also installs the binary to POSIX/bin
+    #[serde(default)]
+    pub posix: bool,
 }
+
 
 pub fn validate_component(value: &str, desc: &str) -> Result<(), ConfigError> {
     if value.is_empty() || value == "." || value == ".." || value.contains('/') || value.as_bytes().contains(&0) {

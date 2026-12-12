@@ -1,0 +1,9 @@
+[package]
+id = "os.vespertine.system"
+name = "system"
+version = "@git"
+description = "Vespertine core system services"
+
+[[tree]]
+from = "bin"
+to = "/System/Core"

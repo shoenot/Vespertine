@@ -1,5 +1,5 @@
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 
 use serde::Serialize;
 use toml::Table;
@@ -36,10 +36,10 @@ pub fn unsafe_policy(manifest: &str, description: &str) -> Result<UnsafePolicy, 
     }
 
     let mut text = format!("# written by `nyx trust-unsafe` from {description}\n");
-    text.push_str(&render(&Header { app: &app })?);
+    text.push_str(&render(&Header { app: &app }).map_err(|e| ConfigError::invalid(e.to_string()))?);
     if !grants.is_empty() {
         text.push('\n');
-        text.push_str(&render(&grants)?);
+        text.push_str(&render(&grants).map_err(|e| ConfigError::invalid(e.to_string()))?);
     }
     Ok(UnsafePolicy { app, text })
 }

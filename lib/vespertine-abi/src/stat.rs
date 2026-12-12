@@ -11,6 +11,15 @@ pub const STAT_DEVICE_INITRD: u64 = 0;
 pub const STAT_DEVICE_EXT2: u64 = 1;
 pub const STAT_DEVICE_KERNEL: u64 = 2;
 
+/// ObjectType bits, for opens that accept more than one kind
+pub const ACCEPT_FILE: u8 = 1 << 0;
+pub const ACCEPT_DIRECTORY: u8 = 1 << 1;
+pub const ACCEPT_OTHER: u8 = 1 << 2;
+pub const ACCEPT_DEVICE: u8 = 1 << 3;
+pub const ACCEPT_ANY: u8 = ACCEPT_FILE | ACCEPT_DIRECTORY | ACCEPT_OTHER | ACCEPT_DEVICE;
+
+pub const fn accept_bit(kind: ObjectType) -> u8 { 1 << (kind as u8 - 1) }
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct FileStat {

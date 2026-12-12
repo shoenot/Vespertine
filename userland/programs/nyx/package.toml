@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.nyx"
+name = "nyx"
+version = "0.1.5"
+
+[bundle]

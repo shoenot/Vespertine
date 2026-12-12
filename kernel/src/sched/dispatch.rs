@@ -210,7 +210,13 @@ pub fn enqueue_ready_thread(thread: *mut Thread) {
         let target_core = (*thread).assigned_core();
 
         if this_core == target_core {
-            current_core_mut().scheduler.push(thread);
+            let scheduler = &mut current_core_mut().scheduler;
+            scheduler.push(thread);
+            let current = scheduler.current_thread;
+            if current.is_null() || current == scheduler.idle_thread 
+                || (*thread).effective_priority < (*current).effective_priority {
+                    send_reschedule_ipi(this_core);
+            }
         } else {
             let target_data = get_core_data_for(target_core);
             let mut mailbox = target_data.scheduler.mailbox.lock();

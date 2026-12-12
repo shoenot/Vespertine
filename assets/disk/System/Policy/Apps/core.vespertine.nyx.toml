@@ -5,9 +5,36 @@ service = "VRegistry"
 
 [[bind]]
 tree = "/Programs"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Core"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/POSIX"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Libraries"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Headers"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Packages"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Registry"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+tree = "/System/Repository"
 rights = ["traverse", "list", "read"]
 
 [[bind]]
 tree = "/System/Policy/Apps"
 rights = ["traverse", "list", "read", "write", "create", "remove"]
-

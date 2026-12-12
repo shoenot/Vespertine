@@ -1,12 +1,11 @@
-use std::env;
+use crate::{create_dir, packages, remove_dir, run_cmd};
 use std::fs;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use crate::*;
 
-const DISK_BYTES: u64 = 128 * 1024 * 1024;
+const DISK_BYTES: u64 = 512 * 1024 * 1024;
 const SECTOR_BYTES: u64 = 512;
 
 fn read_at(file: &mut File, offset: u64, buf: &mut [u8]) -> Result<(), String> {
@@ -91,9 +90,6 @@ pub fn ensure_disk_layout(disk_img: &Path) -> Result<(), String> {
     let has_primary_gpt = &primary_metadata[512..520] == b"EFI PART";
 
     if !has_primary_gpt {
-        // A blank GPT area can be rebuilt without touching the ext2 partition,
-        // which starts at PART_START. Anything else may be a damaged or
-        // different partition table and needs investigation.
         if primary_metadata.iter().any(|&byte| byte != 0)
             || backup_metadata.iter().any(|&byte| byte != 0)
         {
@@ -116,64 +112,188 @@ pub fn ensure_disk_layout(disk_img: &Path) -> Result<(), String> {
     verify_disk_layout(disk_img)
 }
 
-/// carry /Users from the existing image into `stage`, so a rebuild keeps what the VM wrote.
-/// assets/disk supplies the defaults and anything the VM has wins over them. the VM must not be
-/// running: two writers on one ext2 image corrupt it. delete the image to start from assets/disk
-pub fn preserve_users(disk_img: &Path, stage: &Path) -> Result<(), String> {
+pub fn pull_partition(disk_img: &Path, dest: &Path) -> Result<(), String> {
     if !disk_img.exists() {
-        return Ok(());
+        return Err(format!("{} doesn't exist", disk_img.display()));
     }
     verify_disk_layout(disk_img)?;
-
-    let previous = disk_img.with_extension("previous.img");
-    let extracted = disk_img.with_extension("users");
-    let result = extract_users(disk_img, &previous, &extracted, stage);
-    let _ = fs::remove_file(&previous);
-    let _ = remove_dir(&extracted);
+    let copy = disk_img.with_extension("pull.img");
+    let result = pull_from_copy(disk_img, &copy, dest);
+    let _ = fs::remove_file(&copy);
     result
 }
 
-fn extract_users(disk_img: &Path, previous: &Path, extracted: &Path, stage: &Path) -> Result<(), String> {
+fn pull_from_copy(disk_img: &Path, copy: &Path, dest: &Path) -> Result<(), String> {
     let mut dd = Command::new("dd");
     dd.arg(format!("if={}", disk_img.display()))
-        .arg(format!("of={}", previous.display()))
-        .args(["bs=512", &format!("skip={PART_START}"), &format!("count={PART_SECTORS}"), "status=none"]);
-    run_cmd(dd, "copying the existing ext2 partition")?;
+        .arg(format!("of={}", copy.display()))
+        .args([
+            "bs=512",
+            &format!("skip={PART_START}"),
+            &format!("count={PART_SECTORS}"),
+            "status=none",
+        ]);
+    run_cmd(dd, "copying the ext2 partition")?;
 
     // a VM killed mid-write can leave the filesystem inconsistent. repair what's safe to repair
     // on the copy, and refuse to rebuild over data e2fsck can't vouch for
-    println!("[INFO] checking the existing ext2 partition");
+    println!("[INFO] checking the ext2 partition");
     let status = Command::new("e2fsck")
         .args(["-p", "-f"])
-        .arg(previous)
+        .arg(copy)
         .status()
         .map_err(|e| format!("failed to execute e2fsck: {e}"))?;
     // 0 is clean, 1 and 2 mean errors were corrected
     if !matches!(status.code(), Some(0..=2)) {
         return Err(format!(
-            "e2fsck could not repair {} ({status}); refusing to rebuild over its /Users. \
-             recover files with debugfs, or delete the image to start from assets/disk",
+            "e2fsck could not repair {} ({status}). recover files with debugfs, or delete the image and run cargo x reset",
             disk_img.display()
         ));
     }
 
-    remove_dir(extracted)?;
-    create_dir(extracted)?;
-    // fakeroot lets debugfs restore owners without root. the rebuild sets owners anyway
+    remove_dir(dest)?;
+    create_dir(dest)?;
+    // rdump of / writes the root's contents straight into dest. fakeroot lets it restore owners
     let mut rdump = Command::new("fakeroot");
-    rdump.args(["debugfs", "-R"]).arg(format!("rdump /Users \"{}\"", extracted.display())).arg(previous);
-    run_cmd(rdump, "extracting /Users from the existing image")?;
+    rdump
+        .args(["debugfs", "-R"])
+        .arg(format!("rdump / \"{}\"", dest.display()))
+        .arg(copy);
+    run_cmd(rdump, "extracting the root partition")?;
 
-    // debugfs exits 0 even when it fails, and every image xtask builds has /Users
-    let users = extracted.join("Users");
-    if !users.is_dir() {
+    // debugfs exits 0 even when it fails, and every seeded image has a package database
+    if !dest.join("System/Packages").is_dir() {
         return Err(format!(
-            "could not extract /Users from {}; refusing to rebuild over it. \
-             delete the image to start from assets/disk",
+            "could not extract {}; refusing to rebuild over it",
             disk_img.display()
         ));
     }
+    remove_dir(&dest.join("lost+found"))?;
+    // rdump turns hard links into copies, and the guest can't link yet
+    let relinked = libnyx::host::relink(dest).map_err(|e| e.to_string())?;
+    println!("[INFO] restored {relinked} hard links");
+    Ok(())
+}
+
+const PART_START: u64 = 2048;
+// a 512 MiB disk, less the partition's start and the 33-sector backup GPT
+const PART_SECTORS: u64 = 1_046_495;
+
+const DEV_USER_ROOT: &str = "Users/Dev";
+const DEV_ROOT_OWNER: &str = "1000:1000";
+
+fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
+    let assets = root.join("assets/disk");
+
+    remove_dir(stage)?;
+    create_dir(stage)?;
+
     let mut cp = Command::new("cp");
-    cp.args(["-a", "--remove-destination"]).arg(format!("{}/.", users.display())).arg(stage.join("Users"));
-    run_cmd(cp, "merging the existing /Users over assets/disk")
+    cp.arg("-a")
+        .arg(format!("{}/.", assets.display()))
+        .arg(stage);
+    run_cmd(cp, "mirroring assets/disk to staging tree")?;
+    packages::seed(root, stage)?;
+
+    fs::create_dir_all(stage.join("System/Logs"))
+        .map_err(|err| format!("creating system logs directory: {err}"))?;
+    let account_root = stage.join(DEV_USER_ROOT);
+    for name in ["Home", "Config"] {
+        let path = account_root.join(name);
+        fs::create_dir_all(&path)
+            .map_err(|err| format!("creating staged directory {}: {err}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// once the disk is seeded the VM owns it: carry everything over and replace only the repository
+pub(crate) fn refresh_disk(root: &Path, stage: &Path, disk_img: &Path) -> Result<(), String> {
+    if !disk_img.exists() {
+        return reset_disk(root, stage, disk_img);
+    }
+    pull_partition(disk_img, stage)?;
+    ensure_install_roots(stage)?;
+    sync_repository(root, stage)?;
+    update_disk_image(stage, disk_img)
+}
+
+pub(crate) fn reset_disk(root: &Path, stage: &Path, disk_img: &Path) -> Result<(), String> {
+    stage_disk(root, stage)?;
+    ensure_install_roots(stage)?;
+    sync_repository(root, stage)?;
+    update_disk_image(stage, disk_img)
+}
+
+fn sync_repository(root: &Path, stage: &Path) -> Result<(), String> {
+    let dest = stage.join(&libnyx::index::REPOSITORY_DIR[1..]);
+    remove_dir(&dest)?;
+    create_dir(&dest)?;
+    let mut cp = Command::new("cp");
+    cp.arg("-a")
+        .arg(packages::repo_dir(root).join("."))
+        .arg(&dest);
+    run_cmd(cp, "copying the repository onto the disk")
+}
+
+fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
+    let partition_img = disk_img.with_extension("partition.img");
+    ensure_disk_layout(disk_img)?;
+
+    let mut dd_zero = Command::new("dd");
+    dd_zero
+        .args(["if=/dev/zero", "bs=512"])
+        .arg(format!("count={}", PART_SECTORS))
+        .arg(format!("of={}", partition_img.display()));
+    run_cmd(dd_zero, "Zeroing partition image")?;
+
+    let account_root = stage.join(DEV_USER_ROOT);
+    let mke2fs_script = r#"
+        chown -R 0:0 "$1"
+        chmod 0755 "$1/Users"
+        chmod 0700 "$3" "$3/Home" "$3/Config"
+        chown -hR -P "$4" "$3"
+        mke2fs -q -F -t ext2 -b 4096 -d "$1" "$2"
+    "#;
+
+    let mut fakeroot = Command::new("fakeroot");
+    fakeroot
+        .args(["sh", "-ec", mke2fs_script, "build-ext2"])
+        .arg(stage)
+        .arg(&partition_img)
+        .arg(&account_root)
+        .arg(DEV_ROOT_OWNER);
+
+    run_cmd(fakeroot, "building ext2 partition with fakeroot mke2fs")?;
+
+    let mut dd_splice = Command::new("dd");
+    dd_splice
+        .arg(format!("if={}", partition_img.display()))
+        .arg(format!("of={}", disk_img.display()))
+        .args([
+            "bs=512",
+            &format!("seek={}", PART_START),
+            &format!("count={}", PART_SECTORS),
+            "conv=notrunc",
+        ]);
+    let result = run_cmd(dd_splice, "splicing partition into disk image");
+    let cleanup = fs::remove_file(&partition_img);
+    result?;
+    cleanup.map_err(|e| format!("removing {}: {e}", partition_img.display()))?;
+    println!("[SUCCESS] {} updated.", disk_img.display());
+    Ok(())
+}
+
+fn ensure_install_roots(stage: &Path) -> Result<(), String> {
+    for dir in [
+        "Programs",
+        "System/Core",
+        "System/POSIX/bin",
+        "System/Libraries",
+        "System/Headers",
+        "System/Packages",
+        "System/Registry",
+    ] {
+        create_dir(&stage.join(dir))?;
+    }
+    Ok(())
 }

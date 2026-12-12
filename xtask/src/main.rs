@@ -3,52 +3,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod boot;
 mod disk;
-mod ports;
+mod mlibc;
+mod native;
 mod packages;
-use disk::{ensure_disk_layout, preserve_users};
-use vpackage::record::PackageMeta;
+mod ports;
+use boot::{build_iso, build_kernel, build_kernel_asm, run_qemu};
+use disk::{pull_partition, refresh_disk, reset_disk};
 
 use clap::{Parser, Subcommand};
 
 const TARGET_NAME: &str = "x86_64-unknown-none";
-const PART_START: u64 = 2048;
-const PART_SECTORS: u64 = 260_063;
-
-const SYSTEM_PACKAGE: &str = "os.vespertine.system";
-const CORE_DAEMONS: &[&str] = &[
-    "auth",
-	"dawn",
-	"vreg",
-	"vlog",
-    "posixer",
-];
-
-const BUNDLE_APPS: &[&str] = &[
-    "details",
-	"dt",
-	"dusk",
-	"ns",
-	"nyx",
-	"select",
-	"stream",
-	"sys",
-	"table",
-	"gloam",
-    "vtest"
-];
-
-const DEV_USER_ROOT: &str = "Users/Dev";
-const DEV_ROOT_OWNER: &str = "1000:1000";
-
-static ASM_FILES: &[(&str, &str)] = &[
-    ("lib/vk-hal/src/x86_64/fpu/fpu.asm", "fpu.o"),
-    ("lib/vk-hal/src/x86_64/cpu/gdt.asm", "gdt.o"),
-    ("lib/vk-hal/src/x86_64/interrupts/idt.asm", "idt.o"),
-    ("lib/vk-hal/src/x86_64/task/switch.asm", "switch.o"),
-    ("lib/vk-hal/src/x86_64/task/syscall.asm", "syscall.o"),
-];
-
 #[derive(Parser)]
 #[command(name = "xtask", about = "vespertine build & run toolchain")]
 struct Cli {
@@ -58,40 +24,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// build os components
-    Build {
-        /// builds only kernel
-        #[arg(long)]
-        kernel: bool,
-
-        /// builds only userland
-        #[arg(long)]
-        userland: bool,
-
-        /// builds ports
-        #[arg(long)]
-        ports: bool,
-
-        /// builds specific package
-        #[arg(short, long)]
-        package: Option<String>,
-    },
-    /// build the native C library, install mlibc, and package the ports
-    Ports,
-    /// build and stage libvespertine and its C header
-    Libvespertine,
-    /// build and install mlibc into the disk assets
+    /// build the kernel, native programs and native packages
+    Build,
+    /// build named ports and their prerequisites, or everything if no args
+    Ports { names: Vec<String> },
+    /// bootstrap libvespertine and mlibc
     Mlibc,
-    /// rebuild ext2 partition image and update target/disk.img
-    UpdateDisk,
-    /// build bootable ISO image
+    /// refresh the kernel/dawn iso and the disk repository
+    Update,
+    /// replace ext2 with a freshly seeded base system
+    Reset,
+    /// extract the root partition into the host destination
+    Pull {
+        #[arg(default_value = "target/pulled")]
+        dest: PathBuf,
+    },
+    /// build bootable iso image
     Iso {
         /// include kernel diagnostics in the ISO
         #[arg(long)]
         diagnostics: bool,
     },
-    /// build everything
-    Prep,
     Run {
         /// launch QEMU with gdb stub and interrupt logging
         #[arg(long)]
@@ -129,53 +82,36 @@ fn run() -> Result<(), String> {
     let iso = root.join("target/build/kernel-x86_64.iso");
 
     match cli.command {
-        Commands::Build { kernel, userland, ports, package } => {
-            let build_all = !kernel && !userland && !ports && package.is_none();
-
-            if build_all || kernel {
-                build_kernel_asm(&root)?;
-                build_kernel(&root, None)?;
-            }
-
-            if ports {
-                ports::build_ports(&root)?;
-            }
-
-            if build_all || userland {
-                build_userland(&root, None, None)?;
-            } else if let Some(pkg) = package {
-                build_userland(&root, Some(&pkg), None)?;
-            }
-            Ok(())
-        },
-        Commands::Ports => ports::build_ports(&root),
-        Commands::Libvespertine => ports::build_libvespertine(&root),
-        Commands::Mlibc => ports::build_mlibc(&root),
-        Commands::UpdateDisk => {
-            build_userland(&root, None, None)?;
-            stage_disk(&root, &stage)?;
-            update_disk_image(&stage, &disk)
-        },
+        Commands::Build => build(&root),
+        Commands::Ports { names } => ports::build_ports(&root, &names),
+        Commands::Mlibc => mlibc::build_mlibc(&root),
+        Commands::Update => {
+            build(&root)?;
+            build_iso(&root, &iso)?;
+            refresh_disk(&root, &stage, &disk)
+        }
+        Commands::Reset => reset_disk(&root, &stage, &disk),
+        Commands::Pull { dest } => pull_partition(&disk, &root.join(dest)),
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
-            build_userland(&root, Some("dawn"), None)?;
+            native::compile(&root, &["dawn".into()])?;
             build_iso(&root, &iso)
-        },
-        Commands::Prep => {
-            build_kernel_asm(&root)?;
-            build_kernel(&root, None)?;
-            build_userland(&root, None, None)?;
-            stage_disk(&root, &stage)?;
-            update_disk_image(&stage, &disk)?;
-            build_iso(&root, &iso)?;
-            Ok(())
-        },
-        Commands::Run { debug, smp, mem, no_kvm } => {
-            run_qemu(&root, debug, smp, &mem, no_kvm)
-        },
+        }
+        Commands::Run {
+            debug,
+            smp,
+            mem,
+            no_kvm,
+        } => run_qemu(&root, debug, smp, &mem, no_kvm),
         Commands::Clean => clean(&root),
     }
+}
+
+fn build(root: &Path) -> Result<(), String> {
+    build_kernel_asm(root)?;
+    build_kernel(root, None)?;
+    native::build(root)
 }
 
 fn repo_root() -> PathBuf {
@@ -187,106 +123,36 @@ fn repo_root() -> PathBuf {
 
 fn run_cmd(mut cmd: Command, desc: &str) -> Result<(), String> {
     println!("[INFO] {}", desc);
-    let status = cmd.status().map_err(|e| format!("failed to execute {}: {}", desc, e))?;
+    let status = cmd
+        .status()
+        .map_err(|e| format!("failed to execute {}: {}", desc, e))?;
     if !status.success() {
         return Err(format!("{} exited with status {}", desc, status));
     }
     Ok(())
 }
 
-fn build_kernel_asm(root: &Path) -> Result<(), String> {
-    let obj_dir = root.join("target/build");
-    create_dir(&obj_dir)?;
-
-    for (src, out) in ASM_FILES {
-        let mut cmd = Command::new("nasm");
-        cmd.args(["-f", "elf64"])
-            .arg(root.join(src))
-            .arg("-o")
-            .arg(obj_dir.join(out));
-        run_cmd(cmd, &format!("assembling {}", src))?;
-    }
-    Ok(())
-}
-
-fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), String> {
-    let revision = Command::new("git")
-        .current_dir(root)
-        .args(["rev-parse", "--verify", "HEAD"])
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok());
-
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(root).args([
-        "build", "-p", "kernel", "--release", "--target", TARGET_NAME,
-    ]);
-
-    match revision.as_deref().map(str::trim) {
-        Some(commit) if !commit.is_empty() => cmd.env("VESPERTINE_KERNEL_COMMIT", commit),
-        _ => cmd.env_remove("VESPERTINE_KERNEL_COMMIT"),
-    };
-
-    if let Some(features) = features {
-        cmd.args(["--features", features]);
-    }
-    run_cmd(cmd, "building kernel")
-}
-
-fn build_userland(root: &Path, specific_package: Option<&str>, features: Option<&str>) -> Result<(), String> {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(root)
-        .env(
-            "RUSTFLAGS",
-            format!(
-                "-C relocation-model=static -C link-arg=-T{}",
-                root.join("scripts/userland.ld").display()
-            ),
+pub(crate) fn checkout(
+    variable: &str,
+    default: &str,
+    required_file: &str,
+) -> Result<PathBuf, String> {
+    let path = match env::var_os(variable) {
+        Some(path) => PathBuf::from(path),
+        None if Path::new(default).is_absolute() => PathBuf::from(default),
+        None => PathBuf::from(
+            env::var_os("HOME").ok_or_else(|| format!("set {variable} to the source checkout"))?,
         )
-        .args(["build", "--release", "--target", TARGET_NAME]);
-
-    if let Some(pkg) = specific_package {
-        cmd.arg("-p").arg(pkg);
-    } else {
-        for pkg in CORE_DAEMONS.iter().chain(BUNDLE_APPS.iter()) {
-            cmd.arg("-p").arg(pkg);
-        }
-    }
-    if let Some(features) = features {
-        cmd.args(["--features", features]);
-    }
-    run_cmd(cmd, "building userland package(s)")?;
-
-    // a partial build only refreshes target/. full builds stage every native package
-    if specific_package.is_some() {
-        return Ok(());
-    }
-    let release_dir = root.join("target").join(TARGET_NAME).join("release");
-
-    let system = PackageMeta {
-        id: SYSTEM_PACKAGE.into(),
-        version: packages::git_revision(root),
-        name: Some("Vespertine system services".into()),
+        .join(default),
     };
-    let staged = packages::stage(root, &system)?;
-    let core = staged.join("System/Core");
-    create_dir(&core)?;
-    for &daemon in CORE_DAEMONS {
-        copy_file(&release_dir.join(daemon), &core.join(daemon))?;
+    if !path.join(required_file).is_file() {
+        return Err(format!(
+            "{} is missing {required_file}. Set {variable} to the source checkout",
+            path.display()
+        ));
     }
-    packages::finish(root, &staged)?;
-
-    for &app in BUNDLE_APPS {
-        let manifest = root.join("userland/programs").join(app).join("manifest.toml");
-        let staged = packages::stage(root, &packages::meta_from_manifest(&manifest)?)?;
-        let bundle = staged.join(format!("Programs/{app}.app"));
-        create_dir(&bundle.join("bin"))?;
-        copy_file(&release_dir.join(app), &bundle.join("bin").join(app))?;
-        copy_file(&manifest, &bundle.join("manifest.toml"))?;
-        packages::finish(root, &staged)?;
-    }
-    Ok(())
+    path.canonicalize()
+        .map_err(|e| format!("opening {}: {e}", path.display()))
 }
 
 fn create_dir(path: &Path) -> Result<(), String> {
@@ -302,234 +168,9 @@ fn remove_dir(path: &Path) -> Result<(), String> {
 }
 
 fn copy_file(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::copy(src, dst).map(|_| ()).map_err(|e| {
-        format!("copying {} to {}: {e}", src.display(), dst.display())
-    })
-}
-
-fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
-    let assets = root.join("assets/disk");
-
-    remove_dir(stage)?;
-    create_dir(stage)?;
-
-    let mut cp = Command::new("cp");
-    cp.arg("-a").arg(format!("{}/.", assets.display())).arg(stage);
-    run_cmd(cp, "mirroring assets/disk to staging tree")?;
-    packages::install(root, stage)?;
-
-    fs::create_dir_all(stage.join("System/Logs"))
-        .map_err(|err| format!("creating system logs directory: {err}"))?;
-    let account_root = stage.join(DEV_USER_ROOT);
-    for name in ["Home", "Config"] {
-        let path = account_root.join(name);
-        fs::create_dir_all(&path)
-            .map_err(|err| format!("creating staged directory {}: {err}", path.display()))?;
-    }
-    Ok(())
-}
-
-fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
-    let partition_img = disk_img.with_extension("partition.img");
-    preserve_users(disk_img, stage)?;
-    ensure_disk_layout(disk_img)?;
-
-    let mut dd_zero = Command::new("dd");
-    dd_zero
-        .args(["if=/dev/zero", "bs=512"])
-        .arg(format!("count={}", PART_SECTORS))
-        .arg(format!("of={}", partition_img.display()));
-    run_cmd(dd_zero, "Zeroing partition image")?;
-
-    let account_root = stage.join(DEV_USER_ROOT);
-    let mke2fs_script = r#"
-        chown -R 0:0 "$1"
-        chmod 0755 "$1/Users"
-        chmod 0700 "$3" "$3/Home" "$3/Config"
-        chown -hR -P "$4" "$3"
-        mke2fs -q -F -t ext2 -d "$1" "$2"
-    "#;
-
-    let mut fakeroot = Command::new("fakeroot");
-    fakeroot
-        .args(["sh", "-ec", mke2fs_script, "build-ext2"])
-        .arg(stage)
-        .arg(&partition_img)
-        .arg(&account_root)
-        .arg(DEV_ROOT_OWNER);
-
-    run_cmd(fakeroot, "building ext2 partition with fakeroot mke2fs")?;
-
-    let mut dd_splice = Command::new("dd");
-    dd_splice
-        .arg(format!("if={}", partition_img.display()))
-        .arg(format!("of={}", disk_img.display()))
-        .args([
-            "bs=512",
-            &format!("seek={}", PART_START),
-            &format!("count={}", PART_SECTORS),
-            "conv=notrunc",
-        ]);
-    let result = run_cmd(dd_splice, "splicing partition into disk image");
-    let cleanup = fs::remove_file(&partition_img);
-    result?;
-    cleanup.map_err(|e| format!("removing {}: {e}", partition_img.display()))?;
-    println!("[SUCCESS] {} updated.", disk_img.display());
-    Ok(())
-}
-
-fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
-    ensure_limine(root)?;
-
-    let iso_root = iso_path.with_extension("root");
-    remove_dir(&iso_root)?;
-    create_dir(&iso_root.join("boot/limine"))?;
-    create_dir(&iso_root.join("EFI/BOOT"))?;
-
-    let kernel_elf = root.join("target").join(TARGET_NAME).join("release/kernel");
-    copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
-    let dawn_elf = root.join("target").join(TARGET_NAME).join("release/dawn");
-    copy_file(&dawn_elf, &iso_root.join("boot/vespertine.initrd"))?;
-    copy_file(
-        &root.join("assets/limine.conf"),
-        &iso_root.join("boot/limine/limine.conf"),
-    )?;
-
-    let limine_dir = root.join("target/build_deps/limine");
-    copy_file(
-        &limine_dir.join("limine-uefi-cd.bin"),
-        &iso_root.join("boot/limine/limine-uefi-cd.bin"),
-    )?;
-    copy_file(
-        &limine_dir.join("BOOTX64.EFI"),
-        &iso_root.join("EFI/BOOT/BOOTX64.EFI"),
-    )?;
-
-    let mut xorriso = Command::new("xorriso");
-    xorriso
-        .args([
-            "-report_about",
-            "FAILURE",
-            "-as",
-            "mkisofs",
-            "--efi-boot",
-            "boot/limine/limine-uefi-cd.bin",
-            "-efi-boot-part",
-            "--efi-boot-image",
-            "--protective-msdos-label",
-        ])
-        .arg(&iso_root)
-        .arg("-o")
-        .arg(iso_path);
-    let result = run_cmd(xorriso, "generating bootable ISO with xorriso");
-    let cleanup = remove_dir(&iso_root);
-    result.and(cleanup)
-}
-
-fn ensure_limine(root: &Path) -> Result<(), String> {
-    let limine_dir = root.join("target/build_deps/limine");
-    let uefi_cd = limine_dir.join("limine-uefi-cd.bin");
-    let bootx64 = limine_dir.join("BOOTX64.EFI");
-
-    if uefi_cd.exists() && bootx64.exists() {
-        return Ok(());
-    }
-
-    create_dir(&limine_dir)?;
-    let sh_cmd = format!(
-        "curl -sL https://github.com/limine-bootloader/limine/releases/latest/download/limine-binary.tar.gz | tar -xz --strip-components=1 -C \"{}\"",
-        limine_dir.display()
-    );
-    let mut sh = Command::new("sh");
-    sh.args(["-c", &sh_cmd]);
-    run_cmd(sh, "Downloading Limine UEFI binaries")
-}
-
-fn ensure_ovmf(root: &Path) -> Result<(), String> {
-    let ovmf_file = root.join("target/build_deps/edk2-ovmf-bins/ovmf-code-x86_64.fd");
-    if ovmf_file.exists() {
-        return Ok(());
-    }
-
-    let deps_dir = root.join("target/build_deps");
-    create_dir(&deps_dir)?;
-    let sh_cmd = format!(
-        "curl -L https://github.com/osdev0/edk2-ovmf-nightly/releases/latest/download/edk2-ovmf-bins.tar.gz | tar -xzf - -C \"{}\"",
-        deps_dir.display()
-    );
-    let mut sh = Command::new("sh");
-    sh.args(["-c", &sh_cmd]);
-    run_cmd(sh, "Extracting OVMF x86_64 firmware")
-}
-
-fn qemu_command(
-    root: &Path,
-    iso: &Path,
-    disk: &Path,
-    smp: u32,
-    mem: &str,
-    no_kvm: bool,
-    serial: &str,
-) -> Command {
-    let mut qemu = Command::new("qemu-system-x86_64");
-    // QEMU uses a doubled comma for literal commas in -drive values.
-    let disk_path = disk.display().to_string().replace(',', ",,");
-    qemu.current_dir(root)
-        .args([
-            "-M",
-            "q35",
-            "-drive",
-            "if=pflash,unit=0,format=raw,file=target/build_deps/edk2-ovmf-bins/ovmf-code-x86_64.fd,readonly=on",
-            "-cdrom",
-        ])
-        .arg(iso)
-        .arg("-drive")
-        .arg(format!("file={disk_path},format=raw,id=disk0,if=none"))
-        .args([
-            "-device",
-            "virtio-blk-pci,drive=disk0,disable-legacy=on",
-            "-cpu",
-            "host,migratable=no,+invtsc",
-            "-smp",
-            &smp.to_string(),
-            "-m",
-            mem,
-            "-serial",
-            serial,
-        ]);
-
-    if !no_kvm {
-        qemu.args(["-accel", "kvm"]);
-    }
-    qemu
-}
-
-fn run_qemu(root: &Path, debug: bool, smp: u32, mem: &str, no_kvm: bool) -> Result<(), String> {
-    ensure_ovmf(root)?;
-    let mut qemu = qemu_command(
-        root,
-        &root.join("target/build/kernel-x86_64.iso"),
-        &root.join("target/disk.img"),
-        smp,
-        mem,
-        no_kvm,
-        "stdio",
-    );
-
-    if debug {
-        qemu.args([
-            "-no-reboot",
-            "-no-shutdown",
-            "-d",
-            "int",
-            "-D",
-            "qemu_idt.log",
-            "-s",
-            "-S",
-        ]);
-    }
-
-    run_cmd(qemu, "running QEMU")
+    fs::copy(src, dst)
+        .map(|_| ())
+        .map_err(|e| format!("copying {} to {}: {e}", src.display(), dst.display()))
 }
 
 fn clean(root: &Path) -> Result<(), String> {

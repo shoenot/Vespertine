@@ -30,7 +30,7 @@ pub struct BindRule {
     /// a published device in /Devices
     #[serde(default)]
     pub device: Option<String>,
-    /// where a device appears in child's view. default is /Devices 
+    /// where a device or tree appears in child's view. default is its own path
     #[serde(default)]
     pub at: Option<String>,
 }
@@ -84,9 +84,8 @@ impl BindRule {
             BindKey::Account
         };
 
-        // placement is the app's choice, and only a single object can be placed
-        if self.at.is_some() && !matches!(key, BindKey::Device(_)) {
-            return Err(ConfigError::invalid("only a device [[bind]] takes `at`".into()));
+        if self.at.is_some() && !matches!(key, BindKey::Device(_) | BindKey::Tree(_)) {
+            return Err(ConfigError::invalid("only a device or tree [[bind]] takes `at`".into()));
         }
 
         let wants_rights = !matches!(key, BindKey::Service(_) | BindKey::Capability(_));

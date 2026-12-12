@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.details"
+name = "details"
+version = "0.1.1"
+
+[bundle]

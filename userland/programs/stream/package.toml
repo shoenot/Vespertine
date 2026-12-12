@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.stream"
+name = "stream"
+version = "0.1.1"
+
+[bundle]

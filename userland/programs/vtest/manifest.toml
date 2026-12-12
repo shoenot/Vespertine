@@ -1,6 +1,7 @@
 [application]
 name = "vtest"
 id = "core.vespertine.vtest"
+version = "0.1.0"
 
 [entrypoints.main]
 binary = "vtest"

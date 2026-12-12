@@ -149,7 +149,7 @@ fn execute(launcher: &Launcher, socket: &Socket, request: ExecuteRequest, log: &
 
 fn metadata(launcher: &Launcher, replies: &mut ReplyWriter<'_, Socket>, id: u32, arguments: &[u8]) -> Result<(), Error> {
     let name = decode_text(arguments, MAX_APP_NAME).map_err(|error| Error::invalid_encoding(error.to_string()))?;
-    let Program::App(app) = launcher.prepare(&name)?.program else {
+    let Program::App { app, .. } = launcher.prepare(&name)?.program else {
         return Err(Error::invalid_argument("metadata is only for registered applications".into()));
     };
     let metadata = AppMetadataResponse { status: LAUNCHER_STATUS_OK, app_id: app.app_id, display_name: app.display_name };

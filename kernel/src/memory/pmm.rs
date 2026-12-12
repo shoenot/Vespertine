@@ -123,6 +123,9 @@ impl Allocator {
     }
 
     pub fn alloc_order(&mut self, mut order: usize) -> Option<usize> {
+        if order > ORDER_MAX {
+            return None;
+        }
         let target_order = order;
         let block_addr = {
             loop {

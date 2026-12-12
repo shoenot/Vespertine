@@ -205,6 +205,19 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
         },
         14 => DirectoryOp::RenamePath { start: handle(b, 0)?, from_ptr: word(b, 8)?, from_len: word(b, 16)?, to_ptr: word(b, 24)?, to_len: word(b, 32)? },
         15 => DirectoryOp::ViewPath { buffer_ptr: word(b, 0)?, buffer_len: word(b, 8)? },
+        16 => DirectoryOp::OpenAny {
+            start: handle(b, 0)?,
+            path_ptr: word(b, 8)?,
+            path_len: word(b, 16)?,
+            accept: match byte(b, 24)? {
+                bits if bits & !crate::ACCEPT_ANY == 0 && bits != 0 => bits,
+                _ => return Err(BAD),
+            },
+            rights: rights(b, 25)?,
+            optional: rights(b, 26)?,
+            directory_rights: rights(b, 27)?,
+            directory_descendants: rights(b, 28)?,
+        },
         _ => return Err(BAD),
     })
 }

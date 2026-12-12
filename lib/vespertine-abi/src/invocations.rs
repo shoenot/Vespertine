@@ -45,6 +45,7 @@ impl Invocation {
                 | DirectoryOp::OpenTyped { .. } 
                 | DirectoryOp::OpenDirectory { .. } 
                 | DirectoryOp::OpenBeneath { .. }
+                | DirectoryOp::OpenAny { .. }
                 | DirectoryOp::ViewPath { .. }) => AccessRights::TRAVERSE,
             Invocation::File(FileOp::Read { .. }) => AccessRights::READ,
             Invocation::File(FileOp::Write { .. }) => AccessRights::WRITE,

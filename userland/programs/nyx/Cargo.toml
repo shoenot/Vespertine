@@ -1,6 +1,6 @@
 [package]
 name = "nyx"
-version = "0.1.0"
+version = "0.1.5"
 edition = "2024"
 
 [[bin]]
@@ -16,4 +16,4 @@ vstd = { workspace = true }
 vapp = { workspace = true }
 vcli = { workspace = true }
 vconfig = { workspace = true }
-vpackage = { workspace = true }
+libnyx = { workspace = true }

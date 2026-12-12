@@ -166,7 +166,7 @@ impl ProcessNamespace {
         let start = DirectoryLocation::checked(cwd)?;
         let namespace = namespace.checked(root.rights, root.descendant_rights);
         let opened = namespace
-            .open(Start::Cwd(&start), Path::new(".")?, OpenRequest { expected: Some(ObjectType::Directory), authority: start.held })
+            .open(Start::Cwd(&start), Path::new(".")?, OpenRequest::exact(Some(ObjectType::Directory), start.held))
             .await?;
         opened.directory()?;
         Ok(())
@@ -252,17 +252,35 @@ impl KernelObject for ProcessNamespace {
                 return Ok(0);
             },
             Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights }) => {
-                (start, path_ptr, path_len, OpenRequest { expected: None, authority: Authority::new(rights, NONE) })
+                (start, path_ptr, path_len, OpenRequest::exact(None, Authority::new(rights, NONE)))
             },
             Invocation::Directory(DirectoryOp::OpenTyped { start, path_ptr, path_len, rights, expected }) => {
-                (start, path_ptr, path_len, OpenRequest { expected: Some(expected), authority: Authority::new(rights, NONE) })
+                (start, path_ptr, path_len, OpenRequest::exact(Some(expected), Authority::new(rights, NONE)))
             },
             Invocation::Directory(DirectoryOp::OpenDirectory { start, path_ptr, path_len, rights, descendant_rights }) => (
                 start,
                 path_ptr,
                 path_len,
-                OpenRequest { expected: Some(ObjectType::Directory), authority: Authority::new(rights, descendant_rights) },
+                OpenRequest::exact(Some(ObjectType::Directory), Authority::new(rights, descendant_rights)),
             ),
+            Invocation::Directory(DirectoryOp::OpenAny {
+                start,
+                path_ptr,
+                path_len,
+                accept,
+                rights,
+                optional,
+                directory_rights,
+                directory_descendants,
+            }) => {
+                let request = OpenRequest {
+                    accept,
+                    object: Authority::new(rights, NONE),
+                    optional,
+                    directory: Authority::new(directory_rights, directory_descendants),
+                };
+                (start, path_ptr, path_len, request)
+            },
             _ => return Err(InvocationError::UnsupportedOperation),
         };
         let raw = copy_path(ptr, len, ctx)?;
@@ -342,7 +360,7 @@ impl KernelObject for DirectoryLocation {
                 let opened = cap
                     .open_beneath(
                         RelativePath::new(&path)?,
-                        OpenRequest { expected: None, authority: Authority::new(requested, descendant_rights) },
+                        OpenRequest::exact(None, Authority::new(requested, descendant_rights)),
                     )
                     .await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
@@ -352,7 +370,7 @@ impl KernelObject for DirectoryLocation {
                 validate_child_name(&name.name)?;
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
                 let opened = cap
-                    .open_beneath(RelativePath::new(&name.name)?, OpenRequest { expected: None, authority: Authority::new(NONE, NONE) })
+                    .open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE)))
                     .await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
             },

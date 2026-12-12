@@ -1,6 +1,7 @@
 [application]
 name = "details"
 id = "core.vespertine.details"
+version = "0.1.1"
 
 [entrypoints.main]
 binary = "details"

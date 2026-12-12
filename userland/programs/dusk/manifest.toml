@@ -1,6 +1,7 @@
 [application]
 name = "dusk"
-id = "os.vespertine.dusk"
+id = "core.vespertine.dusk"
+version = "0.1.2"
 
 [entrypoints.main]
 binary = "dusk"

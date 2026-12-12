@@ -3,6 +3,8 @@
 
 mod command;
 mod trust;
+mod fs;
+mod package;
 
 extern crate alloc;
 use vespertine_abi::packet::KIND_ERROR;
@@ -13,7 +15,7 @@ use vstd::packet::{
 };
 use vstd::prelude::*;
 
-const HELP: &str = "usage: nyx installed | info <app> | count | trust-unsafe";
+const HELP: &str = "usage: nyx install <pkg>... | remove <pkg>... | upgrade | installed | info <app> | count | trust-unsafe";
 
 #[vapp::main]
 fn main() {
@@ -35,10 +37,15 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     };
 
     match command.as_str() {
-        "i" | "installed" => command::installed(out, args),
-        "I" | "info" => command::info(out, args),
-        "c" | "count" => command::count(out, args),
-        "trust-unsafe" => trust::trust_unsafe(out, args),
+        "in" | "install" => package::install(out, args),
+        "rm" | "remove" => package::remove(out, args),
+        "up" | "upgrade" => package::upgrade(out, args),
+        "i" | "installed" => package::installed(out, args),
+        "all" => {
+            package::everything(out, args)?;
+            trust::trust_unsafe(out, args)
+        },
+        "trust-unsafe" | "tu" => trust::trust_unsafe(out, args),
         "help" | "--help" | "-h" => out.emit_text(HELP),
         _ => Err(Error::invalid_argument(HELP.into())),
     }

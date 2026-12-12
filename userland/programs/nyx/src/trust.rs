@@ -4,7 +4,7 @@ use vcli::args::{
 };
 use vconfig::ConfigError;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vpackage::policy::{
+use libnyx::policy::{
     POLICY_APPS,
     unsafe_policy,
 };

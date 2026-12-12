@@ -1,6 +1,7 @@
 [application]
 name = "gloam"
-id = "os.vespertine.gloam"
+id = "core.vespertine.gloam"
+version = "0.1.2"
 
 [entrypoints.main]
 binary = "gloam"

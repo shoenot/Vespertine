@@ -8,7 +8,7 @@ use core::mem::ManuallyDrop;
 
 use vconfig::manifest::{parse_manifest, validate_component};
 use vconfig::policy::parse_policy;
-use vespertine_abi::tag::*;
+use vespertine_abi::{STAT_DEVICE_EXT2, tag::*};
 use vespertine_abi::{AccessRights as R, CapabilityID};
 use vstd::exec::Namespace;
 use vstd::fs::{EntryKind, open_directory_from, resolve_from};
@@ -62,14 +62,14 @@ pub struct Designation {
 }
 
 pub enum Program {
-    App(ResolvedApplication),
+    App { app: ResolvedApplication, image: Option<Owned> },
     File { name: String, image: Owned },
 }
 
 impl Program {
     pub fn label(&self) -> &str {
         match self {
-            Self::App(app) => &app.app_id,
+            Self::App { app, .. } => &app.app_id,
             Self::File { name, .. } => name,
         }
     }
@@ -83,6 +83,29 @@ pub struct Prepared {
 impl Launcher {
     pub fn prepare(&self, name: &str) -> Result<Prepared, Error> {
         let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name)?;
+        self.prepare_app(app, None)
+    }
+
+    pub fn prepare_file(&self, name: &str, image: Owned) -> Result<Prepared, Error> {
+        validate_component(name, "program name").map_err(config_error)?;
+        if let Some(app) = self.owning_app(name, &image)? {
+            return self.prepare_app(app, Some(image));
+        }
+
+        let policy = match self.read(UNBUNDLED_POLICY) {
+            Err(error) if error.kind == ErrorKind::NotFound => {
+                return Err(Error::access_denied("no launch policy for programs outside a bundle".into()));
+            },
+            text => parse_policy(&text?, UNBUNDLED_POLICY).map_err(config_error)?,
+        };
+        if policy.app != "unbundled" {
+            return Err(Error::invalid_argument(format!("{UNBUNDLED_POLICY} must say app = \"unbundled\"")));
+        }
+        let plan = plan::plan_grants(&policy.grants, &policy.grants)?;
+        Ok(Prepared { plan, program: Program::File { name: name.into(), image } })
+    }
+
+    fn prepare_app(&self, app: ResolvedApplication, image: Option<Owned>) -> Result<Prepared, Error> {
         validate_component(&app.binary, "application binary").map_err(config_error)?;
 
         let manifest_path = format!("{}/manifest.toml", app.bundle);
@@ -99,32 +122,42 @@ impl Launcher {
             text => parse_policy(&text?, &policy_path).map_err(config_error)?,
         };
 
-        Ok(Prepared { plan: plan::plan(&manifest, &policy)?, program: Program::App(app) })
+        Ok(Prepared { plan: plan::plan(&manifest, &policy)?, program: Program::App { app, image } })
     }
 
-    pub fn prepare_file(&self, name: &str, image: Owned) -> Result<Prepared, Error> {
-        validate_component(name, "program name").map_err(config_error)?;
-        let policy = match self.read(UNBUNDLED_POLICY) {
-            Err(error) if error.kind == ErrorKind::NotFound => {
-                return Err(Error::access_denied("no launch policy for programs outside a bundle".into()));
-            },
-            text => parse_policy(&text?, UNBUNDLED_POLICY).map_err(config_error)?,
+    fn owning_app(&self, name: &str, image: &Owned) -> Result<Option<ResolvedApplication>, Error> {
+        let app = match VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name) {
+            Ok(app) => app,
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
-        if policy.app != "unbundled" {
-            return Err(Error::invalid_argument(format!("{UNBUNDLED_POLICY} must say app = \"unbundled\"")));
-        }
-        let plan = plan::plan_grants(&policy.grants, &policy.grants)?;
-        Ok(Prepared { plan, program: Program::File { name: name.into(), image } })
+        validate_component(&app.binary, "application binary").map_err(config_error)?;
+
+        let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
+        let bundled = match resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ) {
+            Ok(handle) => Owned::new(handle),
+            Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let ours = ManuallyDrop::new(File::from_handle(bundled.id())).stat()?;
+        let theirs = ManuallyDrop::new(File::from_handle(image.id())).stat()?;
+        let same = ours.device == STAT_DEVICE_EXT2 && theirs.device == ours.device && theirs.inode == ours.inode;
+        Ok(same.then_some(app))
     }
 
     pub fn realize(&self, prepared: Prepared, inputs: Inputs) -> Result<ChildSpec, Error> {
         let Prepared { program, plan } = prepared;
         let label = String::from(program.label());
         let (name, image) = match program {
-            Program::App(app) => {
-                let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
-                let image = resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?;
-                (app.binary, Owned::new(image))
+            Program::App { app, image } => {
+                let image = match image {
+                    Some(image) => image,
+                    None => {
+                        let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
+                        Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?)
+                    },
+                };
+                (app.binary, image)
             },
             Program::File { name, image } => (name, image),
         };
@@ -144,7 +177,7 @@ impl Launcher {
                         slots.push(Slot { tag, handle: self.system_capability(tag, rights)?, rights, descendant_rights: R::new() });
                     }
                 },
-                PlannedBind::Tree { path, rights } => {
+                PlannedBind::Tree { path, at, rights } if path == at => {
                     bindings.push(Binding { at: AbsPath::new(path)?, source: boot::export_tree(&self.view, path, *rights)? });
                     trees.push((path.clone(), *rights));
                 },
@@ -171,7 +204,7 @@ impl Launcher {
                 PlannedBind::Service(name) => {
                     bindings.push(boot::service_binding(&self.view, name)?);
                 },
-                PlannedBind::Device { .. } => {},
+                PlannedBind::Tree { .. } | PlannedBind::Device { .. } => {},
             }
         }
 
@@ -192,14 +225,19 @@ impl Launcher {
         }
 
         for bind in &plan.binds {
-            let PlannedBind::Device { name, at, rights } = bind else { continue };
-            if let Some(clash) = bindings.iter().find(|binding| within(at, binding.at.as_str()) || within(binding.at.as_str(), at)) {
-                return Err(Error::invalid_argument(format!(
-                    "device '{name}' at {at} overlaps the binding at {}",
-                    clash.at.as_str()
-                )));
+            let binding = match bind {
+                PlannedBind::Device { name, at, rights } => boot::device_binding(&self.view, name, at, *rights)?,
+                PlannedBind::Tree { path, at, rights } if path != at => {
+                    trees.push((at.clone(), *rights));
+                    Binding { at: AbsPath::new(at)?, source: boot::export_tree(&self.view, path, *rights)? }
+                },
+                _ => continue,
+            };
+            let at = binding.at.as_str();
+            if let Some(clash) = bindings.iter().find(|b| within(at, b.at.as_str()) || within(b.at.as_str(), at)) {
+                return Err(Error::invalid_argument(format!("the binding at {at} overlaps the one at {}", clash.at.as_str())));
             }
-            bindings.push(boot::device_binding(&self.view, name, at, *rights)?);
+            bindings.push(binding);
         }
 
         let view = match plan.root {

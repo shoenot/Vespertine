@@ -1,6 +1,7 @@
 [application]
 name = "dt"
 id = "core.vespertine.dt"
+version = "0.1.1"
 
 [entrypoints.main]
 binary = "dt"

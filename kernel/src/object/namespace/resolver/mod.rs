@@ -8,8 +8,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::{
-    AccessRights as R,
-    ObjectType,
+    ACCEPT_DIRECTORY, AccessRights as R, ObjectType
 };
 
 use crate::object::help::RightsWrapper;
@@ -379,7 +378,7 @@ pub(crate) mod tests;
 fn component_present(part: &&str) -> bool { !part.is_empty() }
 
 fn directory_request(here: R, below: R) -> OpenRequest {
-    OpenRequest { expected: Some(ObjectType::Directory), authority: Authority::new(here, below) }
+    OpenRequest::exact(Some(ObjectType::Directory), Authority::new(here, below))
 }
 
 struct Cursor {
@@ -442,10 +441,10 @@ impl Cursor {
 
     async fn walk(mut self, attempt: &mut ReadAttempt, path: Path<'_>, mut request: OpenRequest) -> Result<Opened> {
         if path.0.ends_with('/') {
-            if request.expected.is_some_and(|kind| kind != ObjectType::Directory) {
+            request.accept &= ACCEPT_DIRECTORY;
+            if request.accept == 0 {
                 return Err(Error::TypeMismatch);
             }
-            request.expected = Some(ObjectType::Directory);
         }
         let mut parts = path.0.split('/').filter(component_present as fn(&&str) -> bool).peekable();
         while let Some(part) = parts.next() {

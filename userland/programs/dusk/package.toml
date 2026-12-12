@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.dusk"
+name = "dusk"
+version = "0.1.2"
+
+[bundle]

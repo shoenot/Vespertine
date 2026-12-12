@@ -1,4 +1,4 @@
-app = "os.vespertine.gloam"
+app = "core.vespertine.gloam"
 
 [entrypoints.main]
 binary = "gloam"

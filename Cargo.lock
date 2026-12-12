@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "details"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "dt"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "dusk"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "gloam"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -212,6 +212,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "libnyx"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "sha2",
+ "toml",
+ "vespertine-config",
+]
+
+[[package]]
 name = "libvespertine"
 version = "0.1.0"
 dependencies = [
@@ -236,7 +246,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "ns"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -257,13 +267,13 @@ dependencies = [
 
 [[package]]
 name = "nyx"
-version = "0.1.0"
+version = "0.1.5"
 dependencies = [
+ "libnyx",
  "vespertine-abi",
  "vespertine-app",
  "vespertine-cli",
  "vespertine-config",
- "vespertine-package",
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
@@ -363,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "select"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -437,7 +447,7 @@ checksum = "8ee5873ec9cce0195efcb7a4e9507a04cd49aec9c83d0389df45b1ef7ba2e649"
 
 [[package]]
 name = "stream"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -471,7 +481,7 @@ dependencies = [
 
 [[package]]
 name = "sys"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -483,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "table"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "vespertine-abi",
  "vespertine-app",
@@ -610,16 +620,6 @@ dependencies = [
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
-]
-
-[[package]]
-name = "vespertine-package"
-version = "0.1.0"
-dependencies = [
- "serde",
- "sha2",
- "toml",
- "vespertine-config",
 ]
 
 [[package]]

@@ -23,6 +23,9 @@ impl PageProvider for KernelPageProvider {
             // large allocations go directly to the buddy
             let pages = (size + 4095) / 4096;
             let order = pages.next_power_of_two().trailing_zeros() as usize;
+            if order > 11 {
+                crate::klogln!(Error, "Heap", "kernel heap request of {size} bytes (order {order})");
+            }
             if let Some(phys) = ALLOCATOR.alloc_order(order) {
                 return (phys + *DIRECT_MAP_OFFSET) as *mut u8;
             }

@@ -8,11 +8,7 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    DirEntryType,
-    FileStat,
-    ObjectType,
-    UserID,
+    ACCEPT_ANY, AccessRights, DirEntryType, FileStat, ObjectType, UserID, accept_bit
 };
 
 use crate::object::invoke::InvocationError;
@@ -67,19 +63,36 @@ impl Rights {
 
 #[derive(Clone, Copy, Debug)]
 pub struct OpenRequest {
-    pub expected: Option<ObjectType>,
-    pub authority: Rights,
+    /// ACCEPT_* bits, or types this open may return
+    pub accept: u8,
+    /// rights for anything that isn't a dir
+    pub object: Rights,
+    pub optional: AccessRights,
+    pub directory: Rights,
 }
 
 impl OpenRequest {
+    pub const fn exact(expected: Option<ObjectType>, authority: Rights) -> Self {
+        let accept = match expected {
+            Some(kind) => accept_bit(kind),
+            None => ACCEPT_ANY,
+        };
+        Self { accept, object: authority, optional: AccessRights::new(), directory: authority }
+    }
+
     pub fn authorize(self, kind: ObjectType, available: Rights) -> InvocationResult<Rights> {
-        if self.expected.is_some_and(|wanted| wanted != kind) {
+        if self.accept & accept_bit(kind) == 0 {
             return Err(InvocationError::TypeMismatch);
         }
-        if kind != ObjectType::Directory && !self.authority.below.is_empty() {
+        let (wanted, optional) = match kind {
+            ObjectType::Directory => (self.directory, AccessRights::new()),
+            _ => (self.object, self.optional),
+        };
+        if kind != ObjectType::Directory && !wanted.below.is_empty() {
             return Err(InvocationError::TypeMismatch);
         }
-        available.require(self.authority)
+        let granted = available.require(wanted)?;
+        Ok(Rights::new(granted.here | (available.here & optional), granted.below))
     }
 }
 

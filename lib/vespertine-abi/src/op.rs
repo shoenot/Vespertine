@@ -100,6 +100,17 @@ pub enum DirectoryOp {
     EditPath { start: HandleID, path_ptr: usize, path_len: usize, edit: PathEdit },
     RenamePath { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
     ViewPath { buffer_ptr: usize, buffer_len: usize },
+    /// directory rights for dirs, rights + available optional otherwise
+    OpenAny {
+        start: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        accept: u8,
+        rights: AccessRights,
+        optional: AccessRights,
+        directory_rights: AccessRights,
+        directory_descendants: AccessRights,
+    },
 }
 
 #[repr(u8)]
@@ -170,7 +181,7 @@ pub enum FileOp {
     },
     SetAppend {
         enabled: u8,
-    }
+    },
 }
 
 #[repr(C)]

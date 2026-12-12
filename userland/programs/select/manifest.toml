@@ -1,6 +1,7 @@
 [application]
 name = "select"
 id = "core.vespertine.select"
+version = "0.1.1"
 
 [entrypoints.main]
 binary = "select"

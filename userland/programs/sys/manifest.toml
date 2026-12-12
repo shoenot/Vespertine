@@ -1,6 +1,7 @@
 [application]
 name = "sys"
 id = "core.vespertine.sys"
+version = "0.1.1"
 
 [entrypoints.main]
 binary = "sys"

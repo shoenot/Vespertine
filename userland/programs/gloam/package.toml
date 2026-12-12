@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.gloam"
+name = "gloam"
+version = "0.1.2"
+
+[bundle]

@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.select"
+name = "select"
+version = "0.1.1"
+
+[bundle]

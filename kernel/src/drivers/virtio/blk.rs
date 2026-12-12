@@ -558,6 +558,9 @@ impl VirtioBlockDevice {
                         write_volatile(addr_of_mut!((*cfg).queue_select), i as u16);
                         write_volatile(addr_of_mut!((*cfg).queue_msix_vector), i as u16);
                         write_volatile(addr_of_mut!((*cfg).queue_enable), 1);
+                        write_volatile(addr_of_mut!((*cfg).queue_msix_vector), i as u16);
+                        write_volatile(addr_of_mut!((*cfg).queue_enable), 1);
+                        (*vq_state_mut).has_interrupts.store(true, Ordering::Release);
                     }
                 },
                 Err(_) => {
@@ -647,11 +650,6 @@ impl VirtioBlockDevice {
             write_volatile(vq.available.ring.add(slot), head);
             let request = BlockRequest::new(head, status_desc, header, data);
             store_request(&vq, &request);
-
-            let used_event = vq.available._used_event;
-            if !used_event.is_null() {
-                write_volatile(used_event, vq.last_seen_used);
-            }
 
             let doorbell_offset = vq.queue_notify_off as usize * drv.notify_off_multiplier as usize;
             let doorbell = (drv.notify_base as usize + doorbell_offset) as *mut u16;
@@ -791,6 +789,10 @@ pub extern "C" fn virtio_blk_worker_thread(arg: usize) -> ! {
 
                 let recheck = {
                     let vq = (*vq_state).vq.lock();
+                    if !vq.available._used_event.is_null() {
+                        write_volatile(vq.available._used_event, last_seen);
+                    }
+                    fence(Ordering::SeqCst);
                     read_volatile(vq.used.idx) != last_seen
                 };
 

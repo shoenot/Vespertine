@@ -1,0 +1,18 @@
+app = "core.vespertine.dusk"
+
+[[bind]]
+system = true
+rights = ["traverse", "list", "read", "execute"]
+
+[[bind]]
+account = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
+
+[[accept]]
+capability = "term-connect"
+
+[[accept]]
+capability = "term-control"
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

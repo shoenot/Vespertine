@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.vtest"
+name = "vtest"
+version = "0.1.0"
+
+[bundle]

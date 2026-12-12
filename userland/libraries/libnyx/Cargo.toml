@@ -1,5 +1,5 @@
 [package]
-name = "vespertine-package"
+name = "libnyx"
 version = "0.1.0"
 edition = "2024"
 
@@ -9,6 +9,7 @@ bench = false
 
 [features]
 hash = ["dep:sha2"]
+std = ["hash"]
 
 [dependencies]
 vconfig = { workspace = true }

@@ -1,4 +1,4 @@
-app = "os.vespertine.dusk"
+app = "ports.busybox.hush"
 
 [[bind]]
 system = true
@@ -8,11 +8,20 @@ rights = ["traverse", "list", "read", "execute"]
 account = true
 rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
 
-[[accept]]
-capability = "term-connect"
+[[bind]]
+capability = "spawn"
+
+[[bind]]
+device = "Null"
+at = "/dev/null"
+rights = ["read", "write"]
 
 [[accept]]
 capability = "term-control"
+optional = true
+
+[arguments]
+rights = ["read"]
 
 [cwd]
 rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

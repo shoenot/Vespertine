@@ -36,7 +36,7 @@ pub enum PlannedBind {
     Service(String),
     Capability(&'static CapSpec),
     Device { name: String, at: String, rights: R },
-    Tree { path: String, rights: R },
+    Tree { path: String, at: String, rights: R },
     Home { rights: R },
     System { rights: R },
     Account { rights: R },
@@ -52,13 +52,9 @@ pub struct PlannedAccept {
 pub struct LaunchPlan {
     pub binds: Vec<PlannedBind>,
     pub accepts: Vec<PlannedAccept>,
-    /// ceiling on the caller's delegated working directory, empty means no delegation
     pub cwd: R,
-    /// Some(ceiling): run in the caller's namespace, limited to ceiling
     pub root: Option<R>,
-    /// ceiling on paths designated by the caller's arguments, empty means none are accepted
     pub arguments: R,
-    /// ceiling on what the user grants explicitly with `run`, empty means none are accepted
     pub run: R,
 }
 
@@ -78,15 +74,13 @@ pub fn plan(manifest: &AppManifest, policy: &AppPolicy) -> Result<LaunchPlan, Er
 }
 
 pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error> {
-    let mut keys = Vec::with_capacity(wants.binds.len());
+    // a tree or device may be placed at several paths, but never twice at the same one
+    let mut placed: Vec<(BindKey, String)> = Vec::with_capacity(wants.binds.len());
     let mut binds = Vec::with_capacity(wants.binds.len());
     for want in &wants.binds {
         let key = want.key().map_err(config_error)?;
-        if keys.contains(&key) {
-            return Err(Error::invalid_argument(format!("duplicate binding {key:?}")));
-        }
         let allow = allowed_bind(&allows.binds, &key)?;
-        binds.push(match &key {
+        let bind = match &key {
             BindKey::Service(name) => {
                 validate_component(name, "service name").map_err(config_error)?;
                 PlannedBind::Service(name.clone())
@@ -94,19 +88,36 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
             BindKey::Capability(name) => PlannedBind::Capability(spec(name, Supplier::Dawn)?),
             BindKey::Device(name) => {
                 validate_component(name, "device name").map_err(config_error)?;
-                // the manifest places it; the policy only approves the device and its rights
                 let at = match &want.at {
                     Some(path) => absolute(path, "device path")?,
                     None => format!("/Devices/{name}"),
                 };
                 PlannedBind::Device { name: name.clone(), at, rights: device_rights(want, allow)? }
             },
-            BindKey::Tree(path) => PlannedBind::Tree { path: absolute(path, "tree path")?, rights: tree_rights(want, allow)? },
+            BindKey::Tree(path) => {
+                let path = absolute(path, "tree path")?;
+                let at = match &want.at {
+                    Some(at) => absolute(at, "tree placement")?,
+                    None => path.clone(),
+                };
+                PlannedBind::Tree { path, at, rights: tree_rights(want, allow)? }
+            },
             BindKey::Home => PlannedBind::Home { rights: tree_rights(want, allow)? },
             BindKey::System => PlannedBind::System { rights: tree_rights(want, allow)? },
             BindKey::Account => PlannedBind::Account { rights: tree_rights(want, allow)? },
-        });
-        keys.push(key);
+        };
+        let at = match &bind {
+            PlannedBind::Tree { at, .. } | PlannedBind::Device { at, .. } => at.clone(),
+            _ => String::new(),
+        };
+        if placed.iter().any(|(k, a)| *k == key && *a == at) {
+            return match at.is_empty() {
+                true => Err(Error::invalid_argument(format!("duplicate binding {key:?}"))),
+                false => Err(Error::invalid_argument(format!("duplicate binding {key:?} at {at}"))),
+            };
+        }
+        placed.push((key, at));
+        binds.push(bind);
     }
 
     let mut accepts: Vec<PlannedAccept> = Vec::with_capacity(wants.accepts.len());
@@ -120,12 +131,16 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
         accepts.push(PlannedAccept { spec: spec(&want.capability, Supplier::Caller)?, optional: want.optional });
     }
 
-    // bindings can't nest, so overlapping kinds would reach the kernel as a bare InvalidArgument
+    // bindings can't nest
     let has = |test: fn(&PlannedBind) -> bool| binds.iter().any(test);
     if has(|bind| matches!(bind, PlannedBind::System { .. }))
-        && has(|bind| matches!(bind, PlannedBind::Tree { .. } | PlannedBind::Home { .. } | PlannedBind::Service(_)))
+        && has(|bind| match bind {
+            PlannedBind::Tree { path, at, .. } => path == at,
+            PlannedBind::Home { .. } | PlannedBind::Service(_) => true,
+            _ => false,
+        })
     {
-        return Err(Error::invalid_argument("a system bind already covers trees, home and services".into()));
+        return Err(Error::invalid_argument("a system bind already covers trees at their own path, home and services".into()));
     }
     if has(|bind| matches!(bind, PlannedBind::Account { .. })) && has(|bind| matches!(bind, PlannedBind::Home { .. })) {
         return Err(Error::invalid_argument("an account bind already covers home".into()));
