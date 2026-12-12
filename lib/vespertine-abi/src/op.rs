@@ -131,6 +131,10 @@ pub enum PathEdit {
     RemoveDirectory,
 }
 
+// ext2 
+pub const TIME_NOW: i64 = (1 << 30) - 1;
+pub const TIME_OMIT: i64 = (1 << 30) - 2;
+
 #[repr(C)]
 #[derive(Debug)]
 pub enum FileOp {
@@ -193,6 +197,12 @@ pub enum FileOp {
     FilesystemStat {
         stat_ptr: usize,
     },
+    SetTimes {
+        accessed_time_s: i64,
+        accessed_time_ns: i64,
+        modified_time_s: i64,
+        modified_time_ns: i64,
+    }
 }
 
 #[repr(C)]

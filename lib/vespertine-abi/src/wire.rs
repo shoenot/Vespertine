@@ -286,6 +286,12 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
         11 => FileOp::ChangeOwner { new: userid(b, 0)? },
         12 => FileOp::SetAppend { enabled: byte(b, 0)? },
         13 => FileOp::FilesystemStat { stat_ptr: word(b, 0)? },
+        14 => FileOp::SetTimes { 
+            accessed_time_s: i64::from_le_bytes(read(b, 0)?), 
+            accessed_time_ns: i64::from_le_bytes(read(b, 8)?), 
+            modified_time_s: i64::from_le_bytes(read(b, 16)?), 
+            modified_time_ns: i64::from_le_bytes(read(b, 24)?),
+        },
         _ => return Err(BAD),
     })
 }

@@ -28,12 +28,7 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::{
-    FileMetadataChange,
-    InvocationResult,
-    KObj,
-    KernelFile,
-    KernelObject,
-    local,
+    FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, TimeSet, local
 };
 use crate::process::{
     Process,
@@ -229,6 +224,13 @@ impl KernelObject for FileDescription {
                 let stat = self.inner.fs_stats().await?;
                 unsafe { ctx.write_buffer(*stat_ptr, &encode_fs_stat(&stat))? };
                 Ok(0)
+            },
+            Invocation::File(FileOp::SetTimes { accessed_time_s, accessed_time_ns, modified_time_s, modified_time_ns }) => {
+                let change = FileMetadataChange::Times {
+                    accessed: TimeSet::from_wire(*accessed_time_s, *accessed_time_ns)?,
+                    modified: TimeSet::from_wire(*modified_time_s, *modified_time_ns)?,
+                };
+                self.change_metadata(change, rights).await
             },
             _ => self.inner.invoke(invocation, rights, ctx).await,
         }

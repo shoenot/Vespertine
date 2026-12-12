@@ -62,6 +62,7 @@ impl Invocation {
             Invocation::File(FileOp::ChangeOwner { .. }) => AccessRights::MUTATE,
             Invocation::File(FileOp::SetAppend { .. }) => AccessRights::WRITE,
             Invocation::File(FileOp::FilesystemStat { .. }) => AccessRights::new(),
+            Invocation::File(FileOp::SetTimes { .. }) => AccessRights::MUTATE,
             Invocation::Vmo(VmoOp::GetPage { .. }) => AccessRights::READ,
             Invocation::Vmo(VmoOp::Resize { .. }) => AccessRights::MUTATE,
             Invocation::Vmo(VmoOp::Clone { .. }) => AccessRights::CREATE,

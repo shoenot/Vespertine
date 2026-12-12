@@ -4,7 +4,7 @@ use core::num::NonZeroUsize;
 use vespertine_abi::FsStats;
 
 use super::*;
-use crate::storage::fs::backing::{
+use crate::{object::FileMetadataChange, storage::fs::backing::{
     AncestryClock,
     BackingDirectory,
     BackingOpened,
@@ -19,7 +19,7 @@ use crate::storage::fs::backing::{
     Page,
     RemoveKind,
     Rights,
-};
+}};
 
 #[derive(Debug)]
 pub(in crate::storage::fs::ext2) struct Ext2BackingDir {
@@ -35,6 +35,21 @@ impl Ext2BackingDir {
     fn available(&self, parent: Rights) -> InvocationResult<Rights> {
         self.dir.check_live()?;
         Ok(parent)
+    }
+
+    async fn change_metadata(&self, held: Rights, change: FileMetadataChange) -> InvocationResult<()> {
+        let _guard = self.dir.fs.namespace_lock.lock().await;
+        self.available(held)?.here.err_if_no(AccessRights::MUTATE)?;
+        let FileMetadataChange::Times { accessed, modified } = change else {
+            return Err(InvocationError::UnsupportedOperation);
+        };
+        let mut inode = *self.dir.inode_data.read();
+        if !inode.apply_times(accessed, modified, get_realtime().0 as u32)? {
+            return Ok(());
+        }
+        self.dir.fs.write_inode(self.dir.inode_num, &inode).await?;
+        *self.dir.inode_data.write() = inode;
+        Ok(())
     }
 }
 

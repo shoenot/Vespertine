@@ -1,5 +1,7 @@
 use core::fmt::Debug;
 
+use crate::object::{TimeSet, invoke::InvocationError};
+
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct DiskBlockPointers {
@@ -120,4 +122,21 @@ pub struct DiskDirHeader {
     pub record_length: u16,
     pub name_length: u8,
     pub file_type: u8,
+}
+
+impl DiskInode {
+    pub fn apply_times(&mut self, accessed: TimeSet, modified: TimeSet, now: u32) -> Result<bool, InvocationError> {
+        if matches!((accessed, modified), (TimeSet::Omit, TimeSet::Omit)) {
+            return Ok(false);
+        }
+        let resolve = |time, old| match time {
+            TimeSet::Omit => Ok(old),
+            TimeSet::Now => Ok(now),
+            TimeSet::At(sec, _) => u32::try_from(sec).map_err(|_| InvocationError::InvalidArgument),
+        };
+        self.atime = resolve(accessed, self.atime)?;
+        self.mtime = resolve(modified, self.mtime)?;
+        self.ctime = now;
+        Ok(true)
+    }
 }

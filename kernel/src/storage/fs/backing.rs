@@ -13,8 +13,7 @@ use vespertine_abi::{
 
 use crate::object::invoke::InvocationError;
 use crate::object::{
-    InvocationResult,
-    KObj,
+    FileMetadataChange, InvocationResult, KObj
 };
 
 pub trait RootIssuer: Debug + Send + Sync {
@@ -188,4 +187,8 @@ pub trait BackingDirectory: Debug + Send + Sync {
     ) -> InvocationResult<()>;
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
+
+    async fn change_metadata(&self, _held: Rights, _change: FileMetadataChange) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
 }

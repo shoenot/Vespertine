@@ -28,6 +28,7 @@ use crate::memory::{
     PAGE_SIZE_4K,
     PageSize,
 };
+use crate::object::TimeSet;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_file_stat;
 use crate::object::invoke::{
@@ -409,10 +410,15 @@ impl Ext2File {
         }
 
         if linked && outcome.bytes != 0 {
-            let inode = *self.inode_data.read();
+            let now = get_realtime().0 as u32;
+            let inode = {
+                let mut inode = self.inode_data.write();
+                inode.mtime = now;
+                inode.ctime = now;
+                *inode
+            };
             outcome.inode_error = self.fs.write_inode(self.inode_num, &inode).await.err().map(InvocationError::from);
         }
-
         outcome
     }
 
@@ -680,6 +686,12 @@ impl KernelFile for Ext2File {
                     return Ok(());
                 }
                 inode.uid = new.0;
+            },
+            FileMetadataChange::Times { accessed, modified } => {
+                let now = get_realtime().0 as u32;
+                if !inode.apply_times(accessed, modified, now)? {
+                    return Ok(());
+                }
             },
         }
 

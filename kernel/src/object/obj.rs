@@ -10,7 +10,7 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, FsStats, Invocation, ObjectType, Signal, UserID,
+    AccessRights, FsStats, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID
 };
 
 use crate::executor::waiter::AsyncWaiter;
@@ -28,9 +28,28 @@ pub type KObj = Arc<dyn KernelObject>;
 pub type InvocationResult<T, E = InvocationError> = core::result::Result<T, E>;
 
 #[derive(Debug, Clone, Copy)]
+pub enum TimeSet{ 
+    Omit, 
+    Now, 
+    At(i64, i64), 
+}
+
+impl TimeSet {
+    pub fn from_wire(sec: i64, nsec: i64) -> InvocationResult<Self> {
+        match nsec {
+            TIME_NOW => Ok(Self::Now),
+            TIME_OMIT => Ok(Self::Omit),
+            0..1_000_000_000 => Ok(Self::At(sec, nsec)),
+            _ => Err(InvocationError::InvalidArgument),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 pub enum FileMetadataChange {
     Permissions(u16),
     Owner(UserID),
+    Times { accessed: TimeSet, modified: TimeSet },
 }
 
 #[async_trait]
@@ -38,6 +57,8 @@ pub trait KernelFile: KernelObject {
     async fn change_metadata(&self, change: FileMetadataChange) -> InvocationResult<()>;
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
+
+    async fn set_times(&self, atime_s: i64, atime_ns: i64, mtime_s: i64, mtime_ns: i64) -> InvocationResult<()> { Err(InvocationError::UnsupportedOperation) }
 }
 
 #[async_trait]

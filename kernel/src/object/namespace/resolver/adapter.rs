@@ -19,9 +19,7 @@ use crate::object::invoke::{
 };
 use crate::object::namespace::copy_path;
 use crate::object::{
-    HandleEntry,
-    InvocationResult,
-    KernelObject,
+    FileMetadataChange, HandleEntry, InvocationResult, KernelObject, TimeSet
 };
 use crate::process::current_process;
 use crate::storage::fs::backing::{
@@ -427,6 +425,15 @@ impl KernelObject for DirectoryLocation {
                 }
                 unsafe { ctx.write_buffer(buffer_ptr, bytes)? };
                 Ok(bytes.len())
+            },
+            Invocation::File(FileOp::SetTimes { accessed_time_s, accessed_time_ns, modified_time_s, modified_time_ns }) => {
+                let dir = backing.ok_or(InvocationError::UnsupportedOperation)?;
+                let change = FileMetadataChange::Times {
+                    accessed: TimeSet::from_wire(accessed_time_s, accessed_time_ns)?,
+                    modified: TimeSet::from_wire(modified_time_s, modified_time_ns)?,
+                };
+                dir.change_metadata(held, change).await?;
+                Ok(0)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
