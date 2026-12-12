@@ -1,7 +1,13 @@
 use alloc::format;
 use alloc::string::String;
-use vespertine_abi::{AccessRights as R, HandleID};
-use vespertine_abi::{SYSTEM_USER, SpawnCredentials, UserID};
+
+use vespertine_abi::{
+    AccessRights as R,
+    HandleID,
+    SYSTEM_USER,
+    SpawnCredentials,
+    UserID,
+};
 use vstd::auth::AuthClient;
 use vstd::exec::Namespace;
 use vstd::prelude::*;
@@ -32,12 +38,7 @@ pub struct Account {
 
 pub fn default_account(view: &Namespace) -> Result<Account, Error> {
     let info = AuthClient::connect_from(view.handle(), HandleID::NONE)?.default_user()?;
-    Ok(Account { 
-        identity: Identity(UserID(info.user.id)), 
-        name: info.user.name().into(),
-        root: info.user_root.clone(), 
-        home: info.home() 
-    })
+    Ok(Account { identity: Identity(UserID(info.user.id)), name: info.user.name().into(), root: info.user_root.clone(), home: info.home() })
 }
 
 pub fn export(volume: HandleID, view: &Namespace, path: &str, rights: R) -> Result<BindingSource, Error> {

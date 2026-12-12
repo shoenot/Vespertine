@@ -1,22 +1,23 @@
 use alloc::collections::BTreeMap;
-use alloc::string::{String, ToString};
+use alloc::format;
+use alloc::string::{
+    String,
+    ToString,
+};
+use alloc::vec::Vec;
 
 use serde::Serialize;
 use toml::value::Datetime;
 use vconfig::ConfigError;
-use vconfig::manifest::AppManifest;
-use alloc::format;
-use alloc::vec::Vec;
+use vconfig::manifest::{
+    AppManifest,
+    parse_manifest,
+};
 
-use vconfig::manifest::parse_manifest;
-
+use crate::Error;
 use crate::db::Db;
 use crate::error::text;
 use crate::fs::PackageFs;
-use crate::{
-    Error,
-};
-
 use crate::record::{
     PackageRecord,
     render,
@@ -68,20 +69,23 @@ struct Index<'a> {
 pub fn render_entry(bundle: &str, manifest: &AppManifest, record: &PackageRecord) -> Result<String, ConfigError> {
     let default_entrypoint = match manifest.entrypoints.contains_key("main") {
         true => "main",
-        false => manifest.entrypoints.keys().next().map(String::as_str).ok_or_else(|| {
-            ConfigError::invalid(alloc::format!("{} declares no entrypoints", manifest.application.id))
-        })?,
+        false => manifest
+            .entrypoints
+            .keys()
+            .next()
+            .map(String::as_str)
+            .ok_or_else(|| ConfigError::invalid(alloc::format!("{} declares no entrypoints", manifest.application.id)))?,
     };
     render(&Entry {
         version: 1,
         application: [Application { id: &manifest.application.id, bundle, default_entrypoint, aliases: commands(manifest) }],
         installation: Installation { installed_ts: record.install.installed_ts.clone(), updated_ts: record.install.updated_ts.clone() },
-    }).map_err(|e| ConfigError::invalid(e.to_string()))
+    })
+    .map_err(|e| ConfigError::invalid(e.to_string()))
 }
 
-pub fn render_index(ids: &[String]) -> Result<String, ConfigError> { 
-    render(&Index { version: 1, applications: ids }) 
-        .map_err(|e| ConfigError::invalid(e.to_string()))
+pub fn render_index(ids: &[String]) -> Result<String, ConfigError> {
+    render(&Index { version: 1, applications: ids }).map_err(|e| ConfigError::invalid(e.to_string()))
 }
 
 pub fn regenerate(fs: &impl PackageFs, db: &Db) -> crate::Result<()> {

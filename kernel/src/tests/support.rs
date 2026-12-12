@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use alloc::task::Wake;
+use alloc::vec::Vec;
 use core::sync::atomic::{
     AtomicUsize,
     Ordering,

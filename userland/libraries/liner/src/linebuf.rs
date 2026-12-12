@@ -150,7 +150,9 @@ impl LineState {
     }
 
     pub fn read_line(
-        &mut self, input: &impl Read<Error = Error>, mut redraw: impl FnMut(&[char], usize) -> Result<(), Error>,
+        &mut self,
+        input: &impl Read<Error = Error>,
+        mut redraw: impl FnMut(&[char], usize) -> Result<(), Error>,
     ) -> Result<Option<String>, Error> {
         let mut decoder = ByteDecoder::new();
         let mut byte = [0u8; 1];

@@ -4,11 +4,23 @@ use alloc::vec::Vec;
 use core::task::Poll;
 
 use vespertine_abi::packet::{
-    KIND_BYTES, KIND_ERROR, KIND_TYPE_DESCRIPTION, MAX_FRAME_BODY,
+    KIND_BYTES,
+    KIND_ERROR,
+    KIND_TYPE_DESCRIPTION,
+    MAX_FRAME_BODY,
 };
 
-use super::{Packet, PacketReader, format_packet_value, record::SchemaTable};
-use crate::{Error, IoError, Read};
+use super::record::SchemaTable;
+use super::{
+    Packet,
+    PacketReader,
+    format_packet_value,
+};
+use crate::{
+    Error,
+    IoError,
+    Read,
+};
 
 #[derive(Debug)]
 pub enum PipelineReadError<E> {
@@ -57,7 +69,9 @@ impl PipelineReader {
     }
 
     pub fn poll_item<R: Read>(
-        &mut self, source: &R, would_block: impl Fn(&R::Error) -> bool,
+        &mut self,
+        source: &R,
+        would_block: impl Fn(&R::Error) -> bool,
     ) -> Result<Poll<Option<Packet>>, PipelineReadError<R::Error>>
     where
         R::Error: From<Error> + From<IoError>,
@@ -98,13 +112,10 @@ impl PipelineReader {
     }
 
     fn prefetch_charge(packet: &Packet) -> usize {
-        core::mem::size_of::<Packet>() + packet.payload.capacity()
-            + packet.display.as_ref().map_or(0, String::capacity)
+        core::mem::size_of::<Packet>() + packet.payload.capacity() + packet.display.as_ref().map_or(0, String::capacity)
     }
 
-    pub fn pending_bytes(&self) -> usize {
-        self.pending.len() - self.offset
-    }
+    pub fn pending_bytes(&self) -> usize { self.pending.len() - self.offset }
 
     /// read available projected bytes, blocking until some bytes/eof/error
     pub fn read_bytes<R: Read>(&mut self, source: &R, dst: &mut [u8]) -> Result<usize, PipelineReadError<R::Error>>
@@ -132,7 +143,9 @@ impl PipelineReader {
     /// prepare bytes without consuming them
     /// Ready(false) is clean eof
     pub fn poll_bytes<R: Read>(
-        &mut self, source: &R, would_block: impl Fn(&R::Error) -> bool,
+        &mut self,
+        source: &R,
+        would_block: impl Fn(&R::Error) -> bool,
     ) -> Result<Poll<bool>, PipelineReadError<R::Error>>
     where
         R::Error: From<Error> + From<IoError>,
@@ -153,15 +166,11 @@ impl PipelineReader {
                     let limit = self.packet_limit.max(core::mem::size_of::<Packet>());
                     if charge > limit.saturating_sub(self.skipped_charge) && !self.skipped.is_empty() {
                         self.held = Some(packet);
-                        return Err(PipelineReadError::Projection(Error::invalid_argument(
-                            "packet lookahead limit reached".into(),
-                        )));
+                        return Err(PipelineReadError::Projection(Error::invalid_argument("packet lookahead limit reached".into())));
                     }
                     if self.skipped.try_reserve(1).is_err() {
                         self.held = Some(packet);
-                        return Err(PipelineReadError::Projection(Error::invalid_argument(
-                            "cannot allocate packet lookahead".into(),
-                        )));
+                        return Err(PipelineReadError::Projection(Error::invalid_argument("cannot allocate packet lookahead".into())));
                     }
                     self.skipped_charge += charge;
                     self.skipped.push_back(packet);
@@ -170,9 +179,7 @@ impl PipelineReader {
                 KIND_ERROR => {
                     let error = match core::str::from_utf8(&packet.payload) {
                         Ok(text) => PipelineReadError::Upstream(text.into()),
-                        Err(_) => PipelineReadError::Projection(Error::invalid_encoding(
-                            "application error is not UTF-8".into(),
-                        )),
+                        Err(_) => PipelineReadError::Projection(Error::invalid_encoding("application error is not UTF-8".into())),
                     };
                     self.held = Some(packet);
                     return Err(error);
@@ -180,11 +187,7 @@ impl PipelineReader {
                 _ => {
                     let text = match &packet.display {
                         Some(display) => Ok(display.clone()),
-                        None => format_packet_value(
-                            packet.as_ref(),
-                            &self.schemas,
-                            self.packet_limit,
-                        ),
+                        None => format_packet_value(packet.as_ref(), &self.schemas, self.packet_limit),
                     };
 
                     match text {
@@ -226,7 +229,9 @@ impl PipelineReader {
     }
 
     fn poll_next_packet<R: Read>(
-        &mut self, source: &R, would_block: impl Fn(&R::Error) -> bool,
+        &mut self,
+        source: &R,
+        would_block: impl Fn(&R::Error) -> bool,
     ) -> Result<Poll<Option<Packet>>, PipelineReadError<R::Error>>
     where
         R::Error: From<Error> + From<IoError>,
@@ -235,18 +240,15 @@ impl PipelineReader {
             return Ok(Poll::Ready(Some(packet)));
         }
 
-        let packet = match self.packets.poll_packet(source, would_block)
-            .map_err(PipelineReadError::Transport)?
-        {
+        let packet = match self.packets.poll_packet(source, would_block).map_err(PipelineReadError::Transport)? {
             Poll::Ready(packet) => packet,
             Poll::Pending => return Ok(Poll::Pending),
         };
 
-        if let Some(packet) = &packet
-            && packet.kind == KIND_TYPE_DESCRIPTION
+        if let Some(packet) = &packet &&
+            packet.kind == KIND_TYPE_DESCRIPTION
         {
-            self.schemas.declare(&packet.payload)
-                .map_err(PipelineReadError::Projection)?;
+            self.schemas.declare(&packet.payload).map_err(PipelineReadError::Projection)?;
         }
 
         Ok(Poll::Ready(packet))

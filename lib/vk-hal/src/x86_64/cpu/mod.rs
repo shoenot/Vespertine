@@ -71,7 +71,10 @@ pub fn init_bootstrap_cpu_local(logical_id: usize, kernel_core: KernelCorePtr, a
 }
 
 pub fn init_cpu_local_with_hardware_id(
-    hardware_id: usize, logical_id: usize, kernel_core: KernelCorePtr, alloc: BootAllocFn,
+    hardware_id: usize,
+    logical_id: usize,
+    kernel_core: KernelCorePtr,
+    alloc: BootAllocFn,
 ) -> CpuLocalPtr {
     unsafe {
         let data_addr = alloc(size_of::<CpuLocalData>(), align_of::<CpuLocalData>());

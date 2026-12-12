@@ -2,7 +2,9 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::mem::MaybeUninit;
 use core::sync::atomic::{
-    AtomicBool, AtomicUsize, Ordering
+    AtomicBool,
+    AtomicUsize,
+    Ordering,
 };
 
 use async_trait::async_trait;
@@ -15,14 +17,22 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::memory::vmo::{AnonymousVmo, FileVmo};
+use crate::memory::vmo::{
+    AnonymousVmo,
+    FileVmo,
+};
+use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::{
-    FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, local
+    FileMetadataChange,
+    InvocationResult,
+    KObj,
+    KernelFile,
+    KernelObject,
+    local,
 };
 use crate::process::{
     Process,
@@ -109,9 +119,7 @@ pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx:
     .map(HandleID)
 }
 
-pub fn proc_register_obj(proc: &Process, obj: KObj, rights: AccessRights) -> HandleID {
-    proc.handles.write().insert(obj, rights)
-}
+pub fn proc_register_obj(proc: &Process, obj: KObj, rights: AccessRights) -> HandleID { proc.handles.write().insert(obj, rights) }
 
 /// write offset meaning "at the end of the file", resolved by the file under its own lock so
 /// concurrent appends never overwrite each other
@@ -119,9 +127,9 @@ pub const WRITE_AT_END: usize = usize::MAX - 1;
 
 #[derive(Debug)]
 pub struct FileDescription {
-    inner: Arc<dyn KernelFile>,  // the globally shared file
-    cursor: AtomicUsize,         // shared by every handle to this description
-    append: AtomicBool,          // O_APPEND
+    inner: Arc<dyn KernelFile>, // the globally shared file
+    cursor: AtomicUsize,        // shared by every handle to this description
+    append: AtomicBool,         // O_APPEND
 }
 
 impl FileDescription {
@@ -131,7 +139,9 @@ impl FileDescription {
 
     async fn file_size(&self, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let mut stat = MaybeUninit::<FileStat>::uninit();
-        self.inner.invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers()).await?;
+        self.inner
+            .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers())
+            .await?;
         Ok(unsafe { stat.assume_init().size as usize })
     }
 
@@ -212,9 +222,7 @@ impl KernelObject for FileDescription {
             Invocation::File(FileOp::ChangePermissions { new }) => {
                 self.change_metadata(FileMetadataChange::Permissions(*new), rights).await
             },
-            Invocation::File(FileOp::ChangeOwner { new }) => {
-                self.change_metadata(FileMetadataChange::Owner(*new), rights).await
-            },
+            Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new), rights).await,
             _ => self.inner.invoke(invocation, rights, ctx).await,
         }
     }

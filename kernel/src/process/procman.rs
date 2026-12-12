@@ -13,7 +13,24 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SPAWN_ARGS_MAX, SPAWN_GRANTS_MAX, SpawnCredentials, SysError
+    AccessRights,
+    CapabilityGrant,
+    CapabilityID,
+    HandleID,
+    Invocation,
+    NAMESPACE_BINDING_DIRECTORY,
+    NAMESPACE_BINDING_HEADER_LEN,
+    NAMESPACE_BINDING_OBJECT,
+    NAMESPACE_BINDING_SLOT,
+    NAMESPACE_BINDING_TREE,
+    NAMESPACE_BINDINGS_MAX_BYTES,
+    PROC_NAME_LEN_MAX,
+    ProcInfo,
+    ProcessInitPackage,
+    SPAWN_ARGS_MAX,
+    SPAWN_GRANTS_MAX,
+    SpawnCredentials,
+    SysError,
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -58,10 +75,7 @@ use crate::process::{
     register_process,
 };
 use crate::program::env::ProcessEnvironment;
-use crate::program::{
-    LoaderError,
-    load_elf,
-};
+use crate::program::load_elf;
 use crate::sched::dispatch::create_user_tcb;
 use crate::sched::priority::ThreadPriority;
 use crate::security::credentials::Credentials;
@@ -209,11 +223,11 @@ impl KernelObject for ProcessManager {
 
                 let bufs = unsafe {
                     StartupBuffers::copy_in(
-                        ctx, 
-                        (name_ptr, name_len), 
-                        (capabilities_ptr, capabilities_len), 
-                        (args_buffer_ptr, args_buffer_len), 
-                        (env_buffer_ptr, env_buffer_len), 
+                        ctx,
+                        (name_ptr, name_len),
+                        (capabilities_ptr, capabilities_len),
+                        (args_buffer_ptr, args_buffer_len),
+                        (env_buffer_ptr, env_buffer_len),
                         (startup_ptr, startup_len),
                     )?
                 };
@@ -441,18 +455,11 @@ pub(crate) struct StartupBuffers {
 
 impl StartupBuffers {
     pub(crate) unsafe fn copy_in(
-        ctx: InvokeContext<'_>,
-        name: (usize, usize),
-        grants: (usize, usize),
-        args: (usize, usize),
-        env: (usize, usize),
+        ctx: InvokeContext<'_>, name: (usize, usize), grants: (usize, usize), args: (usize, usize), env: (usize, usize),
         startup: (usize, usize),
     ) -> Result<Self, InvocationError> {
         let grant_bytes = grants.1.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
-        if grants.1 > SPAWN_GRANTS_MAX
-            || startup.1 > STARTUP_MAX
-            || args.1.checked_add(env.1).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX)
-        {
+        if grants.1 > SPAWN_GRANTS_MAX || startup.1 > STARTUP_MAX || args.1.checked_add(env.1).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX) {
             return Err(InvocationError::InvalidArgument);
         }
         if name.1 == 0 || name.1 > PROC_NAME_LEN_MAX {

@@ -1,9 +1,14 @@
-use core::cell::RefCell;
-
 use vrt::mutex::Mutex;
-use vstd::packet::{PacketByteReader, PacketOutput, PipelineReadError, PipelineReader, Presentation};
-use vstd::{Error, HandleReader, HandleWriter, Read, Write, env};
+use vstd::packet::{
+    PacketByteReader,
+    PacketOutput,
+};
 use vstd::socket::Socket;
+use vstd::{
+    Error,
+    HandleReader,
+    Write,
+};
 
 pub type TerminalReader = PacketByteReader<HandleReader>;
 

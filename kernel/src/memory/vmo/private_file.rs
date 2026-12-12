@@ -1,9 +1,17 @@
 use alloc::collections::BTreeMap;
 use alloc::sync::Arc;
 
-use super::{FileVmo, MappingPage, PageLookup, PagedBackingStore};
+use super::{
+    FileVmo,
+    MappingPage,
+    PageLookup,
+    PagedBackingStore,
+};
 use crate::memory::pool::PoolReservation;
-use crate::memory::{Frame4K, PAGE_SIZE_4K};
+use crate::memory::{
+    Frame4K,
+    PAGE_SIZE_4K,
+};
 use crate::storage::fs::VfsNode;
 use crate::sync::IrqTicketLock;
 
@@ -20,7 +28,9 @@ pub struct PrivateFileVmo {
 }
 
 impl PrivateFileVmo {
-    pub fn new(cache: Arc<FileVmo>, file_offset: usize, file_bytes: usize, size: usize, reservation: Option<PoolReservation>) -> Option<Arc<Self>> {
+    pub fn new(
+        cache: Arc<FileVmo>, file_offset: usize, file_bytes: usize, size: usize, reservation: Option<PoolReservation>,
+    ) -> Option<Arc<Self>> {
         Self::create(cache, file_offset, file_bytes, size, reservation, false)
     }
 
@@ -28,7 +38,9 @@ impl PrivateFileVmo {
         Self::create(cache, file_offset, file_bytes, size, None, true)
     }
 
-    fn create(cache: Arc<FileVmo>, file_offset: usize, file_bytes: usize, size: usize, reservation: Option<PoolReservation>, executable: bool) -> Option<Arc<Self>> {
+    fn create(
+        cache: Arc<FileVmo>, file_offset: usize, file_bytes: usize, size: usize, reservation: Option<PoolReservation>, executable: bool,
+    ) -> Option<Arc<Self>> {
         debug_assert_eq!(file_offset % PAGE_SIZE_4K, 0);
         let node = cache.node()?;
         if executable {
@@ -52,19 +64,19 @@ impl PrivateFileVmo {
 }
 
 impl PagedBackingStore for PrivateFileVmo {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        Err(())
-    }
+    fn request_page(&self, _offset: usize) -> Result<usize, ()> { Err(()) }
 
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
         match self.page_for_fault(offset, false)? {
             PageLookup::Ready(page) => Ok(page),
-            PageLookup::Fill(_) => Err(())
+            PageLookup::Fill(_) => Err(()),
         }
     }
 
     fn page_for_fault(&self, offset: usize, write: bool) -> Result<PageLookup, ()> {
-        if offset >= self.size { return Err(()) };
+        if offset >= self.size {
+            return Err(());
+        };
         let page = offset - offset % PAGE_SIZE_4K;
 
         if let Some(frame) = self.private.lock().get(&page) {

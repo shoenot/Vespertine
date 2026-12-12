@@ -116,9 +116,7 @@ impl FutexTable {
     }
 
     /// drops every queue. only for exec, once every thread that could be waiting is gone
-    pub fn clear(&self) {
-        self.queues.lock().clear();
-    }
+    pub fn clear(&self) { self.queues.lock().clear(); }
 }
 
 impl Drop for Wait<'_> {

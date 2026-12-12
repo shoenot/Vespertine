@@ -92,7 +92,7 @@ pub(super) fn run() {
         Credentials::system(),
         alloc::sync::Arc::new(crate::object::mempool::MemPool::new(None, None)),
     )
-        .expect("create futex test process");
+    .expect("create futex test process");
     let addr = process
         .vmm
         .write()

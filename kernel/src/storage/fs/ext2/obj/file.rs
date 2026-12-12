@@ -1,10 +1,3 @@
-use crate::object::obj::{
-    FileMetadataChange,
-    KernelFile,
-    KernelObject,
-};
-use crate::object::vfs::WRITE_AT_END;
-
 use alloc::boxed::Box;
 use alloc::sync::{
     Arc,
@@ -15,7 +8,15 @@ use alloc::vec::Vec;
 use async_trait::async_trait;
 use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
-    AccessRights, FileOp, FileStat, HandleID, Invocation, IoCompletion, ObjectType, STAT_DEVICE_EXT2, SysError
+    AccessRights,
+    FileOp,
+    FileStat,
+    HandleID,
+    Invocation,
+    IoCompletion,
+    ObjectType,
+    STAT_DEVICE_EXT2,
+    SysError,
 };
 
 use crate::executor::Executor;
@@ -24,10 +25,15 @@ use crate::memory::vmo::{
     FilePageWriteback,
     FileVmo,
     MappingPage,
-    PagedBackingStore, PrivateFileVmo,
+    PagedBackingStore,
+    PrivateFileVmo,
 };
 use crate::memory::{
-    self, DIRECT_MAP_OFFSET, Frame4K, PAGE_SIZE_4K, PageSize
+    self,
+    DIRECT_MAP_OFFSET,
+    Frame4K,
+    PAGE_SIZE_4K,
+    PageSize,
 };
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_file_stat;
@@ -39,10 +45,16 @@ use crate::object::io_queue::{
     CompletionSlot,
     IoQueue,
 };
+use crate::object::obj::{
+    FileMetadataChange,
+    KernelFile,
+    KernelObject,
+};
+use crate::object::vfs::WRITE_AT_END;
 use crate::object::vmo::{
     VmoObject,
     install_private_file_vmo,
-    new_private_file_vmo, reserve_private_file_mapping,
+    reserve_private_file_mapping,
 };
 use crate::process::current_process;
 use crate::storage::blockdev::BlockFlushError;
@@ -145,7 +157,8 @@ impl KernelObject for Ext2File {
                 let file_size = self.inode_data.read().size as usize;
                 let reservation = reserve_private_file_mapping(offset, len, file_size)?;
                 let size = len.div_ceil(PageSize::Size4K.bytes()) * PageSize::Size4K.bytes();
-                let backing = PrivateFileVmo::new(Arc::clone(&self.file_vmo), offset, size, size, Some(reservation)).ok_or(InvocationError::Io)?;
+                let backing =
+                    PrivateFileVmo::new(Arc::clone(&self.file_vmo), offset, size, size, Some(reservation)).ok_or(InvocationError::Io)?;
                 install_private_file_vmo(backing, calling_rights)
             },
             Invocation::File(FileOp::Sync) => {
@@ -165,7 +178,6 @@ impl KernelObject for Ext2File {
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
-
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> Result<(), InvocationError> {
         let _guard = self.file_vmo.io_lock.lock().await;
@@ -249,14 +261,17 @@ impl Ext2File {
         Ok(copied)
     }
 
-    async fn read_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn read_bytes_async(
+        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         let available = (self.inode_data.read().size as usize).saturating_sub(offset).min(len);
         memory::fault_in_user(buffer_ptr, available, true).await;
         self.read_chunks(offset, len, ctx, |copied, src, count| {
             let dst = buffer_ptr.checked_add(copied).ok_or(InvocationError::InvalidPointer)?;
             let bytes = unsafe { core::slice::from_raw_parts(src as *const u8, count) };
             memory::without_fault_sleep(|| unsafe { ctx.write_buffer(dst, bytes) })
-        }).await
+        })
+        .await
     }
 
     fn submit_read_at(
@@ -293,8 +308,12 @@ impl Ext2File {
         Ok(0)
     }
 
-    async fn write_bytes_async(&self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        if len == 0 { return Ok(0) };
+    async fn write_bytes_async(
+        &self, offset: usize, buffer_ptr: usize, len: usize, ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
+        if len == 0 {
+            return Ok(0);
+        };
         // an append's offset is only known under the io lock
         if offset != WRITE_AT_END {
             validate_write_range(offset, len)?;
@@ -576,11 +595,15 @@ impl KernelFile for Ext2File {
         let _guard = self.file_vmo.io_lock.lock().await;
         let mut inode = *self.inode_data.read();
 
-        if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 { return Err(InvocationError::UnsupportedOperation) };
+        if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 {
+            return Err(InvocationError::UnsupportedOperation);
+        };
         match change {
             FileMetadataChange::Permissions(new) => {
                 const PERMISSION_MASK: u16 = 0o707;
-                if new & !PERMISSION_MASK != 0 { return Err(InvocationError::InvalidArgument) };
+                if new & !PERMISSION_MASK != 0 {
+                    return Err(InvocationError::InvalidArgument);
+                };
                 inode.mode = (inode.mode & !PERMISSION_MASK) | new;
             },
             FileMetadataChange::Owner(new) => {

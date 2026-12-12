@@ -3,8 +3,6 @@
 
 extern crate alloc;
 
-use vstd::packet::format_field;
-
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::{
@@ -34,6 +32,7 @@ use vstd::packet::{
     PacketReader,
     PacketRef,
     Presentation,
+    format_field,
 };
 use vstd::socket::Socket;
 use vstd::{

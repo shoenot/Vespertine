@@ -4,13 +4,11 @@ use core::ptr;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    SYSINFO_SNAPSHOT_SIZE,
-    SysInfoSnapshot,
-};
-use vespertine_abi::{
     AccessRights,
     InfoOp,
     Invocation,
+    SYSINFO_SNAPSHOT_SIZE,
+    SysInfoSnapshot,
 };
 
 use crate::memory::mem_stats;
@@ -36,9 +34,7 @@ pub struct System {
 }
 
 impl System {
-    pub fn new(system_volume: Arc<Volume>) -> Self {
-        Self { system_volume }
-    }
+    pub fn new(system_volume: Arc<Volume>) -> Self { Self { system_volume } }
 }
 
 fn encode_string<const N: usize>(value: &str) -> Option<([u8; N], u32)> {
@@ -57,7 +53,9 @@ impl KernelObject for System {
         match invocation {
             Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
-                if len < SYSINFO_SNAPSHOT_SIZE { return Err(InvocationError::InvalidArgument); }
+                if len < SYSINFO_SNAPSHOT_SIZE {
+                    return Err(InvocationError::InvalidArgument);
+                }
                 let (kernel_version, kernel_version_len) = encode_string::<64>(KERNEL_VERSION).unwrap();
                 let (kernel_commit, kernel_commit_len) =
                     if let Some(c) = KERNEL_COMMIT { encode_string::<64>(c).unwrap() } else { ([0; 64], 0) };

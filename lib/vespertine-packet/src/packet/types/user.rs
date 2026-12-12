@@ -1,8 +1,19 @@
-use alloc::{format, string::String, vec::Vec};
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
+
 use vespertine_abi::packet::TYPE_USER;
 
-use crate::{Error, packet::{format_record_field, record::Field}, payload::{PayloadReader, write_string, write_u16, write_u32}};
+use crate::Error;
+use crate::packet::format_record_field;
+use crate::packet::record::Field;
+use crate::payload::{
+    PayloadReader,
+    write_string,
+    write_u16,
+    write_u32,
+};
 
 pub const USER_NAME_MAX: usize = 64;
 pub const USER_DISPLAY_NAME_MAX: usize = 255;
@@ -34,13 +45,7 @@ impl UserValue {
             }
         }
 
-        Ok(Self {
-            id,
-            name: name.into(),
-            display_name: display_name.into(),
-            first_name: first_name.into(),
-            last_name: last_name.into(),
-        })
+        Ok(Self { id, name: name.into(), display_name: display_name.into(), first_name: first_name.into(), last_name: last_name.into() })
     }
 }
 
@@ -100,9 +105,7 @@ pub struct UserDisplay<'a> {
     style: UserDisplayStyle,
 }
 
-pub fn user_display(value: &UserValue) -> UserDisplay<'_> {
-    UserDisplay { value, style: UserDisplayStyle::default() }
-}
+pub fn user_display(value: &UserValue) -> UserDisplay<'_> { UserDisplay { value, style: UserDisplayStyle::default() } }
 
 impl UserDisplay<'_> {
     pub fn style(mut self, style: UserDisplayStyle) -> Self {

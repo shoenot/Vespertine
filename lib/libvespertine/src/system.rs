@@ -1,21 +1,22 @@
 use core::mem::size_of;
 use core::ptr;
 
-use vespertine_abi::{
-    SYSINFO_SNAPSHOT_SIZE,
-    SysInfoSnapshot,
-};
 use vespertine_abi::tag::CAP_SYSINFO;
 use vespertine_abi::{
     AccessRights,
     HandleID,
     InfoOp,
     Invocation,
+    SYSINFO_SNAPSHOT_SIZE,
     SysError,
+    SysInfoSnapshot,
 };
 use vsys::sys_invoke;
 
-use crate::service::{resolve_path, with_service};
+use crate::service::{
+    resolve_path,
+    with_service,
+};
 
 fn read_snapshot(handle: HandleID) -> Result<SysInfoSnapshot, SysError> {
     let mut snapshot = SysInfoSnapshot::zeroed();
@@ -38,12 +39,7 @@ pub unsafe extern "C" fn vespertine_system_get_snapshot(out: *mut SysInfoSnapsho
         return SysError::InvalidArgument as u32;
     };
     let rights = AccessRights::READ;
-    let result = with_service(
-        CAP_SYSINFO,
-        rights,
-        |package| resolve_path(package, "/Services/System", rights),
-        read_snapshot,
-    );
+    let result = with_service(CAP_SYSINFO, rights, |package| resolve_path(package, "/Services/System", rights), read_snapshot);
     match result {
         Ok(snapshot) => {
             unsafe { out.write(snapshot) };

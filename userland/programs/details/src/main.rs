@@ -3,10 +3,7 @@
 
 extern crate alloc;
 
-use vstd::packet::format_record;
-
 use alloc::string::ToString;
-use vstd::typed::{decode_user_value, format_user};
 
 use vcli::args::{
     Command,
@@ -16,7 +13,8 @@ use vespertine_abi::packet::{
     KIND_ERROR,
     KIND_TYPE_DESCRIPTION,
     KIND_VALUE,
-    MAX_FRAME_BODY, TYPE_USER,
+    MAX_FRAME_BODY,
+    TYPE_USER,
 };
 use vstd::packet::record::{
     SchemaTable,
@@ -27,8 +25,13 @@ use vstd::packet::{
     PacketReader,
     PacketRef,
     Presentation,
+    format_record,
 };
 use vstd::socket::Socket;
+use vstd::typed::{
+    decode_user_value,
+    format_user,
+};
 use vstd::{
     Error,
     env,
@@ -68,7 +71,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
             KIND_TYPE_DESCRIPTION => schemas.declare(&packet.payload)?,
             KIND_VALUE => {
                 if let Some(schema) = schemas.lookup(&packet.payload)? {
-                    let fields = decode_fields(&schema, &packet.payload)?;
+                    let _fields = decode_fields(&schema, &packet.payload)?;
                     let display = format_record(&schema, &packet.payload, matches.positionals())
                         .map_err(|error| Error::from(error).context("details"))?;
                     packet.display = Some(display);
@@ -85,4 +88,3 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
 
     Ok(())
 }
-

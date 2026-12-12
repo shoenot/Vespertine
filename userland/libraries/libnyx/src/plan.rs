@@ -6,7 +6,10 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::archive::{self, Archive};
+use crate::archive::{
+    self,
+    Archive,
+};
 use crate::db::Db;
 use crate::fs::RepoSource;
 use crate::manifest::Manifest;
@@ -50,9 +53,9 @@ pub fn plan_install(db: &Db, repo: &impl RepoSource, queries: &[&str], reason: R
             continue;
         }
         let old = db.get(&info.id).cloned();
-        let current = old.as_ref().is_some_and(|o| {
-            o.package.version == info.version && o.package.release == info.release && o.install.archive == entry.sha256
-        });
+        let current = old
+            .as_ref()
+            .is_some_and(|o| o.package.version == info.version && o.package.release == info.release && o.install.archive == entry.sha256);
         if current {
             plan.current.push(info.id.clone());
             continue;
@@ -79,8 +82,8 @@ fn check_install(db: &Db, plan: &InstallPlan) -> Result<()> {
     for pending in &plan.packages {
         let info = &pending.manifest.package;
         for file in &pending.manifest.files {
-            if let Some(owner) = db.owner(&file.path)
-                && owner != info.id
+            if let Some(owner) = db.owner(&file.path) &&
+                owner != info.id
             {
                 return Err(Error::Conflict(format!("{} from {} is already installed by {owner}", file.path, info.id)));
             }
@@ -112,8 +115,7 @@ pub fn plan_remove(db: &Db, queries: &[&str]) -> Result<RemovePlan> {
     for record in &records {
         let info = &record.package;
         for other in db.records().filter(|o| !removing.contains(o.package.id.as_str())) {
-            let needs = other.package.depends.contains(&info.id)
-                || other.package.requires.iter().any(|s| info.provides.contains(s));
+            let needs = other.package.depends.contains(&info.id) || other.package.requires.iter().any(|s| info.provides.contains(s));
             if needs {
                 return Err(Error::Conflict(format!("{} is required by {}", info.id, other.package.id)));
             }

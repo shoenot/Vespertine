@@ -18,7 +18,10 @@ use vespertine_abi::{
 };
 
 use crate::executor::waiter::AsyncWaiter;
-use crate::memory::vmo::{AnonymousVmo, FileVmo};
+use crate::memory::vmo::{
+    AnonymousVmo,
+    FileVmo,
+};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -27,7 +30,6 @@ use crate::object::invoke::{
 pub type KObj = Arc<dyn KernelObject>;
 
 pub type InvocationResult<T, E = InvocationError> = core::result::Result<T, E>;
-
 
 #[derive(Debug, Clone, Copy)]
 pub enum FileMetadataChange {
@@ -45,11 +47,7 @@ pub trait KernelObject: Send + Sync + Debug {
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize>;
 
     async fn invoke_with_authority(
-        &self,
-        invocation: Invocation,
-        calling_rights: AccessRights,
-        _descendant_rights: AccessRights,
-        ctx: InvokeContext<'_>,
+        &self, invocation: Invocation, calling_rights: AccessRights, _descendant_rights: AccessRights, ctx: InvokeContext<'_>,
     ) -> InvocationResult<usize> {
         self.invoke(invocation, calling_rights, ctx).await
     }
@@ -120,9 +118,7 @@ pub struct HandleEntry {
 }
 
 impl HandleEntry {
-    pub fn direct(object: KObj, rights: AccessRights) -> Self {
-        Self { object, rights, descendant_rights: AccessRights::new() }
-    }
+    pub fn direct(object: KObj, rights: AccessRights) -> Self { Self { object, rights, descendant_rights: AccessRights::new() } }
 
     pub fn attenuated(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
         if !self.rights.contains(rights) || !self.descendant_rights.contains(descendant_rights) {

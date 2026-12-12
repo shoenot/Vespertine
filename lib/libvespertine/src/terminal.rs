@@ -1,22 +1,39 @@
-use vespertine_abi::{HandleID, SysError, app::termios::{Termios, WinSize}};
+use vespertine_abi::app::termios::{
+    Termios,
+    WinSize,
+};
+use vespertine_abi::{
+    HandleID,
+    SysError,
+};
 use vpacket::terminal::*;
-use crate::service::{BorrowedSocket, TransportError};
+
+use crate::service::{
+    BorrowedSocket,
+    TransportError,
+};
 
 fn call<T>(
-    tx: usize, rx: usize, next_id: &mut u32, op: u32, args: &[u8], 
+    tx: usize,
+    rx: usize,
+    next_id: &mut u32,
+    op: u32,
+    args: &[u8],
     decode: impl FnOnce(&[u8]) -> Result<T, vpacket::Error>,
 ) -> Result<T, SysError> {
     exchange(
         &BorrowedSocket(HandleID(rx)),
         next_id,
         |packet| {
-            vsys::sys_publish_packet(
-                HandleID(tx), packet.kind, 0, 0, 0,
-                packet.payload.as_ptr() as usize, packet.payload.len(),
-            ).map(|_| ()).map_err(TransportError)
+            vsys::sys_publish_packet(HandleID(tx), packet.kind, 0, 0, 0, packet.payload.as_ptr() as usize, packet.payload.len())
+                .map(|_| ())
+                .map_err(TransportError)
         },
-        op, args, decode,
-    ).map_err(|error| error.0)
+        op,
+        args,
+        decode,
+    )
+    .map_err(|error| error.0)
 }
 
 #[unsafe(no_mangle)]

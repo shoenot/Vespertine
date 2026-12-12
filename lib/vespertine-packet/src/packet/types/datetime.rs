@@ -1,9 +1,16 @@
-use alloc::{format, string::String};
+use alloc::format;
+use alloc::string::String;
 use core::fmt;
-use vespertine_common::datetime::{DateTime, datetime_to_epoch, epoch_to_datetime};
-use vespertine_abi::packet::TYPE_DATETIME;
 
-use crate::{Error, payload::PayloadReader};
+use vespertine_abi::packet::TYPE_DATETIME;
+use vespertine_common::datetime::{
+    DateTime,
+    datetime_to_epoch,
+    epoch_to_datetime,
+};
+
+use crate::Error;
+use crate::payload::PayloadReader;
 
 pub const DATETIME_HAS_OFFSET: u32 = 1 << 0;
 pub const DATETIME_EMPTY: u32 = 1 << 3;
@@ -102,14 +109,7 @@ fn validate(value: DateTimeValue) -> Result<(), Error> {
 }
 
 impl DateTimeValue {
-    pub const EMPTY: Self = Self {
-        unix_seconds: 0,
-        nanos: 0,
-        offset_minutes: 0,
-        flags: DATETIME_EMPTY,
-        calendar: 0,
-        reserved: 0,
-    };
+    pub const EMPTY: Self = Self { unix_seconds: 0, nanos: 0, offset_minutes: 0, flags: DATETIME_EMPTY, calendar: 0, reserved: 0 };
 
     pub fn from_utc(unix_seconds: i64, nanos: u32) -> Result<Self, Error> {
         let value = Self { unix_seconds, nanos, flags: DATETIME_HAS_OFFSET, ..Self::EMPTY };
@@ -259,9 +259,7 @@ pub struct DateTimeDisplayOptions {
 }
 
 impl Default for DateTimeDisplayOptions {
-    fn default() -> Self {
-        Self { style: DateTimeStyle::Standard, show_tz: true, show_subsec: false }
-    }
+    fn default() -> Self { Self { style: DateTimeStyle::Standard, show_tz: true, show_subsec: false } }
 }
 
 pub struct DateTimeDisplay {
@@ -289,9 +287,7 @@ impl DateTimeDisplay {
 }
 
 impl fmt::Display for DateTimeDisplay {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&format_datetime(self.value, self.options))
-    }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(&format_datetime(self.value, self.options)) }
 }
 
 pub fn datetime_display(value: DateTimeValue) -> DateTimeDisplay { DateTimeDisplay::new(value) }
@@ -304,9 +300,9 @@ pub fn format_datetime(value: DateTimeValue, options: DateTimeDisplayOptions) ->
     let offset = value.offset_minutes;
     let range = -62_135_596_800..=253_402_300_799;
     let local = value.unix_seconds.checked_add(i64::from(offset) * 60);
-    let Some(local) = local.filter(|local| {
-        (-1439..=1439).contains(&offset) && range.contains(&value.unix_seconds) && range.contains(local)
-    }) else {
+    let Some(local) =
+        local.filter(|local| (-1439..=1439).contains(&offset) && range.contains(&value.unix_seconds) && range.contains(local))
+    else {
         return format!("Unix {} s + {} ns (offset {} min)", value.unix_seconds, value.nanos, offset);
     };
 
@@ -318,11 +314,7 @@ pub fn format_datetime(value: DateTimeValue, options: DateTimeDisplayOptions) ->
         DateTimeStyle::Date => format!("{:04}-{:02}-{:02}", dt.year, dt.month, dt.day),
         DateTimeStyle::Time => format_time(&dt, value.nanos, options.show_subsec),
         DateTimeStyle::Iso => {
-            let tz = if options.show_tz && value.flags & DATETIME_HAS_OFFSET != 0 {
-                format_tz(offset)
-            } else {
-                String::new()
-            };
+            let tz = if options.show_tz && value.flags & DATETIME_HAS_OFFSET != 0 { format_tz(offset) } else { String::new() };
             format!("{:04}-{:02}-{:02}T{}{}", dt.year, dt.month, dt.day, format_time(&dt, value.nanos, options.show_subsec), tz)
         },
     }

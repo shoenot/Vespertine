@@ -1,19 +1,23 @@
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use alloc::boxed::Box;
+
 use async_trait::async_trait;
 
 use crate::executor::Executor;
 use crate::executor::async_sleep::sleep_async;
 use crate::object::invoke::InvocationError;
-use crate::object::volume::{MountedFilesystem, VolumeBackend};
+use crate::object::volume::{
+    MountedFilesystem,
+    VolumeBackend,
+};
 use crate::storage::fs::ext2::Ext2FileSystem;
 use crate::storage::fs::ext2::mount::Ext2MountError;
 use crate::storage::fs::ext2::obj::{
     Ext2Directory,
     Ext2File,
 };
-use crate::storage::partition::gpt::{GptPartition};
+use crate::storage::partition::gpt::GptPartition;
 
 #[cfg(feature = "diagnostics")]
 mod tests;
@@ -43,16 +47,12 @@ async fn ext2_writeback_daemon(fs: Arc<Ext2FileSystem>) {
 
 async fn open_ext2_partition(partition: Arc<GptPartition>) -> Result<Arc<Ext2Directory>, InvocationError> {
     let sectors = partition.total_sectors;
-    let fs = Arc::new(
-        Ext2FileSystem::mount(partition, sectors)
-            .await
-            .map_err(|e| match e {
-                Ext2MountError::OutOfMemory => InvocationError::OutOfMemory,
-                Ext2MountError::BlockRead => InvocationError::Io,
-                Ext2MountError::UnsupportedFeatures { .. } => InvocationError::UnsupportedOperation,
-                _ => InvocationError::InvalidArgument,
-            })?
-    );
+    let fs = Arc::new(Ext2FileSystem::mount(partition, sectors).await.map_err(|e| match e {
+        Ext2MountError::OutOfMemory => InvocationError::OutOfMemory,
+        Ext2MountError::BlockRead => InvocationError::Io,
+        Ext2MountError::UnsupportedFeatures { .. } => InvocationError::UnsupportedOperation,
+        _ => InvocationError::InvalidArgument,
+    })?);
 
     let inode = fs.read_inode(2).await?;
     if fs.directory_block_count(&inode)? == 0 || inode.links_count < 2 {
@@ -79,9 +79,7 @@ pub struct Ext2Backend {
 }
 
 impl Ext2Backend {
-    pub(crate) fn new(partition: GptPartition) -> Self {
-        Self { partition: Arc::new(partition) }
-    }
+    pub(crate) fn new(partition: GptPartition) -> Self { Self { partition: Arc::new(partition) } }
 }
 
 #[async_trait]

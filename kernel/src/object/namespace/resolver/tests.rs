@@ -198,9 +198,7 @@ fn object_rights(opened: &Result<Opened>) -> Option<R> {
 
 fn file_request(rights: R) -> OpenRequest { OpenRequest { expected: None, authority: Authority::new(rights, NONE) } }
 
-async fn open_file(ns: &NamespaceCap, path: &str) -> Result<Opened> {
-    ns.open(Start::Root, Path::new(path)?, file_request(RW)).await
-}
+async fn open_file(ns: &NamespaceCap, path: &str) -> Result<Opened> { ns.open(Start::Root, Path::new(path)?, file_request(RW)).await }
 
 async fn edit(ns: &NamespaceCap, path: &str, change: PathEdit) -> Result<Option<Opened>> {
     ns.edit(Start::Root, Path::new(path)?, change, OWNER).await

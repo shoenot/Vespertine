@@ -1,28 +1,67 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use vespertine_abi::packet::MAX_FRAME_BODY;
-use vstd::log::SystemLog;
-use vstd::packet::PacketReader;
 use core::mem::ManuallyDrop;
 
-use vconfig::manifest::{parse_manifest, validate_component};
+use vconfig::manifest::{
+    parse_manifest,
+    validate_component,
+};
 use vconfig::policy::parse_policy;
-use vespertine_abi::{STAT_DEVICE_EXT2, tag::*};
-use vespertine_abi::{AccessRights as R, CapabilityID};
+use vespertine_abi::packet::MAX_FRAME_BODY;
+use vespertine_abi::tag::*;
+use vespertine_abi::{
+    AccessRights as R,
+    CapabilityID,
+    STAT_DEVICE_EXT2,
+};
 use vstd::exec::Namespace;
-use vstd::fs::{EntryKind, open_directory_from, resolve_from};
+use vstd::fs::{
+    EntryKind,
+    open_directory_from,
+    resolve_from,
+};
 use vstd::launcher::cwd_rights;
-use vstd::{launch_adapter, prelude::*};
-use vstd::vreg::{ResolvedApplication, VRegistryClient};
-use vstd::Process;
+use vstd::log::SystemLog;
+use vstd::packet::PacketReader;
+use vstd::prelude::*;
+use vstd::vreg::{
+    ResolvedApplication,
+    VRegistryClient,
+};
+use vstd::{
+    Process,
+    launch_adapter,
+};
 
-use crate::boot::{self, BootCaps};
-use crate::construct::{AbsPath, Binding, BindingSource, ChildSpec, Granted, Image, Slot, Stdio, View, construct};
+use crate::boot::{
+    self,
+    BootCaps,
+};
+use crate::construct::{
+    AbsPath,
+    Binding,
+    BindingSource,
+    ChildSpec,
+    Granted,
+    Image,
+    Slot,
+    Stdio,
+    View,
+    construct,
+};
 use crate::elf;
 use crate::handle::Owned;
-use crate::issue::{self, Account};
-use crate::plan::{self, LaunchPlan, PlannedBind, config_error};
+use crate::issue::{
+    self,
+    Account,
+};
+use crate::plan::{
+    self,
+    LaunchPlan,
+    PlannedBind,
+    config_error,
+};
 
 const APP_MEMORY: usize = 128 * 1024 * 1024;
 
@@ -309,10 +348,21 @@ impl Launcher {
     }
 
     fn expand_volume(
-        &self, dir: &str, keep: &[&str], rights: R, bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>,
+        &self,
+        dir: &str,
+        keep: &[&str],
+        rights: R,
+        bindings: &mut Vec<Binding>,
+        trees: &mut Vec<(String, R)>,
     ) -> Result<(), Error> {
         let source = if dir.is_empty() { String::from("/Volumes/Root") } else { format!("/Volumes/Root{dir}") };
-        let listing = Dir::from_handle(open_directory_from(&Path::new(&source), self.view.handle(), HandleID::NONE, R::TRAVERSE | R::LIST, R::new())?);
+        let listing = Dir::from_handle(open_directory_from(
+            &Path::new(&source),
+            self.view.handle(),
+            HandleID::NONE,
+            R::TRAVERSE | R::LIST,
+            R::new(),
+        )?);
 
         for entry in listing.list()? {
             let entry = entry?;
@@ -424,7 +474,10 @@ impl Launcher {
 /// designated names that don't exist yet become create slots
 /// a cwd that isn't delegated or inside a tree is an empty directory at the same path
 fn place_caller(
-    ceiling: R, cwd: Option<Granted>, designated: Vec<Designation>, trees: &mut Vec<(String, R)>,
+    ceiling: R,
+    cwd: Option<Granted>,
+    designated: Vec<Designation>,
+    trees: &mut Vec<(String, R)>,
     bindings: &mut Vec<Binding>,
 ) -> Result<(AbsPath, R), Error> {
     let covered = |path: &str, trees: &[(String, R)]| trees.iter().any(|(tree, _)| within(path, tree));
@@ -453,7 +506,9 @@ fn place_caller(
             if explicit {
                 let held = trees.iter().chain(delegated.as_ref()).find(|(tree, _)| within(path, tree)).map(|(_, below)| *below);
                 if !held.is_some_and(|held| held.contains(granted.rights | granted.below)) {
-                    return Err(Error::access_denied(format!("cannot grant {path}: the app already holds something there with fewer rights")));
+                    return Err(Error::access_denied(format!(
+                        "cannot grant {path}: the app already holds something there with fewer rights"
+                    )));
                 }
             }
             continue;
@@ -509,4 +564,3 @@ fn report_to_log(name: &str, log: Arc<SystemLog>) -> Result<Owned, Error> {
     .map_err(Error::from)?;
     Owned::duplicate(writer.handle(), R::WRITE)?.ok_or_else(|| Error::invalid_argument("report pipe has no writer".into()))
 }
-

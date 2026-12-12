@@ -38,26 +38,18 @@ impl Ext2Directory {
         Ok(())
     }
 
-    pub(super) async fn read_entry(
-        &self,
-        inode: &DiskInode,
-        name: &str,
-    ) -> Result<Option<(DirectoryEntry, PhysBuffer)>, Ext2Error> {
+    pub(super) async fn read_entry(&self, inode: &DiskInode, name: &str) -> Result<Option<(DirectoryEntry, PhysBuffer)>, Ext2Error> {
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
         let entry = self
             .fs
             .walk_directory(inode, &buffer, |record| {
-                Ok((record.header.inode != 0 && record.name == name.as_bytes())
-                    .then_some((record.offset, record.header.inode)))
+                Ok((record.header.inode != 0 && record.name == name.as_bytes()).then_some((record.offset, record.header.inode)))
             })
             .await?;
         Ok(entry.map(|(block, (offset, inode))| (DirectoryEntry { block, offset, inode }, buffer)))
     }
 
-    pub(super) fn block_bytes_mut<'a>(
-        &self,
-        buffer: &'a mut PhysBuffer,
-    ) -> Result<&'a mut [u8], Ext2Error> {
+    pub(super) fn block_bytes_mut<'a>(&self, buffer: &'a mut PhysBuffer) -> Result<&'a mut [u8], Ext2Error> {
         let block_size = self.fs.metadata_block_size()? as usize;
         Ok(unsafe { slice::from_raw_parts_mut(buffer.virt() as *mut u8, block_size) })
     }
@@ -71,10 +63,7 @@ impl Ext2Directory {
 
         let header = unsafe { ptr::read_unaligned(tail.as_ptr().cast::<DiskDirHeader>()) };
         let length = header.record_length as usize;
-        if length % 4 != 0
-            || length > tail.len()
-            || length < header_size + header.name_length as usize
-        {
+        if length % 4 != 0 || length > tail.len() || length < header_size + header.name_length as usize {
             return Err(Ext2Error::InvalidMetadata);
         }
         Ok(header)
@@ -96,9 +85,7 @@ impl Ext2Directory {
         let mut header = Self::record_at(bytes, offset)?;
         if let Some((previous_offset, mut previous_header)) = previous {
             previous_header.record_length += header.record_length;
-            unsafe {
-                ptr::write_unaligned(bytes.as_mut_ptr().add(previous_offset).cast(), previous_header)
-            };
+            unsafe { ptr::write_unaligned(bytes.as_mut_ptr().add(previous_offset).cast(), previous_header) };
         } else {
             header.inode = 0;
             unsafe { ptr::write_unaligned(bytes.as_mut_ptr().add(offset).cast(), header) };
@@ -106,12 +93,7 @@ impl Ext2Directory {
         Ok(())
     }
 
-    fn replace_record(
-        bytes: &mut [u8],
-        offset: usize,
-        inode: u32,
-        file_type: u8,
-    ) -> Result<(), Ext2Error> {
+    fn replace_record(bytes: &mut [u8], offset: usize, inode: u32, file_type: u8) -> Result<(), Ext2Error> {
         let mut header = Self::record_at(bytes, offset)?;
         header.inode = inode;
         header.file_type = file_type;
@@ -119,24 +101,14 @@ impl Ext2Directory {
         Ok(())
     }
 
-    fn insert_record(
-        &self,
-        bytes: &mut [u8],
-        inode: u32,
-        file_type: u8,
-        name: &[u8],
-    ) -> Result<bool, Ext2Error> {
+    fn insert_record(&self, bytes: &mut [u8], inode: u32, file_type: u8, name: &[u8]) -> Result<bool, Ext2Error> {
         let header_size = size_of::<DiskDirHeader>();
         let needed = (header_size + name.len()).next_multiple_of(4);
         let mut offset = 0;
         while offset < bytes.len() {
             let mut header = Self::record_at(bytes, offset)?;
             let length = header.record_length as usize;
-            let used = if header.inode == 0 {
-                0
-            } else {
-                (header_size + header.name_length as usize).next_multiple_of(4)
-            };
+            let used = if header.inode == 0 { 0 } else { (header_size + header.name_length as usize).next_multiple_of(4) };
             if length - used >= needed {
                 if used != 0 {
                     header.record_length = used as u16;
@@ -151,10 +123,7 @@ impl Ext2Directory {
     }
 
     pub(super) async fn commit_directory_edit(
-        &self,
-        directories: &[(u32, &[u8])],
-        inodes: &[(u32, DiskInode)],
-        pointer: Option<(u32, usize, u32)>,
+        &self, directories: &[(u32, &[u8])], inodes: &[(u32, DiskInode)], pointer: Option<(u32, usize, u32)>,
     ) -> Result<(), Ext2Error> {
         let mut keys = [0; 8];
         let mut count = 0;
@@ -186,9 +155,9 @@ impl Ext2Directory {
         }
 
         if let Some((block, index, _)) = pointer {
-            if index >= self.fs.metadata_block_size()? as usize / size_of::<u32>()
-                || directories.iter().any(|&(directory_block, _)| directory_block == block)
-                || locations.iter().any(|&(inode_block, _)| inode_block == block)
+            if index >= self.fs.metadata_block_size()? as usize / size_of::<u32>() ||
+                directories.iter().any(|&(directory_block, _)| directory_block == block) ||
+                locations.iter().any(|&(inode_block, _)| inode_block == block)
             {
                 return Err(Ext2Error::InvalidMetadata);
             }
@@ -205,12 +174,7 @@ impl Ext2Directory {
                 }
                 for (&(inode_block, offset), &(_, inode)) in locations.iter().zip(inodes) {
                     if block == inode_block as usize {
-                        unsafe {
-                            ptr::write_unaligned(
-                                bytes.as_mut_ptr().add(offset).cast::<DiskInode>(),
-                                inode,
-                            )
-                        };
+                        unsafe { ptr::write_unaligned(bytes.as_mut_ptr().add(offset).cast::<DiskInode>(), inode) };
                     }
                 }
                 if let Some((table, index, value)) = pointer {
@@ -243,10 +207,7 @@ impl Ext2Directory {
         dir
     }
 
-    pub(super) async fn open_directory_entry(
-        &self,
-        inode_num: u32,
-    ) -> Result<Arc<Ext2Directory>, InvocationError> {
+    pub(super) async fn open_directory_entry(&self, inode_num: u32) -> Result<Arc<Ext2Directory>, InvocationError> {
         if inode_num == 2 {
             return Err(InvocationError::UnsupportedOperation);
         }
@@ -299,22 +260,13 @@ impl Ext2Directory {
                 return Ok(());
             }
             let inode = self.fs.read_inode(current).await?;
-            current = self
-                .fs
-                .lookup_in_dir(&inode, "..")
-                .await?
-                .ok_or(Ext2Error::InvalidMetadata)?;
+            current = self.fs.lookup_in_dir(&inode, "..").await?.ok_or(Ext2Error::InvalidMetadata)?;
         }
         Err(Ext2Error::InvalidMetadata.into())
     }
 
     pub(super) async fn rename_ext2_child_locked(
-        &self,
-        name: &str,
-        destination: &Self,
-        destination_name: &str,
-        destination_rights: AccessRights,
-        directory_required: bool,
+        &self, name: &str, destination: &Self, destination_name: &str, destination_rights: AccessRights, directory_required: bool,
     ) -> Result<(), InvocationError> {
         Name::new(name)?;
         Name::new(destination_name)?;
@@ -330,12 +282,11 @@ impl Ext2Directory {
         self.fs.check_directory_writable(&source_parent)?;
         self.fs.check_directory_writable(&destination_parent)?;
 
-        let (source_entry, mut source_buffer) = self
-            .read_entry(&source_parent, name)
-            .await?
-            .ok_or(InvocationError::PathNotFound)?;
+        let (source_entry, mut source_buffer) = self.read_entry(&source_parent, name).await?.ok_or(InvocationError::PathNotFound)?;
         let source = self.open_rename_inode(source_entry.inode).await?;
-        if directory_required && !matches!(&source, RenameInode::Directory(_)) { return Err(InvocationError::NotDirectory); }
+        if directory_required && !matches!(&source, RenameInode::Directory(_)) {
+            return Err(InvocationError::NotDirectory);
+        }
         let destination_entry = self.read_entry(&destination_parent, destination_name).await?;
 
         if destination_entry.as_ref().is_some_and(|(entry, _)| entry.inode == source_entry.inode) {
@@ -345,12 +296,9 @@ impl Ext2Directory {
             destination_rights.err_if_no(AccessRights::REMOVE)?;
         }
         let parents = [self.inode_num, destination.inode_num];
-        if parents.contains(&source_entry.inode)
-            || destination_entry.as_ref().is_some_and(|(entry, _)| parents.contains(&entry.inode))
-        {
+        if parents.contains(&source_entry.inode) || destination_entry.as_ref().is_some_and(|(entry, _)| parents.contains(&entry.inode)) {
             return Err(InvocationError::InvalidArgument);
         }
-
 
         let replaced = match &destination_entry {
             Some((entry, _)) => Some(self.open_rename_inode(entry.inode).await?),
@@ -390,10 +338,7 @@ impl Ext2Directory {
                 self.check_empty_directory(&inode).await?;
                 inode.links_count = 0;
                 inode.ctime = now;
-                destination_parent.links_count = destination_parent
-                    .links_count
-                    .checked_sub(1)
-                    .ok_or(Ext2Error::InvalidMetadata)?;
+                destination_parent.links_count = destination_parent.links_count.checked_sub(1).ok_or(Ext2Error::InvalidMetadata)?;
                 Some(inode)
             },
             Some(RenameInode::File(file)) if !source_is_dir => {
@@ -401,8 +346,7 @@ impl Ext2Directory {
                 if inode.links_count == 1 && inode.file_acl != 0 {
                     return Err(InvocationError::UnsupportedOperation);
                 }
-                inode.links_count =
-                    inode.links_count.checked_sub(1).ok_or(Ext2Error::InvalidMetadata)?;
+                inode.links_count = inode.links_count.checked_sub(1).ok_or(Ext2Error::InvalidMetadata)?;
                 inode.ctime = now;
                 Some(inode)
             },
@@ -414,27 +358,15 @@ impl Ext2Directory {
         let dotdot = if source_is_dir && !same_parent {
             self.fs.check_directory_writable(&source_inode)?;
             self.check_move_ancestry(source_entry.inode, destination.inode_num).await?;
-            let (entry, mut buffer) = self
-                .read_entry(&source_inode, "..")
-                .await?
-                .ok_or(Ext2Error::InvalidMetadata)?;
+            let (entry, mut buffer) = self.read_entry(&source_inode, "..").await?.ok_or(Ext2Error::InvalidMetadata)?;
 
             if entry.inode != self.inode_num || entry.block == source_entry.block {
                 return Err(Ext2Error::InvalidMetadata.into());
             }
-            Self::replace_record(
-                self.block_bytes_mut(&mut buffer)?,
-                entry.offset,
-                destination.inode_num,
-                file_type,
-            )?;
+            Self::replace_record(self.block_bytes_mut(&mut buffer)?, entry.offset, destination.inode_num, file_type)?;
 
-            source_parent.links_count = source_parent
-                .links_count
-                .checked_sub(1)
-                .ok_or(Ext2Error::InvalidMetadata)?;
-            destination_parent.links_count =
-                destination_parent.links_count.checked_add(1).ok_or(Ext2Error::NoSpace)?;
+            source_parent.links_count = source_parent.links_count.checked_sub(1).ok_or(Ext2Error::InvalidMetadata)?;
+            destination_parent.links_count = destination_parent.links_count.checked_add(1).ok_or(Ext2Error::NoSpace)?;
             Some((entry.block, buffer))
         } else {
             None
@@ -451,25 +383,15 @@ impl Ext2Directory {
                 if entry.block == source_entry.block {
                     Self::replace_record(source_bytes, entry.offset, source_entry.inode, file_type)?;
                 } else {
-                    Self::replace_record(
-                        self.block_bytes_mut(&mut buffer)?,
-                        entry.offset,
-                        source_entry.inode,
-                        file_type,
-                    )?;
+                    Self::replace_record(self.block_bytes_mut(&mut buffer)?, entry.offset, source_entry.inode, file_type)?;
                     destination_buffer = Some((entry.block, buffer));
                 }
                 Self::remove_record(source_bytes, source_entry.offset)?;
             },
             None => {
                 Self::remove_record(source_bytes, source_entry.offset)?;
-                let inserted = same_parent
-                    && self.insert_record(
-                        source_bytes,
-                        source_entry.inode,
-                        file_type,
-                        destination_name.as_bytes(),
-                    )?;
+                let inserted =
+                    same_parent && self.insert_record(source_bytes, source_entry.inode, file_type, destination_name.as_bytes())?;
 
                 if !inserted {
                     let mut buffer = PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?;
@@ -516,9 +438,7 @@ impl Ext2Directory {
             if directories.iter().any(|&(block, _)| block == edit.0) {
                 return Err(Ext2Error::InvalidMetadata.into());
             }
-            let bytes = unsafe {
-                slice::from_raw_parts(edit.1.virt() as *const u8, source_bytes.len())
-            };
+            let bytes = unsafe { slice::from_raw_parts(edit.1.virt() as *const u8, source_bytes.len()) };
             directories.push((edit.0, bytes));
         }
 
@@ -545,13 +465,7 @@ impl Ext2Directory {
         }
         inodes.push((destination.inode_num, destination_parent));
 
-        let result = self
-            .commit_directory_edit(
-                &directories,
-                &inodes,
-                staged.as_ref().and_then(|allocation| allocation.link),
-            )
-            .await;
+        let result = self.commit_directory_edit(&directories, &inodes, staged.as_ref().and_then(|allocation| allocation.link)).await;
 
         if let Err(error) = result {
             if let Some(allocation) = &staged {

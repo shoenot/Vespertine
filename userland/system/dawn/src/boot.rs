@@ -1,23 +1,53 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use vespertine_abi::{CapabilityID, tag::*};
-use vespertine_abi::{AccessRights as R, DirectoryOp, Invocation, MemManOp, Signal};
-use vstd::exec::{Namespace, NamespaceBinding, NamespaceSource};
-use vstd::fs::{link_object, open_directory_from, resolve_from};
+use vespertine_abi::tag::*;
+use vespertine_abi::{
+    AccessRights as R,
+    CapabilityID,
+    DirectoryOp,
+    Invocation,
+    MemManOp,
+    Signal,
+};
+use vstd::Process;
+use vstd::exec::{
+    Namespace,
+    NamespaceBinding,
+    NamespaceSource,
+};
+use vstd::fs::{
+    link_object,
+    open_directory_from,
+    resolve_from,
+};
 use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::time::get_monotonic_time;
 use vstd::volume::Volume;
-use vstd::Process;
-use vsys::{sys_create_event, sys_duplicate, sys_invoke};
+use vsys::{
+    sys_create_event,
+    sys_duplicate,
+    sys_invoke,
+};
 
-use crate::construct::{AbsPath, Binding, BindingSource, ChildSpec, Image, Slot, Stdio, View, construct};
+use crate::construct::{
+    AbsPath,
+    Binding,
+    BindingSource,
+    ChildSpec,
+    Image,
+    Slot,
+    Stdio,
+    View,
+    construct,
+};
 use crate::handle::Owned;
 use crate::issue;
 
-const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
+const DISK: R =
+    R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
 const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
 const READY_TIMEOUT_NS: usize = 10_000_000_000;
@@ -65,23 +95,26 @@ impl BootCaps {
 /// dawn resolves through this handle explicitly: its startup root is the empty bootstrap view
 pub fn management_view(caps: &BootCaps) -> Result<Namespace, Error> {
     let disk = Volume::borrow_handle(caps.volume).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
-    Namespace::create_with_manager(caps.procman, &[
-        NamespaceBinding {
-            destination: "/Volumes/Root",
-            source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
-            ceiling: DISK.directory_operations(),
-        },
-        NamespaceBinding {
-            destination: "/Services",
-            source: NamespaceSource::Tree { handle: caps.services_tree, descendant_ceiling: R::READ | R::WRITE | R::CREATE },
-            ceiling: R::TRAVERSE | R::LIST,
-        },
-        NamespaceBinding {
-            destination: "/Devices",
-            source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::READ | R::WRITE },
-            ceiling: R::TRAVERSE | R::LIST,
-        },
-    ])
+    Namespace::create_with_manager(
+        caps.procman,
+        &[
+            NamespaceBinding {
+                destination: "/Volumes/Root",
+                source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
+                ceiling: DISK.directory_operations(),
+            },
+            NamespaceBinding {
+                destination: "/Services",
+                source: NamespaceSource::Tree { handle: caps.services_tree, descendant_ceiling: R::READ | R::WRITE | R::CREATE },
+                ceiling: R::TRAVERSE | R::LIST,
+            },
+            NamespaceBinding {
+                destination: "/Devices",
+                source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::READ | R::WRITE },
+                ceiling: R::TRAVERSE | R::LIST,
+            },
+        ],
+    )
     .map_err(|error| error.context("creating Dawn's management view"))
 }
 
@@ -105,20 +138,8 @@ pub struct Provider {
 
 /// started in order so each provider may bind what the providers before it published
 pub const PROVIDERS: &[Provider] = &[
-    Provider {
-        name: "vlog",
-        memory: 16 * MIB,
-        trees: &[("/System/Logs", WRITE_TREE)],
-        services: &[],
-        devices: &[("Serial", R::WRITE)],
-    },
-    Provider {
-        name: "auth",
-        memory: 16 * MIB,
-        trees: &[("/System/Accounts", READ_TREE)],
-        services: &["Log"],
-        devices: &[],
-    },
+    Provider { name: "vlog", memory: 16 * MIB, trees: &[("/System/Logs", WRITE_TREE)], services: &[], devices: &[("Serial", R::WRITE)] },
+    Provider { name: "auth", memory: 16 * MIB, trees: &[("/System/Accounts", READ_TREE)], services: &["Log"], devices: &[] },
     Provider {
         name: "vreg",
         memory: 16 * MIB,
@@ -126,7 +147,8 @@ pub const PROVIDERS: &[Provider] = &[
         services: &["Log"],
         devices: &[],
     },
-];pub struct Running {
+];
+pub struct Running {
     pub name: &'static str,
     pub process: Process,
 }
@@ -171,11 +193,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
             Slot { tag: CAP_SERVICE_PUBLISH, handle: publisher, rights: R::CREATE, descendant_rights: R::new() },
             Slot { tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
         ],
-        stdio: Stdio {
-            source: None,
-            sink: Owned::duplicate(env::sink(), R::WRITE)?,
-            report: Owned::duplicate(env::report(), R::WRITE)?,
-        },
+        stdio: Stdio { source: None, sink: Owned::duplicate(env::sink(), R::WRITE)?, report: Owned::duplicate(env::report(), R::WRITE)? },
         args: Vec::new(),
         env: Vec::new(),
         suspended: false,

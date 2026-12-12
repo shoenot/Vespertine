@@ -2,7 +2,6 @@ use core::fmt::Debug;
 
 use super::*;
 
-
 #[repr(C)]
 #[derive(Debug)]
 pub enum LocalOp {
@@ -19,14 +18,7 @@ pub enum LocalOp {
 #[derive(Debug)]
 pub enum SocketOp {
     TryRead { buffer_ptr: usize, len: usize },
-    PublishPacket {
-        kind: u16,
-        flags: u16,
-        display_ptr: usize,
-        display_len: usize,
-        payload_ptr: usize,
-        payload_len: usize,
-    },
+    PublishPacket { kind: u16, flags: u16, display_ptr: usize, display_len: usize, payload_ptr: usize, payload_len: usize },
 }
 
 #[repr(C)]
@@ -96,10 +88,27 @@ pub enum DirectoryOp {
         rights: AccessRights,
         descendant_rights: AccessRights,
     },
-    ExportTree { rights: AccessRights, descendant_rights: AccessRights },
-    EditPath { start: HandleID, path_ptr: usize, path_len: usize, edit: PathEdit },
-    RenamePath { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
-    ViewPath { buffer_ptr: usize, buffer_len: usize },
+    ExportTree {
+        rights: AccessRights,
+        descendant_rights: AccessRights,
+    },
+    EditPath {
+        start: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        edit: PathEdit,
+    },
+    RenamePath {
+        start: HandleID,
+        from_ptr: usize,
+        from_len: usize,
+        to_ptr: usize,
+        to_len: usize,
+    },
+    ViewPath {
+        buffer_ptr: usize,
+        buffer_len: usize,
+    },
     /// directory rights for dirs, rights + available optional otherwise
     OpenAny {
         start: HandleID,
@@ -120,7 +129,6 @@ pub enum PathEdit {
     CreateDirectory,
     Unlink,
     RemoveDirectory,
-
 }
 
 #[repr(C)]
@@ -261,8 +269,8 @@ pub enum ProcOp {
 
         caught: ProcSignalSet,
 
-        startup_ptr: usize,           // added for mlibc signal purposes. kernel can use it for whatever else
-        startup_len: usize,           // when it comes to native apps. 
+        startup_ptr: usize, // added for mlibc signal purposes. kernel can use it for whatever else
+        startup_len: usize, // when it comes to native apps.
     },
 }
 
@@ -322,8 +330,8 @@ pub enum ProcManOp {
         pool: HandleID,
         interpreter: HandleID,
 
-        startup_ptr: usize,           // added for mlibc signal purposes. kernel can use it for whatever else
-        startup_len: usize,           // when it comes to native apps. 
+        startup_ptr: usize, // added for mlibc signal purposes. kernel can use it for whatever else
+        startup_len: usize, // when it comes to native apps.
     } = 4,
     List {
         request_id: u32,
@@ -377,16 +385,8 @@ pub enum PortalOp {
     Accept { offer_id: usize, requested_rights: AccessRights },
     Revoke { offer_id: usize },
     Connect { capability: CapabilityID, requested_rights: AccessRights },
-    OfferWithDescendants {
-        handle: HandleID,
-        max_rights: AccessRights,
-        max_descendant_rights: AccessRights,
-    },
-    AcceptWithDescendants {
-        offer_id: usize,
-        requested_rights: AccessRights,
-        requested_descendant_rights: AccessRights,
-    },
+    OfferWithDescendants { handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights },
+    AcceptWithDescendants { offer_id: usize, requested_rights: AccessRights, requested_descendant_rights: AccessRights },
 }
 
 #[repr(C)]
@@ -412,13 +412,6 @@ pub enum InfoOp {
 #[derive(Debug)]
 pub enum VolumeOp {
     Mount { ceiling: AccessRights },
-    ExportSubtree {
-        namespace: HandleID,
-        path_ptr: usize,
-        path_len: usize,
-        ceiling: AccessRights,
-    },
-    GetDiskUsage {
-        buffer_ptr: usize,
-    },
+    ExportSubtree { namespace: HandleID, path_ptr: usize, path_len: usize, ceiling: AccessRights },
+    GetDiskUsage { buffer_ptr: usize },
 }

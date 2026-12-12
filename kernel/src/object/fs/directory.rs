@@ -28,7 +28,8 @@ use vespertine_abi::{
     FileStat,
     HandleID,
     Invocation,
-    ObjectType, STAT_DEVICE_INITRD,
+    ObjectType,
+    STAT_DEVICE_INITRD,
 };
 use vpacket::packet::record::{
     Field,

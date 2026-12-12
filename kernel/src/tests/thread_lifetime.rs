@@ -166,7 +166,7 @@ fn make_suspended_child(name: &str, entry: extern "C" fn(usize) -> !) -> Process
         Credentials::system(),
         Arc::new(crate::object::mempool::MemPool::new(None, None)),
     )
-        .expect("cannot create suspended test process");
+    .expect("cannot create suspended test process");
 
     // use a tiny kernel entry point so we can count execution directly.
     let thread =
@@ -375,7 +375,7 @@ fn test_smp_address_space_reap() {
             Credentials::system(),
             Arc::new(MemPool::new(None, None)),
         )
-            .expect("create SMP test process");
+        .expect("create SMP test process");
 
         let handle = kernel_register_obj(child.clone(), AccessRights::READ | AccessRights::WRITE);
 

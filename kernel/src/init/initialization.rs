@@ -1,14 +1,20 @@
 use alloc::sync::Arc;
-
 use alloc::vec::Vec;
+
 use vespertine_abi::op::ProcManOp;
 use vespertine_abi::tag::{
     CAP_SERIAL_WRITE,
+    *,
 };
 use vespertine_abi::{
-    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, Invocation, SYSTEM_USER, SpawnCredentials
+    AccessRights as R,
+    CapabilityGrant,
+    CapabilityID,
+    HandleID,
+    Invocation,
+    SYSTEM_USER,
+    SpawnCredentials,
 };
-use vespertine_abi::tag::*;
 use vespertine_common::once::KernelOnceCell;
 
 use crate::cpu::current_core_mut;
@@ -36,8 +42,12 @@ use crate::object::vfs::{
     kernel_register_obj,
 };
 use crate::object::volume::Volume;
-use crate::process::{INIT_PID, ProcessControlBlock, current_process};
 use crate::process::procman::ProcessManager;
+use crate::process::{
+    INIT_PID,
+    ProcessControlBlock,
+    current_process,
+};
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::reap::reaper_daemon;
@@ -76,10 +86,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let procman = Arc::new(ProcessManager {});
         let pm_handle = kernel_register_obj(procman.clone(), R::READ | R::CREATE | R::EXECUTE);
         let mut capabilities = init_vfs(procman).await;
-        capabilities.push(boot_grant(
-            CAP_SERIAL_WRITE,
-            HandleEntry::direct(create_serial_sink(), R::WRITE),
-        ));
+        capabilities.push(boot_grant(CAP_SERIAL_WRITE, HandleEntry::direct(create_serial_sink(), R::WRITE)));
         #[cfg(feature = "diagnostics")]
         {
             let volume = capabilities.iter().find(|grant| grant.capability == CAP_BOOT_VOLUME).expect("boot volume grant").id;
@@ -125,19 +132,13 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         };
 
         let dawn_handle = HandleID(
-            kernel_invoke(
-                pm_handle,
-                Invocation::ProcessManager(spawn_op),
-                InvokeContext::kernel(),
-            )
-            .await
-            .expect("[FATAL] Failed to spawn Dawn from initrd"),
+            kernel_invoke(pm_handle, Invocation::ProcessManager(spawn_op), InvokeContext::kernel())
+                .await
+                .expect("[FATAL] Failed to spawn Dawn from initrd"),
         );
 
         {
-            let proc = current_process().expect("boot process").handles.read()
-                .resolve(dawn_handle, R::READ)
-                .expect("init process handle");
+            let proc = current_process().expect("boot process").handles.read().resolve(dawn_handle, R::READ).expect("init process handle");
             let proc = proc.as_any().downcast_ref::<ProcessControlBlock>().expect("spawn returns a process");
             INIT_PID.get_or_init(|| proc.proc_id);
             proc.resume_initial_thread();
@@ -160,13 +161,9 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
 
 pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
     // discover system partition
-    let blockdev = BLOCK_DEVICE.get()
-        .expect("[FATAL] No block device found for primary storage");
-    let gpt = GptTable::parse(blockdev.clone())
-        .await
-        .expect("[FATAL] Failed to read the GPT partition table");
-    let partition = gpt.partitions.into_iter().next()
-        .expect("[FATAL] No system partition");
+    let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
+    let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
+    let partition = gpt.partitions.into_iter().next().expect("[FATAL] No system partition");
 
     let backend = Arc::new(Ext2Backend::new(partition));
     let volume = Volume::new(backend, R::all());
@@ -177,9 +174,10 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
     let directory_ops = R::TRAVERSE | R::LIST;
 
     let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
-        .await.expect("boot services tree");
-    let devices_tree = BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE))
-        .await.expect("boot devices tree");
+        .await
+        .expect("boot services tree");
+    let devices_tree =
+        BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE)).await.expect("boot devices tree");
 
     alloc::vec![
         boot_grant(CAP_BOOT_VOLUME, HandleEntry::direct(volume, R::READ | R::CREATE)),

@@ -213,9 +213,8 @@ pub fn enqueue_ready_thread(thread: *mut Thread) {
             let scheduler = &mut current_core_mut().scheduler;
             scheduler.push(thread);
             let current = scheduler.current_thread;
-            if current.is_null() || current == scheduler.idle_thread 
-                || (*thread).effective_priority < (*current).effective_priority {
-                    send_reschedule_ipi(this_core);
+            if current.is_null() || current == scheduler.idle_thread || (*thread).effective_priority < (*current).effective_priority {
+                send_reschedule_ipi(this_core);
             }
         } else {
             let target_data = get_core_data_for(target_core);

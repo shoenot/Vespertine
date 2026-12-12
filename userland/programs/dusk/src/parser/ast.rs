@@ -1,4 +1,5 @@
-use vstd::{launcher::Access, prelude::*};
+use vstd::launcher::Access;
+use vstd::prelude::*;
 
 pub struct Grant {
     pub access: Access,

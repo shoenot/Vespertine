@@ -91,8 +91,5 @@ pub fn dynamic(image: &[u8]) -> Result<Option<Dynamic>, &'static str> {
         core::str::from_utf8(&rest[..end]).map(String::from).map_err(|_| "dynamic string is not UTF-8")
     };
 
-    Ok(Some(Dynamic {
-        soname: soname.map(&string).transpose()?,
-        needed: needed.into_iter().map(&string).collect::<Result<_, _>>()?,
-    }))
+    Ok(Some(Dynamic { soname: soname.map(&string).transpose()?, needed: needed.into_iter().map(&string).collect::<Result<_, _>>()? }))
 }

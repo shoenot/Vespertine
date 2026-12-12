@@ -15,9 +15,7 @@ pub enum Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 impl Error {
-    pub fn io(path: &str, error: impl fmt::Display) -> Self {
-        Error::Io { path: path.into(), message: format!("{error}") }
-    }
+    pub fn io(path: &str, error: impl fmt::Display) -> Self { Error::Io { path: path.into(), message: format!("{error}") } }
 }
 
 impl fmt::Display for Error {

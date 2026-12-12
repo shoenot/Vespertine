@@ -1,7 +1,6 @@
 use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
-use alloc::vec::Vec;
 
 use serde::Deserialize;
 
@@ -26,7 +25,6 @@ pub struct AppMetadata {
     pub version: Option<String>,
 }
 
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct EntrypointMetadata {
     pub binary: String,
@@ -35,7 +33,6 @@ pub struct EntrypointMetadata {
     #[serde(default)]
     pub posix: bool,
 }
-
 
 pub fn validate_component(value: &str, desc: &str) -> Result<(), ConfigError> {
     if value.is_empty() || value == "." || value == ".." || value.contains('/') || value.as_bytes().contains(&0) {

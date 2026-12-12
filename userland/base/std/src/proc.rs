@@ -10,17 +10,27 @@ use vespertine_abi::{
     WaitItem,
     WaitOp,
 };
-use vsys::{sys_invoke, sys_wait_many_until};
+use vsys::{
+    sys_invoke,
+    sys_wait_many_until,
+};
 
+use crate::time::get_monotonic_time;
 use crate::{
-    Error, time::get_monotonic_time, env
+    Error,
+    env,
 };
 
 pub fn push_handle(target: HandleID, handle: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
     push_handle_with_descendants(target, handle, rights, AccessRights::new())
 }
 
-pub fn push_handle_with_descendants(target: HandleID, handle: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> Result<HandleID, Error> {
+pub fn push_handle_with_descendants(
+    target: HandleID,
+    handle: HandleID,
+    rights: AccessRights,
+    descendant_rights: AccessRights,
+) -> Result<HandleID, Error> {
     let op = ProcOp::InsertHandle { source_handle: handle, rights, descendant_rights };
     let id = sys_invoke(target, &Invocation::Proc(op)).map_err(Error::from)?;
     Ok(HandleID(id))
@@ -50,13 +60,9 @@ impl Waiter {
         self
     }
 
-    pub fn readable(self, handle: HandleID) -> Self {
-        self.on(handle, Signal::READABLE)
-    }
+    pub fn readable(self, handle: HandleID) -> Self { self.on(handle, Signal::READABLE) }
 
-    pub fn writeable(self, handle: HandleID) -> Self {
-        self.on(handle, Signal::WRITABLE)
-    }
+    pub fn writeable(self, handle: HandleID) -> Self { self.on(handle, Signal::WRITABLE) }
 
     pub fn clear(&mut self) {
         for item in &mut self.items {
@@ -72,7 +78,9 @@ impl Waiter {
 
 pub fn wait_until(handle: HandleID, signals: Signal, deadline_ns: usize) -> Result<Signal, Error> {
     let mut waiter = Waiter::new().on(handle, signals);
-    if waiter.wait_until(deadline_ns)? == 0 { return Ok(Signal(0)) };
+    if waiter.wait_until(deadline_ns)? == 0 {
+        return Ok(Signal(0));
+    };
     Ok(waiter.items[0].pending)
 }
 

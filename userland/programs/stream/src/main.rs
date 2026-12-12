@@ -1,15 +1,15 @@
 #![no_std]
 #![no_main]
 extern crate alloc;
-use vstd::{HandleReader, packet::{PacketByteReader, PacketOutput}, prelude::*};
+use vstd::HandleReader;
+use vstd::packet::{
+    PacketByteReader,
+    PacketOutput,
+};
+use vstd::prelude::*;
 mod echo;
 mod read;
 mod write;
-
-use vsys::{
-    sys_read,
-    sys_write,
-};
 
 pub enum Input<'a> {
     File { file: File, path: &'a str },
@@ -44,9 +44,7 @@ pub fn input_from_path(path: Option<&str>) -> Result<Input<'_>, Error> {
     }
 }
 
-fn write_help(text: &str) -> Result<(), Error> {
-    PacketOutput::stdout().emit_text(text)
-}
+fn write_help(text: &str) -> Result<(), Error> { PacketOutput::stdout().emit_text(text) }
 
 #[vapp::main]
 fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {

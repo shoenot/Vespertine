@@ -5,9 +5,9 @@ extern crate alloc;
 
 mod allocator;
 pub mod dir;
+pub mod pipeline;
 pub mod service;
 pub mod system;
-pub mod pipeline;
 pub mod terminal;
 
 unsafe extern "C" {

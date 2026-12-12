@@ -16,12 +16,23 @@ use vespertine_abi::packet::{
     TYPE_U64,
     TYPE_USER,
 };
-use crate::packet::types::{
-    datetime::{DateTimeValue, decode_datetime_body, encode_datetime_body},
-    filesize::{FileSizeValue, decode_filesize_body, encode_filesize_body},
-    user::{UserValue, decode_user_body, encode_user_body, user_body_len},
-};
 
+use crate::packet::types::datetime::{
+    DateTimeValue,
+    decode_datetime_body,
+    encode_datetime_body,
+};
+use crate::packet::types::filesize::{
+    FileSizeValue,
+    decode_filesize_body,
+    encode_filesize_body,
+};
+use crate::packet::types::user::{
+    UserValue,
+    decode_user_body,
+    encode_user_body,
+    user_body_len,
+};
 use crate::packet::{
     PacketRef,
     RecordDescriptor,
@@ -279,7 +290,9 @@ pub fn decode_fields<'a>(schema: &RecordSchema, bytes: &'a [u8]) -> Result<Vec<F
 }
 
 pub(crate) fn decode_record_fields<'a>(
-    expected_id: u32, types: impl ExactSizeIterator<Item = FieldType>, bytes: &'a [u8],
+    expected_id: u32,
+    types: impl ExactSizeIterator<Item = FieldType>,
+    bytes: &'a [u8],
 ) -> Result<Vec<Field<'a>>, Error> {
     if bytes.len() > RECORD_LIMIT {
         return Err(invalid("record too large"));

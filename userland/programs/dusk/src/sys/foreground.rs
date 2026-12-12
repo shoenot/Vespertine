@@ -1,10 +1,14 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use vespertine_abi::{ProcSignal, ProcSignalSet, Signal};
 use vespertine_abi::app::termios::{
     ISIG,
     Termios,
+};
+use vespertine_abi::{
+    ProcSignal,
+    ProcSignalSet,
+    Signal,
 };
 use vrt::mutex::Mutex;
 use vrt::thread;

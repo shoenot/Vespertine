@@ -4,7 +4,14 @@ mod file;
 pub use dir::*;
 pub use file::*;
 use vespertine_abi::{
-    AccessRights, DirectoryOp, FileStat, HandleID, Invocation, ObjectType, PathEdit, UserID
+    AccessRights,
+    DirectoryOp,
+    FileStat,
+    HandleID,
+    Invocation,
+    ObjectType,
+    PathEdit,
+    UserID,
 };
 use vsys::sys_invoke;
 
@@ -36,7 +43,10 @@ pub fn resolve_from(path: &Path<'_>, root: HandleID, cwd: HandleID, rights: Acce
 }
 
 pub fn open_directory_from(
-    path: &Path<'_>, root: HandleID, cwd: HandleID, rights: AccessRights,
+    path: &Path<'_>,
+    root: HandleID,
+    cwd: HandleID,
+    rights: AccessRights,
     descendant_rights: AccessRights,
 ) -> Result<HandleID, Error> {
     path.validate().map_err(Error::from)?;
@@ -63,9 +73,7 @@ pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> Result<(),
 
 fn edit_path(path: &Path<'_>, edit: PathEdit) -> Result<usize, Error> {
     path.validate()?;
-    let op = DirectoryOp::EditPath {
-        start: env::cwd(), path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), edit,
-    };
+    let op = DirectoryOp::EditPath { start: env::cwd(), path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), edit };
     sys_invoke(env::root(), &Invocation::Directory(op)).map_err(Error::from)
 }
 
@@ -82,8 +90,11 @@ pub fn rename(from: &Path<'_>, to: &Path<'_>) -> Result<(), Error> {
         from.validate()?;
         to.validate()?;
         let op = DirectoryOp::RenamePath {
-            start: env::cwd(), from_ptr: from.as_str().as_ptr() as usize, from_len: from.as_str().len(),
-            to_ptr: to.as_str().as_ptr() as usize, to_len: to.as_str().len(),
+            start: env::cwd(),
+            from_ptr: from.as_str().as_ptr() as usize,
+            from_len: from.as_str().len(),
+            to_ptr: to.as_str().as_ptr() as usize,
+            to_len: to.as_str().len(),
         };
         sys_invoke(env::root(), &Invocation::Directory(op))?;
         Ok(())
@@ -92,39 +103,38 @@ pub fn rename(from: &Path<'_>, to: &Path<'_>) -> Result<(), Error> {
 }
 
 pub fn set_permissions(path: &Path<'_>, permissions: Permissions) -> Result<(), Error> {
-    let context = |error: Error| {
-        error.context(format_args!("cannot set permissions on '{}'", path.as_str()))
-    };
+    let context = |error: Error| error.context(format_args!("cannot set permissions on '{}'", path.as_str()));
 
     let file = File::open_with_rights(path, AccessRights::MUTATE).map_err(context)?;
     file.set_permissions(permissions).map_err(context)
 }
 
 pub fn set_owner(path: &Path<'_>, owner: UserID) -> Result<(), Error> {
-    let context = |error: Error| {
-        error.context(format_args!("cannot change owner of '{}'", path.as_str()))
-    };
+    let context = |error: Error| error.context(format_args!("cannot change owner of '{}'", path.as_str()));
 
     let file = File::open_with_rights(path, AccessRights::MUTATE).map_err(context)?;
     file.set_owner(owner).map_err(context)
 }
 
 pub fn remove(path: &Path<'_>) -> Result<(), Error> {
-    if path.as_str().ends_with('/') { return remove_dir(path); }
+    if path.as_str().ends_with('/') {
+        return remove_dir(path);
+    }
     match remove_file(path) {
         Err(error) if error.kind == ErrorKind::IsDirectory => remove_dir(path),
         result => result,
     }
 }
-pub fn open_typed_from(path: &Path<'_>, root: HandleID, cwd: HandleID, rights: AccessRights, expected: ObjectType) -> Result<HandleID, Error> {
+pub fn open_typed_from(
+    path: &Path<'_>,
+    root: HandleID,
+    cwd: HandleID,
+    rights: AccessRights,
+    expected: ObjectType,
+) -> Result<HandleID, Error> {
     path.validate().map_err(Error::from)?;
-    let op = DirectoryOp::OpenTyped {
-        start: cwd,
-        path_ptr: path.as_str().as_ptr() as usize,
-        path_len: path.as_str().len(),
-        rights,
-        expected,
-    };
+    let op =
+        DirectoryOp::OpenTyped { start: cwd, path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), rights, expected };
 
     sys_invoke(root, &Invocation::Directory(op))
         .map(HandleID)

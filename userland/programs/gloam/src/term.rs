@@ -1,16 +1,14 @@
 use core::cmp;
 use core::ops::Range;
-use core::task::Poll;
 
 use vespertine_abi::app::termios::*;
+use vespertine_abi::packet::KIND_BYTES;
 use vstd::fb::Framebuffer;
+use vstd::packet::PacketRef;
 use vstd::prelude::*;
 use vte::Perform;
 
 use crate::font;
-
-use vespertine_abi::packet::KIND_BYTES;
-use vstd::packet::{PacketRef, PendingPacketWrite};
 
 pub const INPUT_BATCH_LIMIT: usize = 4096;
 
@@ -27,9 +25,7 @@ impl TerminalInput {
         }
     }
 
-    pub fn has_pending(&self) -> bool {
-        !self.pending.is_empty() || !self.queued.is_empty()
-    }
+    pub fn has_pending(&self) -> bool { !self.pending.is_empty() || !self.queued.is_empty() }
 
     pub fn flush(&mut self, sink: &Socket) -> Result<(), Error> {
         while self.has_pending() {

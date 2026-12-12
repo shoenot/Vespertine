@@ -22,7 +22,7 @@ pub enum EntryData<'a> {
 }
 
 pub struct Entry<'a> {
-    pub path: String,           // absolute
+    pub path: String, // absolute
     pub data: EntryData<'a>,
 }
 

@@ -13,7 +13,11 @@ use core::ptr::{
 };
 use core::sync::atomic::Ordering;
 
-use crate::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
+use crate::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
+};
 use crate::x86_64::cpu::{
     BootAllocFn,
     KERNEL_CS,
@@ -22,7 +26,15 @@ use crate::x86_64::cpu::{
     USER_SS,
 };
 use crate::x86_64::fpu::{
-    self, CLEAN_FPU_CXT, CLEAN_LEGACY_FPU_CXT, FPU_CXT_SIZE, FpuError, LegacyXtCxt, USE_XSAVE, gen_avx_dummy_fpu, use_xsave
+    self,
+    CLEAN_FPU_CXT,
+    CLEAN_LEGACY_FPU_CXT,
+    FPU_CXT_SIZE,
+    FpuError,
+    LegacyXtCxt,
+    USE_XSAVE,
+    gen_avx_dummy_fpu,
+    use_xsave,
 };
 
 #[derive(Debug)]
@@ -182,7 +194,12 @@ fn init_stack_context(entry_point: usize, arg: usize, stack_base: usize, stack_s
 }
 
 pub fn init_thread_stack(
-    entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, is_user: bool, user_stack_top: usize,
+    entry_point: usize,
+    arg: usize,
+    stack_base: usize,
+    stack_size: usize,
+    is_user: bool,
+    user_stack_top: usize,
 ) -> Result<(usize, *mut u8), ContextError> {
     let fpu_size = FPU_CXT_SIZE.load(Ordering::Relaxed);
 
@@ -209,7 +226,11 @@ pub fn init_thread_stack(
 }
 
 pub fn init_bootstrap_thread_stack(
-    entry_point: usize, arg: usize, stack_base: usize, stack_size: usize, alloc: BootAllocFn,
+    entry_point: usize,
+    arg: usize,
+    stack_base: usize,
+    stack_size: usize,
+    alloc: BootAllocFn,
 ) -> (usize, *mut u8) {
     let extended_context = allocate_bootstrap_extended_context(alloc);
     let switch_addr = init_stack_context(entry_point, arg, stack_base, stack_size, false, 0);
@@ -250,19 +271,31 @@ pub unsafe fn deallocate_extended_context(extended_context: *mut u8) -> Result<(
 
 unsafe extern "sysv64" {
     fn switch_threads_avx(
-        old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
-        tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
+        old_stack_ptr: *mut usize,
+        new_stack_ptr: usize,
+        old_extended_context: *mut u8,
+        new_extended_context: *const u8,
+        tail: Option<extern "sysv64" fn(*mut ())>,
+        tail_arg: *mut (),
     );
 
     fn switch_threads_legacy(
-        old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
-        tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
+        old_stack_ptr: *mut usize,
+        new_stack_ptr: usize,
+        old_extended_context: *mut u8,
+        new_extended_context: *const u8,
+        tail: Option<extern "sysv64" fn(*mut ())>,
+        tail_arg: *mut (),
     );
 }
 
 pub unsafe fn switch_threads(
-    old_stack_ptr: *mut usize, new_stack_ptr: usize, old_extended_context: *mut u8, new_extended_context: *const u8,
-    tail: Option<extern "sysv64" fn(*mut ())>, tail_arg: *mut (),
+    old_stack_ptr: *mut usize,
+    new_stack_ptr: usize,
+    old_extended_context: *mut u8,
+    new_extended_context: *const u8,
+    tail: Option<extern "sysv64" fn(*mut ())>,
+    tail_arg: *mut (),
 ) {
     unsafe {
         if use_xsave() {
@@ -296,5 +329,7 @@ pub unsafe fn reset_extended_context(area: *mut u8) {
     let int_state = interrupts_enabled();
     disable_interrupts();
     unsafe { fpu::load_clean_state(area) };
-    if int_state { enable_interrupts() };
+    if int_state {
+        enable_interrupts()
+    };
 }

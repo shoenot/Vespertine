@@ -162,7 +162,7 @@ impl ProcInfo {
 pub enum ProcSignal {
     // end now, never delivered to proc
     Kill = 1,
-    // cancel current activity 
+    // cancel current activity
     Interrupt = 2,
     // shut down request
     Terminate = 3,

@@ -1,23 +1,29 @@
-use alloc::collections::btree_map::{BTreeMap, Entry};
+use alloc::collections::btree_map::{
+    BTreeMap,
+    Entry,
+};
+
 use vcli::args::{
     Command,
     Opt,
 };
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vstd::auth::AuthClient;
-use vstd::typed::{DateTimeValue, UserDisplay, UserValue, user_value};
 use vespertine_abi::{
     FileStat,
-    ObjectType, UserID,
+    ObjectType,
+    UserID,
 };
+use vstd::auth::AuthClient;
 use vstd::fs::{
-    EntryKind, remove, remove_file, stat
+    EntryKind,
+    stat,
 };
 use vstd::packet::record::{
     DATETIME,
     Field,
     NUMBER,
-    TEXT, USER,
+    TEXT,
+    USER,
 };
 use vstd::packet::{
     PacketOutput,
@@ -25,6 +31,11 @@ use vstd::packet::{
     RecordRows,
 };
 use vstd::prelude::*;
+use vstd::typed::{
+    DateTimeValue,
+    UserValue,
+    user_value,
+};
 
 const HELP_OPTION: Opt = Opt::flag("help", Some('h'), Some("help"));
 
@@ -121,7 +132,14 @@ pub fn ns_stat(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
     emit_entry(&mut out.records(ENTRY)?, name, kind, &info, owner, false)
 }
 
-fn emit_entry(rows: &mut RecordRows<'_, Socket>, name: &str, kind: &str, info: &FileStat, owner: UserValue, compact: bool) -> Result<(), Error> {
+fn emit_entry(
+    rows: &mut RecordRows<'_, Socket>,
+    name: &str,
+    kind: &str,
+    info: &FileStat,
+    owner: UserValue,
+    compact: bool,
+) -> Result<(), Error> {
     let owner_rights = format!("{}", AccessRights::from_file_mode_bits((info.mode >> 6) as u16));
     let others_rights = format!("{}", AccessRights::from_file_mode_bits(info.mode as u16));
     rows.row(

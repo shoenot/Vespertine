@@ -17,11 +17,13 @@ use vliner::{
     LineState,
     Redraw,
 };
-use vstd::HandleReader;
 use vstd::auth::AuthClient;
 use vstd::prelude::*;
 use vstd::term::*;
-use vstd::Process;
+use vstd::{
+    HandleReader,
+    Process,
+};
 
 use crate::runtime::ShellRuntime;
 use crate::sys::ShellResult;
@@ -108,7 +110,10 @@ fn read_prompt(editor: &mut LineState, input: &TerminalReader, output: &Terminal
 }
 
 fn read_prompt_in_edit_mode(
-    editor: &mut LineState, input: &TerminalReader, output: &TerminalWriter, prompt: &str,
+    editor: &mut LineState,
+    input: &TerminalReader,
+    output: &TerminalWriter,
+    prompt: &str,
 ) -> Result<Option<String>, Error> {
     // the reply confirms terminal processed the earlier mode change
     let (rows, cols) = get_termsize()?;

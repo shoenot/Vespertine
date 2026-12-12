@@ -1,6 +1,5 @@
 use alloc::format;
 use alloc::vec::Vec;
-use vstd::env::cwd_rights;
 use core::sync::atomic::{
     AtomicU32,
     AtomicUsize,
@@ -27,7 +26,9 @@ use vstd::fs::{
     resolve,
 };
 use vstd::{
-    Error, NamespaceRights, env
+    Error,
+    NamespaceRights,
+    env,
 };
 use vsys::{
     SysError,
@@ -123,12 +124,16 @@ pub fn exec_stage1() -> Result<(), Error> {
     let futex_addr = &FUTEX as *const AtomicU32 as usize;
 
     // neither thread ever ends: only exec's kill path gets rid of them
-    let _spinner = thread::spawn(|| loop {
-        SPINS.fetch_add(1, Ordering::Relaxed);
+    let _spinner = thread::spawn(|| {
+        loop {
+            SPINS.fetch_add(1, Ordering::Relaxed);
+        }
     })?;
-    let _sleeper = thread::spawn(move || loop {
-        sys_futex_wait(futex_addr, 0);
-        WAKES.fetch_add(1, Ordering::Release);
+    let _sleeper = thread::spawn(move || {
+        loop {
+            sys_futex_wait(futex_addr, 0);
+            WAKES.fetch_add(1, Ordering::Release);
+        }
     })?;
 
     // a failure inside build_image: the image is dropped, the claim is released

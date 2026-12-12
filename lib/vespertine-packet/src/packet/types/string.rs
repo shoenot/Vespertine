@@ -1,7 +1,14 @@
-use alloc::{string::String, vec::Vec};
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use vespertine_abi::packet::TYPE_STRING;
 
-use crate::{Error, payload::{PayloadReader, write_string, write_u32}};
+use crate::Error;
+use crate::payload::{
+    PayloadReader,
+    write_string,
+    write_u32,
+};
 
 pub fn encode_text(text: &str, limit: usize) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();

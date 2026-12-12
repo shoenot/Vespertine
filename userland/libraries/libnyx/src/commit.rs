@@ -4,7 +4,6 @@ use alloc::vec::Vec;
 
 use toml::value::Datetime;
 
-use crate::Result;
 use crate::archive::{
     Archive,
     EntryData,
@@ -13,6 +12,7 @@ use crate::db::Db;
 use crate::fs::{
     Kind,
     PackageFs,
+    RepoSource,
 };
 use crate::manifest::Manifest;
 use crate::plan::{
@@ -27,22 +27,16 @@ use crate::record::{
     record_path,
     render_record,
 };
-use crate::registry;
-use crate::fs::RepoSource;
-use crate::Error;
+use crate::{
+    Error,
+    Result,
+    registry,
+};
 
 const STAGED: &str = ".nyx-new";
 
 // never remove these even when empty
-const KEEP: &[&str] = &[
-    "/Programs",
-    "/System",
-    "/System/POSIX",
-    "/System/POSIX/bin",
-    "/System/Libraries",
-    "/System/Headers",
-    PACKAGES_DIR,
-];
+const KEEP: &[&str] = &["/Programs", "/System", "/System/POSIX", "/System/POSIX/bin", "/System/Libraries", "/System/Headers", PACKAGES_DIR];
 
 fn replace(fs: &impl PackageFs, path: &str, bytes: &[u8]) -> Result<()> {
     let staged = format!("{path}{STAGED}");
@@ -113,9 +107,7 @@ pub fn remove(fs: &impl PackageFs, plan: &RemovePlan) -> Result<()> {
     registry::regenerate(fs, &Db::load(fs)?)
 }
 
-fn remove_paths<'a>(
-    fs: &impl PackageFs, files: impl Iterator<Item = &'a str>, dirs: impl Iterator<Item = &'a str>,
-) -> Result<()> {
+fn remove_paths<'a>(fs: &impl PackageFs, files: impl Iterator<Item = &'a str>, dirs: impl Iterator<Item = &'a str>) -> Result<()> {
     for path in files {
         if fs.kind(path)?.is_some() {
             fs.remove_file(path)?;

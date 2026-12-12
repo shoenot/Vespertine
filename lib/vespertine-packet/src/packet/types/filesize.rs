@@ -1,7 +1,10 @@
-use alloc::{format, string::String};
+use alloc::format;
+use alloc::string::String;
+
 use vespertine_abi::packet::TYPE_FILESIZE;
 
-use crate::{Error, payload::PayloadReader};
+use crate::Error;
+use crate::payload::PayloadReader;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileSizeValue {

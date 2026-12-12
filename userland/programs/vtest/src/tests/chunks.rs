@@ -1,13 +1,29 @@
-use vespertine_abi::packet::{KIND_BYTES, KIND_VALUE};
-use vstd::launcher::{Program, Stdio};
-use vstd::typed::{DATETIME_HAS_OFFSET, DateTimeValue};
+use vespertine_abi::packet::{
+    KIND_BYTES,
+    KIND_TYPE_DESCRIPTION,
+    KIND_VALUE,
+    TYPE_FIRST_RECORD,
+};
+use vstd::launcher::{
+    Program,
+    Stdio,
+};
 use vstd::packet::{
-    Packet, PacketOutput, PacketReader, Presentation, ServicePacketReader, decode_datetime_value, decode_u64_value, encode_datetime_value, encode_u64_value,
+    Packet,
+    PacketRef,
+    ServicePacketReader,
+    encode_datetime_value,
 };
 use vstd::socket::Socket;
-use vstd::{Error, ErrorKind, Read, Write, env};
-use vespertine_abi::packet::{KIND_TYPE_DESCRIPTION, TYPE_FIRST_RECORD};
-use vstd::packet::{PacketRef, PendingPacketWrite, PipelineReadError, PipelineReader, RecordDescriptor};
+use vstd::typed::{
+    DATETIME_HAS_OFFSET,
+    DateTimeValue,
+};
+use vstd::{
+    Error,
+    Read,
+    env,
+};
 
 fn sample_date() -> DateTimeValue {
     DateTimeValue {
@@ -20,31 +36,38 @@ fn sample_date() -> DateTimeValue {
     }
 }
 
-fn next_packet(
-    reader: &mut ServicePacketReader,
-    source: &Socket,
-) -> Result<Packet, Error> {
-    reader.read_packet(source)?
-        .ok_or_else(|| Error::end_of_stream("missing chunk probe packet".into()))
+fn next_packet(reader: &mut ServicePacketReader, source: &Socket) -> Result<Packet, Error> {
+    reader.read_packet(source)?.ok_or_else(|| Error::end_of_stream("missing chunk probe packet".into()))
 }
 
 pub fn posix_packet_adapter_test() -> Result<(), Error> {
-    use vespertine_abi::{Invocation, ProcTermReason, Signal, WaitItem, WaitOp};
-    use vstd::launcher::{Launcher, Place};
+    use vespertine_abi::{
+        Invocation,
+        ProcTermReason,
+        Signal,
+        WaitItem,
+        WaitOp,
+    };
+    use vstd::launcher::{
+        Launcher,
+        Place,
+    };
     use vstd::packet::record::encode_description;
 
     let mut launcher = Launcher::connect()?;
     let mut run = |mode: &str, source: &Socket, sink: &Socket| -> Result<(), Error> {
         let child = launcher.launch_with_capabilities(
-            Program::App("ctest"), &[mode.into()],
+            Program::App("ctest"),
+            &[mode.into()],
             Stdio { source: source.handle(), sink: sink.handle(), report: env::report() },
-            Place::root(), Place::cwd(), &[], &[],
+            Place::root(),
+            Place::cwd(),
+            &[],
+            &[],
         )?;
         let result = (|| {
             child.resume()?;
-            let mut item = WaitItem {
-                handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0),
-            };
+            let mut item = WaitItem { handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0) };
             let op = Invocation::Wait(WaitOp::ManyTimed {
                 items_ptr: core::ptr::addr_of_mut!(item) as usize,
                 count: 1,

@@ -1,13 +1,15 @@
 use alloc::collections::btree_map::BTreeMap;
+
 pub use vespertine_abi::{
     AccessRights,
     HandleID,
 };
+
 use crate::object::invoke::InvocationError;
 use crate::object::{
-    KObj,
     HandleEntry,
     InvocationResult,
+    KObj,
 };
 
 #[derive(Debug)]
@@ -20,9 +22,7 @@ pub struct HandleTable {
 impl HandleTable {
     pub const fn new() -> Self { Self { entries: BTreeMap::new(), next_id: 100, sealed: false } }
 
-    pub fn insert(&mut self, object: KObj, rights: AccessRights) -> HandleID {
-        self.insert_entry(HandleEntry::direct(object, rights))
-    }
+    pub fn insert(&mut self, object: KObj, rights: AccessRights) -> HandleID { self.insert_entry(HandleEntry::direct(object, rights)) }
 
     pub fn insert_entry(&mut self, entry: HandleEntry) -> HandleID {
         let id = HandleID(self.next_id);
@@ -47,7 +47,9 @@ impl HandleTable {
     }
 
     pub fn insert_entry_foreign(&mut self, entry: HandleEntry) -> Result<HandleID, InvocationError> {
-        if self.sealed() { return Err(InvocationError::BrokenPipe) };
+        if self.sealed() {
+            return Err(InvocationError::BrokenPipe);
+        };
         Ok(self.insert_entry(entry))
     }
 
@@ -55,19 +57,16 @@ impl HandleTable {
         self.duplicate_with_descendants(id, requested_rights, AccessRights::new())
     }
 
-    pub fn duplicate_with_descendants(&mut self, id: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<HandleID> {
-        let entry = self.get(&id).ok_or(InvocationError::InvalidHandle)?
-            .attenuated(rights, descendant_rights)?;
+    pub fn duplicate_with_descendants(
+        &mut self, id: HandleID, rights: AccessRights, descendant_rights: AccessRights,
+    ) -> InvocationResult<HandleID> {
+        let entry = self.get(&id).ok_or(InvocationError::InvalidHandle)?.attenuated(rights, descendant_rights)?;
         Ok(self.insert_entry(entry))
     }
 
-    pub fn sealed(&self) -> bool {
-        self.sealed
-    }
+    pub fn sealed(&self) -> bool { self.sealed }
 
-    pub fn seal(&mut self) {
-        self.sealed = true;
-    }
+    pub fn seal(&mut self) { self.sealed = true; }
 
     pub fn get(&self, id: &HandleID) -> Option<&HandleEntry> { self.entries.get(id) }
 

@@ -1,12 +1,23 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vespertine_abi::{AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, ProcManOp};
-use vstd::exec::{Namespace, NamespaceBinding, NamespaceSource};
+use vespertine_abi::{
+    AccessRights,
+    CapabilityGrant,
+    CapabilityID,
+    HandleID,
+    Invocation,
+    ProcManOp,
+};
+use vstd::Process;
+use vstd::exec::{
+    Namespace,
+    NamespaceBinding,
+    NamespaceSource,
+};
 use vstd::fs::open_directory_from;
 use vstd::launcher::cwd_rights;
 use vstd::prelude::*;
-use vstd::Process;
 use vsys::sys_invoke;
 
 use crate::handle::Owned;
@@ -93,9 +104,9 @@ pub struct AbsPath(String);
 impl AbsPath {
     pub fn new(path: impl Into<String>) -> Result<Self, Error> {
         let path = path.into();
-        let valid = path.starts_with('/')
-            && (path == "/" || !path.ends_with('/'))
-            && path.split('/').skip(1).all(|part| path == "/" || (!part.is_empty() && part != "." && part != ".."));
+        let valid = path.starts_with('/') &&
+            (path == "/" || !path.ends_with('/')) &&
+            path.split('/').skip(1).all(|part| path == "/" || (!part.is_empty() && part != "." && part != ".."));
         if !valid {
             return Err(Error::invalid_argument(format!("'{path}' is not a normalized absolute path")));
         }
@@ -185,20 +196,14 @@ fn create_view(manager: HandleID, bindings: &[Binding]) -> Result<Namespace, Err
                 source: NamespaceSource::Tree { handle: grant.id(), descendant_ceiling: *below },
                 ceiling: *here,
             },
-            BindingSource::Object { handle, rights } => NamespaceBinding {
-                destination: binding.at.as_str(),
-                source: NamespaceSource::Object(handle.id()),
-                ceiling: *rights,
+            BindingSource::Object { handle, rights } => {
+                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Object(handle.id()), ceiling: *rights }
             },
-            BindingSource::CreateSlot { grant, rights } => NamespaceBinding {
-                destination: binding.at.as_str(),
-                source: NamespaceSource::Slot(grant.id()),
-                ceiling: *rights,
+            BindingSource::CreateSlot { grant, rights } => {
+                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Slot(grant.id()), ceiling: *rights }
             },
-            BindingSource::Directory => NamespaceBinding {
-                destination: binding.at.as_str(),
-                source: NamespaceSource::Directory,
-                ceiling: AccessRights::new(),
+            BindingSource::Directory => {
+                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Directory, ceiling: AccessRights::new() }
             },
         })
         .collect();

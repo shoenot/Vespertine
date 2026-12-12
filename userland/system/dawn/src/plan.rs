@@ -3,10 +3,21 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vconfig::ConfigError;
-use vconfig::manifest::{AppManifest, validate_component};
-use vconfig::policy::{AppPolicy, BindKey, BindRule, Grants};
+use vconfig::manifest::{
+    AppManifest,
+    validate_component,
+};
+use vconfig::policy::{
+    AppPolicy,
+    BindKey,
+    BindRule,
+    Grants,
+};
 use vespertine_abi::tag::*;
-use vespertine_abi::{AccessRights as R, CapabilityID};
+use vespertine_abi::{
+    AccessRights as R,
+    CapabilityID,
+};
 use vstd::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,8 +144,8 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
 
     // bindings can't nest
     let has = |test: fn(&PlannedBind) -> bool| binds.iter().any(test);
-    if has(|bind| matches!(bind, PlannedBind::System { .. }))
-        && has(|bind| match bind {
+    if has(|bind| matches!(bind, PlannedBind::System { .. })) &&
+        has(|bind| match bind {
             PlannedBind::Tree { path, at, .. } => path == at,
             PlannedBind::Home { .. } | PlannedBind::Service(_) => true,
             _ => false,
@@ -150,8 +161,11 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
         (false, _) => None,
         (true, false) => return Err(Error::access_denied("policy does not allow inheriting the caller's view".into())),
         (true, true) => {
-            if has(|bind| !matches!(bind, PlannedBind::Capability(_))) || !wants.cwd.rights.is_empty() || !wants.arguments.rights.is_empty() {
-                return Err(Error::invalid_argument("an app that inherits its view cannot declare namespace binds, [cwd], or [arguments]".into()));
+            if has(|bind| !matches!(bind, PlannedBind::Capability(_))) || !wants.cwd.rights.is_empty() || !wants.arguments.rights.is_empty()
+            {
+                return Err(Error::invalid_argument(
+                    "an app that inherits its view cannot declare namespace binds, [cwd], or [arguments]".into(),
+                ));
             }
             let ceiling = rights(&wants.root.rights)? & rights(&allows.root.rights)?;
             if !ceiling.contains(R::TRAVERSE) {

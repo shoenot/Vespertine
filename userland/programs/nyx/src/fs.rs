@@ -1,15 +1,35 @@
-use alloc::string::String;
-use alloc::vec;
+use alloc::string::{
+    String,
+    ToString,
+};
 use alloc::vec::Vec;
-use alloc::string::ToString;
-use vstd::prelude::Path;
-use libnyx::fs::{Kind, PackageFs};
+use alloc::{
+    format,
+    vec,
+};
+
 use libnyx::Error as PkgError;
-use vstd::fs::{self, Dir, File};
-use alloc::format;
-use libnyx::fs::RepoSource;
-use libnyx::index::{INDEX_FILE, Index, REPOSITORY_DIR, parse_index};
-use vstd::prelude::{Error, ErrorKind};
+use libnyx::fs::{
+    Kind,
+    PackageFs,
+    RepoSource,
+};
+use libnyx::index::{
+    INDEX_FILE,
+    Index,
+    REPOSITORY_DIR,
+    parse_index,
+};
+use vstd::fs::{
+    self,
+    Dir,
+    File,
+};
+use vstd::prelude::{
+    Error,
+    ErrorKind,
+    Path,
+};
 
 pub struct VespertineFs;
 
@@ -56,9 +76,7 @@ impl PackageFs for VespertineFs {
         self.write(path, &bytes)
     }
 
-    fn rename(&self, from: &str, to: &str) -> libnyx::Result<()> {
-        fs::rename(&Path::new(from), &Path::new(to)).map_err(err(to))
-    }
+    fn rename(&self, from: &str, to: &str) -> libnyx::Result<()> { fs::rename(&Path::new(from), &Path::new(to)).map_err(err(to)) }
 
     fn remove_file(&self, path: &str) -> libnyx::Result<()> { fs::remove_file(&Path::new(path)).map_err(err(path)) }
 

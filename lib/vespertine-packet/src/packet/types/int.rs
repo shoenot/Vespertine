@@ -1,8 +1,17 @@
 use alloc::format;
-use vespertine_abi::packet::{KIND_VALUE, TYPE_U64};
+
+use vespertine_abi::packet::{
+    KIND_VALUE,
+    TYPE_U64,
+};
 use vespertine_io::Write;
 
-use crate::{Error, packet::{PacketRef, write_packet}, payload::PayloadReader};
+use crate::Error;
+use crate::packet::{
+    PacketRef,
+    write_packet,
+};
+use crate::payload::PayloadReader;
 
 pub fn encode_u64_value(value: u64) -> [u8; 12] {
     let mut bytes = [0; 12];

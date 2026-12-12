@@ -150,11 +150,8 @@ fn validate_lengths(values: &[Field<'_>]) -> Result<(), Error> {
     Ok(())
 }
 
-pub const VREG_SERVICE: ServiceDescriptor = ServiceDescriptor {
-    path: "/Services/VRegistry",
-    capability: CAP_VREG_CONNECT,
-    rights: AccessRights::READ.union(AccessRights::WRITE),
-};
+pub const VREG_SERVICE: ServiceDescriptor =
+    ServiceDescriptor { path: "/Services/VRegistry", capability: CAP_VREG_CONNECT, rights: AccessRights::READ.union(AccessRights::WRITE) };
 
 pub struct VRegistryClient {
     session: ServiceClient<Socket>,

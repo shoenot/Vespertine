@@ -69,18 +69,11 @@ fn read_invocation(addr: usize) -> Result<Invocation, SysError> {
     decode_invocation(&packet)
 }
 
-fn duplicate_handle(
-    handle: HandleID,
-    rights: usize,
-    descendant_rights: usize,
-) -> Result<usize, InvocationError> {
+fn duplicate_handle(handle: HandleID, rights: usize, descendant_rights: usize) -> Result<usize, InvocationError> {
     let rights = AccessRights(u8::try_from(rights).map_err(|_| InvocationError::InvalidArgument)?);
-    let descendant_rights = AccessRights(
-        u8::try_from(descendant_rights).map_err(|_| InvocationError::InvalidArgument)?,
-    );
+    let descendant_rights = AccessRights(u8::try_from(descendant_rights).map_err(|_| InvocationError::InvalidArgument)?);
     let process = current_process().ok_or(InvocationError::InvalidHandle)?;
-    let duplicate = process.handles.write()
-        .duplicate_with_descendants(handle, rights, descendant_rights)?;
+    let duplicate = process.handles.write().duplicate_with_descendants(handle, rights, descendant_rights)?;
     Ok(duplicate.0)
 }
 

@@ -55,9 +55,7 @@ fn encode_envelope(id: u32, tag: u32, body: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(payload)
 }
 
-pub fn encode_request(request: Request<'_>) -> Result<Vec<u8>, Error> {
-    encode_envelope(request.id, request.operation, request.arguments)
-}
+pub fn encode_request(request: Request<'_>) -> Result<Vec<u8>, Error> { encode_envelope(request.id, request.operation, request.arguments) }
 
 pub fn encode_reply(reply: Reply<'_>) -> Result<Vec<u8>, Error> {
     let (status, body) = match reply.body {

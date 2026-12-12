@@ -1,6 +1,9 @@
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::{
+    Arc,
+    Weak,
+};
 use core::task::Waker;
 
 use async_trait::async_trait;
@@ -20,9 +23,14 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::ipc::socket::SocketEndpoint;
-use crate::object::obj::{HandleEntry, KernelObject};
+use crate::object::obj::{
+    HandleEntry,
+    KernelObject,
+};
 use crate::process::{
-    Process, ProcessControlBlock, current_process
+    Process,
+    ProcessControlBlock,
+    current_process,
 };
 use crate::sync::Mutex;
 
@@ -38,7 +46,9 @@ pub struct Portal {
 }
 
 impl Portal {
-    pub(crate) fn create(owner: &Process, capability: CapabilityID, max_rights: AccessRights) -> Result<(Arc<Self>, Arc<SocketEndpoint>), InvocationError> {
+    pub(crate) fn create(
+        owner: &Process, capability: CapabilityID, max_rights: AccessRights,
+    ) -> Result<(Arc<Self>, Arc<SocketEndpoint>), InvocationError> {
         let (accept_rx, accept_tx) = SocketEndpoint::new_pair(Some(owner.default_pool.state()))?;
         Ok((Arc::new(Self { owner: Arc::downgrade(owner), accept_tx, capability, max_rights }), accept_rx))
     }
@@ -119,12 +129,7 @@ impl PortalSession {
         }
     }
 
-    fn offer(
-        &self,
-        handle: HandleID,
-        max_rights: AccessRights,
-        max_descendant_rights: AccessRights,
-    ) -> Result<usize, InvocationError> {
+    fn offer(&self, handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights) -> Result<usize, InvocationError> {
         if max_rights.is_empty() && max_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
@@ -133,9 +138,7 @@ impl PortalSession {
 
         // resolve and pin the exact object now. closing or
         // reusing the original handle cannot change the offer.
-        let offered = process.handles.read()
-            .resolve_entry(handle, max_rights)?
-            .attenuated(max_rights, max_descendant_rights)?;
+        let offered = process.handles.read().resolve_entry(handle, max_rights)?.attenuated(max_rights, max_descendant_rights)?;
 
         let mut offers = self.outgoing_offers().lock();
 
@@ -152,7 +155,9 @@ impl PortalSession {
         Ok(offer_id)
     }
 
-    fn accept(&self, offer_id: usize, requested_rights: AccessRights, requested_descendant_rights: AccessRights) -> Result<usize, InvocationError> {
+    fn accept(
+        &self, offer_id: usize, requested_rights: AccessRights, requested_descendant_rights: AccessRights,
+    ) -> Result<usize, InvocationError> {
         if requested_rights.is_empty() && requested_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
@@ -202,8 +207,7 @@ impl KernelObject for Portal {
         let owner = self.owner.upgrade().ok_or(InvocationError::BrokenPipe)?;
         let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
         let (client_endpoint, server_endpoint) = SocketEndpoint::new_pair(Some(caller.default_pool.state()))?;
-        let (client_session, server_session) =
-            PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), owner.clone());
+        let (client_session, server_session) = PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), owner.clone());
 
         let (server_handle, caller_process_handle) = {
             let mut handles = owner.handles.write();
@@ -254,15 +258,11 @@ impl KernelObject for PortalSession {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.accept(offer_id, requested_rights, AccessRights::new())
             },
-            Invocation::Portal(PortalOp::OfferWithDescendants {
-                handle, max_rights, max_descendant_rights,
-            }) => {
+            Invocation::Portal(PortalOp::OfferWithDescendants { handle, max_rights, max_descendant_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer(handle, max_rights, max_descendant_rights)
             },
-            Invocation::Portal(PortalOp::AcceptWithDescendants {
-                offer_id, requested_rights, requested_descendant_rights,
-            }) => {
+            Invocation::Portal(PortalOp::AcceptWithDescendants { offer_id, requested_rights, requested_descendant_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.accept(offer_id, requested_rights, requested_descendant_rights)
             },
@@ -270,9 +270,7 @@ impl KernelObject for PortalSession {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.revoke(offer_id)
             },
-            Invocation::Portal(PortalOp::Connect { .. }) => {
-                Err(InvocationError::UnsupportedOperation)
-            },
+            Invocation::Portal(PortalOp::Connect { .. }) => Err(InvocationError::UnsupportedOperation),
             other => self.endpoint.invoke(other, calling_rights, ctx).await,
         }
     }

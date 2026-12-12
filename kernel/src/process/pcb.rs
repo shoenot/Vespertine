@@ -1,11 +1,102 @@
-use core::{pin::Pin, ptr::null, sync::atomic::{AtomicUsize, Ordering}, task::{Context, Poll}};
+use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::pin::Pin;
+use core::ptr::null;
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
+use core::task::{
+    Context,
+    Poll,
+};
 
-use alloc::{string::String, sync::Arc, vec::Vec};
-use hal::{context::reset_extended_context, cpu::set_user_thread_pointer, interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled}, mmu::load_cr3};
-use vespertine_abi::{AccessRights, HandleID, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage};
+use hal::context::reset_extended_context;
+use hal::cpu::set_user_thread_pointer;
+use hal::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
+};
+use hal::mmu::load_cr3;
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+    ProcInfo,
+    ProcOp,
+    ProcSignal,
+    ProcSignalSet,
+    ProcState,
+    ProcTermReason,
+    ProcessInitPackage,
+};
 
-use crate::{cpu::current_core_mut, executor::{async_sleep::AsyncSleep, waiter::{AsyncWaiter, WaiterList, wake_all}}, klogln_serial, memory::{ALLOCATOR, PAGE_SIZE_4K, kernel_heap_allocated, vmm::{VirtMemManager, VmError}, vmo::AnonymousVmo}, object::{HandleEntry, KObj, handle::HandleTable, invoke::{InvocationError, InvokeContext}, mempool::MemPool}, process::{DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, INIT_PID, LifecycleState, ProcLifecycle, ProcTermination, WaitManyFuture, current_process, get_new_pid, notifications::{NotificationClaim, NotificationReceiver}, procman::{StartupBuffers, resolve_grants}, register_process, unregister_process}, program::{env::ProcessEnvironment, load_elf}, sched::{Thread, ThreadPin, UserEntry, dispatch::{enqueue_new_user_thread, request_thread_termination}}, security::credentials::Credentials, sync::{IrqTicketLock, RwLock}, syscall::futex::FutexTable};
-
+use crate::cpu::current_core_mut;
+use crate::executor::async_sleep::AsyncSleep;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::memory::vmm::{
+    VirtMemManager,
+    VmError,
+};
+use crate::memory::vmo::AnonymousVmo;
+use crate::memory::{
+    ALLOCATOR,
+    PAGE_SIZE_4K,
+    kernel_heap_allocated,
+};
+use crate::object::handle::HandleTable;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::mempool::MemPool;
+use crate::object::{
+    HandleEntry,
+    KObj,
+};
+use crate::process::notifications::{
+    NotificationClaim,
+    NotificationReceiver,
+};
+use crate::process::procman::{
+    StartupBuffers,
+    resolve_grants,
+};
+use crate::process::{
+    DEFAULT_PROCESS_MEMORY_LIMIT,
+    DEFAULT_PROCESS_MEMORY_MAXIMUM,
+    INIT_PID,
+    LifecycleState,
+    ProcLifecycle,
+    ProcTermination,
+    WaitManyFuture,
+    current_process,
+    get_new_pid,
+    register_process,
+    unregister_process,
+};
+use crate::program::env::ProcessEnvironment;
+use crate::program::load_elf;
+use crate::sched::dispatch::{
+    enqueue_new_user_thread,
+    request_thread_termination,
+};
+use crate::sched::{
+    Thread,
+    ThreadPin,
+    UserEntry,
+};
+use crate::security::credentials::Credentials;
+use crate::sync::{
+    IrqTicketLock,
+    RwLock,
+};
+use crate::syscall::futex::FutexTable;
 
 pub type Process = Arc<ProcessControlBlock>;
 
@@ -94,24 +185,23 @@ struct NewImage {
     entry: UserEntry,
 }
 
-fn copy_entry(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> {
-    entry.attenuated(entry.rights, entry.descendant_rights)
-}
+fn copy_entry(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> { entry.attenuated(entry.rights, entry.descendant_rights) }
 
 impl ProcessControlBlock {
-    pub fn new_unregistered(mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>) -> Result<Process, VmError> {
+    pub fn new_unregistered(
+        mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>,
+    ) -> Result<Process, VmError> {
         init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
 
         let vmm = VirtMemManager::try_new(&ALLOCATOR)?;
         let root_addr = AtomicUsize::new(vmm.address_space_root());
 
-        let lifecycle =
-            IrqTicketLock::new(LifecycleState { 
-                phase: ProcLifecycle::Running, 
-                initial_thread: None, 
-                notification_claim: None,
-                exec_in_progress: false,
-            });
+        let lifecycle = IrqTicketLock::new(LifecycleState {
+            phase: ProcLifecycle::Running,
+            initial_thread: None,
+            notification_claim: None,
+            exec_in_progress: false,
+        });
 
         Ok(Arc::new(Self {
             proc_id: get_new_pid(),
@@ -138,8 +228,7 @@ impl ProcessControlBlock {
 
     pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
         let pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
-        let proc = Self::new_unregistered(init_table, name, credentials, pool)
-            .expect("cannot create kernel process address space");
+        let proc = Self::new_unregistered(init_table, name, credentials, pool).expect("cannot create kernel process address space");
         register_process(&proc);
         proc
     }
@@ -422,8 +511,7 @@ impl ProcessControlBlock {
     ) -> Result<ExecHandles, InvocationError> {
         let handles = self.handles.read();
         let slot = |id: usize| handles.get(&HandleID(id)).ok_or(InvocationError::InvalidHandle).and_then(copy_entry);
-        let optional =
-            |id: HandleID, rights: AccessRights| (id != HandleID::NONE).then(|| handles.resolve(id, rights)).transpose();
+        let optional = |id: HandleID, rights: AccessRights| (id != HandleID::NONE).then(|| handles.resolve(id, rights)).transpose();
 
         Ok(ExecHandles {
             executable: handles.resolve(exec_handle, AccessRights::READ | AccessRights::EXECUTE)?,
@@ -580,7 +668,7 @@ impl ProcessControlBlock {
         Ok(entry)
     }
 
-    pub (super) async fn execute(&self, ctx: InvokeContext<'_>, op: ProcOp) -> Result<usize, InvocationError> {
+    pub(super) async fn execute(&self, ctx: InvokeContext<'_>, op: ProcOp) -> Result<usize, InvocationError> {
         let ProcOp::Execute {
             name_ptr,
             name_len,
@@ -638,4 +726,3 @@ impl ProcessControlBlock {
         Ok(0) // dispatch_syscall sees exec_entry and never delivers this
     }
 }
-

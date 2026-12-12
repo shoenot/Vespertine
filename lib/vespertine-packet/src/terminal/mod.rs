@@ -1,12 +1,26 @@
-use vespertine_abi::app::termios::{Termios, WinSize};
-use vespertine_abi::packet::{KIND_REQUEST, START_PREFIX_LEN};
-use vespertine_io::{IoError, Read};
+use vespertine_abi::app::termios::{
+    Termios,
+    WinSize,
+};
+use vespertine_abi::packet::{
+    KIND_REQUEST,
+    START_PREFIX_LEN,
+};
+use vespertine_io::{
+    IoError,
+    Read,
+};
 
+use crate::Error;
 use crate::packet::{
-    PacketReader, PacketRef, ReplyBody, Request, decode_reply, encode_request,
+    PacketReader,
+    PacketRef,
+    ReplyBody,
+    Request,
+    decode_reply,
+    encode_request,
 };
 use crate::payload::PayloadReader;
-use crate::Error;
 
 pub const GET_TERMIOS: u32 = 1;
 pub const SET_TERMIOS: u32 = 2;
@@ -50,12 +64,8 @@ pub fn decode_termios(bytes: &[u8]) -> Result<Termios, Error> {
 
 pub fn decode_winsize(bytes: &[u8]) -> Result<WinSize, Error> {
     let mut reader = PayloadReader::new(bytes);
-    let size = WinSize {
-        ws_row: reader.read_u16()?,
-        ws_col: reader.read_u16()?,
-        ws_xpixel: reader.read_u16()?,
-        ws_ypixel: reader.read_u16()?,
-    };
+    let size =
+        WinSize { ws_row: reader.read_u16()?, ws_col: reader.read_u16()?, ws_xpixel: reader.read_u16()?, ws_ypixel: reader.read_u16()? };
     reader.finish()?;
     Ok(size)
 }
@@ -68,9 +78,7 @@ pub fn decode_cursor(bytes: &[u8]) -> Result<(usize, usize), Error> {
     Ok((row, col))
 }
 
-pub fn decode_ack(bytes: &[u8]) -> Result<(), Error> {
-    PayloadReader::new(bytes).finish()
-}
+pub fn decode_ack(bytes: &[u8]) -> Result<(), Error> { PayloadReader::new(bytes).finish() }
 
 // hold the client lock across this whole call, zero = failed session
 pub fn exchange<R, T>(
@@ -94,9 +102,7 @@ where
     *next_id = 0;
     publish(PacketRef::new(KIND_REQUEST, &payload))?;
 
-    let packet = control_reader()
-        .read_packet(replies)?
-        .ok_or_else(|| Error::invalid_encoding("terminal closed the reply pipe".into()))?;
+    let packet = control_reader().read_packet(replies)?.ok_or_else(|| Error::invalid_encoding("terminal closed the reply pipe".into()))?;
     let reply = decode_reply(packet.as_ref())?;
     if reply.id != id || packet.display.is_some() {
         return Err(Error::invalid_encoding("unexpected terminal control reply".into()).into());

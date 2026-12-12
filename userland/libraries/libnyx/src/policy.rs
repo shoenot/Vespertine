@@ -1,5 +1,8 @@
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::{
+    String,
+    ToString,
+};
 
 use serde::Serialize;
 use toml::Table;

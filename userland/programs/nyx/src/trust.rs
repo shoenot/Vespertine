@@ -1,13 +1,13 @@
+use libnyx::policy::{
+    POLICY_APPS,
+    unsafe_policy,
+};
 use vcli::args::{
     Command,
     Opt,
 };
 use vconfig::ConfigError;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use libnyx::policy::{
-    POLICY_APPS,
-    unsafe_policy,
-};
 use vstd::fs::{
     self,
     EntryKind,
@@ -86,9 +86,8 @@ pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(
 
 fn trust(bundle: &str) -> Result<(String, String, bool), Error> {
     let manifest_path = format!("{bundle}/manifest.toml");
-    let manifest = File::open(&Path::new(&manifest_path))?
-        .read_to_string()
-        .map_err(|e| e.context(format_args!("cannot read '{manifest_path}'")))?;
+    let manifest =
+        File::open(&Path::new(&manifest_path))?.read_to_string().map_err(|e| e.context(format_args!("cannot read '{manifest_path}'")))?;
     let policy = unsafe_policy(&manifest, &manifest_path).map_err(config_error)?;
 
     let path = format!("{POLICY_APPS}/{}.toml", policy.app);

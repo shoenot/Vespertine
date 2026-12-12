@@ -1,22 +1,43 @@
 use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::{
+    String,
+    ToString,
+};
 use core::fmt::Write as _;
 
 use vespertine_abi::packet::{
-    KIND_ITEM, KIND_VALUE, TYPE_DATETIME, TYPE_FILESIZE, TYPE_FIRST_RECORD, TYPE_LIST, TYPE_STRING, TYPE_U64, TYPE_USER,
-};
-use super::types::{
-    datetime::datetime_display,
-    filesize::{decode_filesize_value, format_filesize},
-    list::decode_list,
-    string::decode_text,
-    user::{decode_user_value, user_display},
+    KIND_ITEM,
+    KIND_VALUE,
+    TYPE_DATETIME,
+    TYPE_FILESIZE,
+    TYPE_FIRST_RECORD,
+    TYPE_LIST,
+    TYPE_STRING,
+    TYPE_U64,
+    TYPE_USER,
 };
 
-use super::{PacketRef, decode_datetime_value, decode_item, decode_u64_value, record};
+use super::types::datetime::datetime_display;
+use super::types::filesize::{
+    decode_filesize_value,
+    format_filesize,
+};
+use super::types::list::decode_list;
+use super::types::string::decode_text;
+use super::types::user::{
+    decode_user_value,
+    user_display,
+};
+use super::{
+    PacketRef,
+    decode_datetime_value,
+    decode_item,
+    decode_u64_value,
+    record,
+};
 use crate::Error;
-use crate::packet::record::{Field, RecordSchema};
-use crate::packet::types::user::{UserDisplayStyle};
+use crate::packet::record::RecordSchema;
+use crate::packet::types::user::UserDisplayStyle;
 
 /// format the payload of a packet that has no explicit display
 pub fn format_packet_value(packet: PacketRef<'_>, schemas: &record::SchemaTable, text_limit: usize) -> Result<String, Error> {
@@ -51,8 +72,7 @@ fn format_value(payload: &[u8], schemas: &record::SchemaTable, text_limit: usize
             Ok(text)
         },
         tag if tag >= TYPE_FIRST_RECORD => {
-            let schema = schemas.lookup(payload)?
-                .ok_or_else(|| Error::invalid_encoding(format!("no schema for record type {tag}")))?;
+            let schema = schemas.lookup(payload)?.ok_or_else(|| Error::invalid_encoding(format!("no schema for record type {tag}")))?;
             let fields = record::decode_fields(&schema, payload)?;
 
             let mut text = String::new();
@@ -126,11 +146,11 @@ pub fn format_record(schema: &RecordSchema, payload: &[u8], requested: &[&str]) 
         }
     } else {
         for &name in requested {
-            let index = schema.fields.iter()
+            let index = schema
+                .fields
+                .iter()
                 .position(|(key, _)| key == name)
-                .ok_or_else(|| Error::invalid_argument(
-                    format!("{} has no field {name:?}", schema.name)
-                ))?;
+                .ok_or_else(|| Error::invalid_argument(format!("{} has no field {name:?}", schema.name)))?;
             format_record_field(&mut display, name, &fields[index]);
         }
     }

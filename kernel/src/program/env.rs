@@ -1,5 +1,8 @@
 use alloc::vec::Vec;
-use core::ptr::{copy_nonoverlapping, null};
+use core::ptr::{
+    copy_nonoverlapping,
+    null,
+};
 
 use vespertine_abi::{
     AT_VESPERTINE_INITPKG,
@@ -69,18 +72,8 @@ impl ProcessEnvironment {
     }
 
     pub fn inject(
-        stack_vmo: &AnonymousVmo, 
-        stack_vaddr: usize, 
-        stack_size: usize, 
-        capabilities: &[CapabilityGrant], 
-        args_buffer: &[u8], 
-        argc: usize,
-        env_buffer: &[u8], 
-        startup: &[u8], 
-        mut initpkg: ProcessInitPackage, 
-        entry_point: usize, 
-        phdr_addr: usize, 
-        phnum: usize,
+        stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
+        env_buffer: &[u8], startup: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize, phnum: usize,
         base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
         let envc = count_strings(env_buffer);
@@ -121,14 +114,14 @@ impl ProcessEnvironment {
 
         let pkg_vaddr = base_vaddr + layout.pkg;
         let auxv = [
-            (3, phdr_addr),   // AT_PHDR
-            (4, 56),          // AT_PHENT
-            (5, phnum),       // AT_PHNUM
+            (3, phdr_addr),    // AT_PHDR
+            (4, 56),           // AT_PHENT
+            (5, phnum),        // AT_PHNUM
             (6, PAGE_SIZE_4K), // AT_PAGESZ
-            (7, base_addr),   // AT_BASE
-            (9, entry_point), // AT_ENTRY
+            (7, base_addr),    // AT_BASE
+            (9, entry_point),  // AT_ENTRY
             (AT_VESPERTINE_INITPKG, pkg_vaddr),
-            (0, 0),           // AT_NULL
+            (0, 0), // AT_NULL
         ];
         for (a_type, a_val) in auxv {
             word(&mut payload, a_type);

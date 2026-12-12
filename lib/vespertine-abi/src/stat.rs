@@ -4,7 +4,7 @@ pub enum ObjectType {
     File = 1,
     Directory = 2,
     Other = 3,
-    Device = 4, 
+    Device = 4,
 }
 
 pub const STAT_DEVICE_INITRD: u64 = 0;
@@ -71,4 +71,3 @@ pub enum DirEntryType {
     File = 2,
     Object = 3,
 }
-

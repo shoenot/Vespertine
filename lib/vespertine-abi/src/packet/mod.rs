@@ -155,8 +155,7 @@ impl Iterator for PacketLayout {
         }
 
         let body_len = prefix_len + display_len + payload_len;
-        let header = FrameHeader::new(self.kind, flags, body_len as u32)
-            .expect("layout bounds the frame body and flags");
+        let header = FrameHeader::new(self.kind, flags, body_len as u32).expect("layout bounds the frame body and flags");
 
         Some(FrameLayout { header, start, display_len, payload_len })
     }

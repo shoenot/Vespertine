@@ -20,12 +20,12 @@ use crate::parser::ast::{
 };
 use crate::runtime::env::ShellContext;
 use crate::sys::foreground::Foreground;
-use crate::terminal::terminal_println;
 use crate::sys::{
     ShellResult,
     launch_base,
     launch_command,
 };
+use crate::terminal::terminal_println;
 
 const PROMPT_STRING: &'static str = ">>";
 

@@ -32,7 +32,10 @@ use crate::memory::vmm::transaction::{
     VmaTransaction,
 };
 use crate::memory::vmo::{
-    MappingPage, PageFill, PageLookup, PagedBackingStore
+    MappingPage,
+    PageFill,
+    PageLookup,
+    PagedBackingStore,
 };
 use crate::memory::{
     ALLOCATOR,

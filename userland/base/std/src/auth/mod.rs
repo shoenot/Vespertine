@@ -61,11 +61,8 @@ pub const ACCOUNT_RECORD: RecordDescriptor = RecordDescriptor {
     ],
 };
 
-pub const AUTH_SERVICE: ServiceDescriptor = ServiceDescriptor {
-    path: "/Services/Auth",
-    capability: CAP_AUTH_CONNECT,
-    rights: AccessRights::READ.union(AccessRights::WRITE),
-};
+pub const AUTH_SERVICE: ServiceDescriptor =
+    ServiceDescriptor { path: "/Services/Auth", capability: CAP_AUTH_CONNECT, rights: AccessRights::READ.union(AccessRights::WRITE) };
 
 #[derive(Debug, Clone)]
 pub struct AccountInfo {

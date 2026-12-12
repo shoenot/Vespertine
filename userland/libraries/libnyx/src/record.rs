@@ -36,7 +36,7 @@ pub struct Install {
     pub installed_ts: Datetime,
     pub updated_ts: Datetime,
     #[serde(default)]
-    pub archive: String,  // sha256 of the .nyx it came from
+    pub archive: String, // sha256 of the .nyx it came from
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -60,8 +60,7 @@ impl PackageRecord {
 pub fn record_path(id: &str) -> String { format!("{PACKAGES_DIR}/{id}.toml") }
 
 pub fn parse_record(text: &str, description: &str) -> Result<PackageRecord> {
-    let record: PackageRecord =
-        toml::from_str(text).map_err(|e| Error::Invalid(format!("invalid package record {description}: {e:?}")))?;
+    let record: PackageRecord = toml::from_str(text).map_err(|e| Error::Invalid(format!("invalid package record {description}: {e:?}")))?;
     if record.format != RECORD_FORMAT {
         return Err(Error::Invalid(format!("{description}: unsupported record format {}", record.format)));
     }

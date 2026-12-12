@@ -8,7 +8,13 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    ACCEPT_ANY, AccessRights, DirEntryType, FileStat, ObjectType, UserID, accept_bit
+    ACCEPT_ANY,
+    AccessRights,
+    DirEntryType,
+    FileStat,
+    ObjectType,
+    UserID,
+    accept_bit,
 };
 
 use crate::object::invoke::InvocationError;

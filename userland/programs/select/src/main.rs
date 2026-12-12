@@ -3,8 +3,8 @@
 
 extern crate alloc;
 
-use alloc::string::ToString;
 use alloc::format;
+use alloc::string::ToString;
 
 use vcli::args::{
     Command,
@@ -18,7 +18,8 @@ use vespertine_abi::packet::{
 };
 use vstd::packet::record::{
     SchemaTable,
-    decode_fields, encode_field_value,
+    decode_fields,
+    encode_field_value,
 };
 use vstd::packet::{
     PacketOutput,
@@ -34,10 +35,7 @@ use vstd::{
 
 const HELP: &str = "usage: select <index> | select --field(-f) <field name>";
 const PACKET_LIMIT: usize = 8 * 1024 * 1024;
-const OPTIONS: &[Opt] = &[
-    Opt::flag("help", Some('h'), Some("help")),
-    Opt::value("field", Some('f'), Some("field")),
-];
+const OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help")), Opt::value("field", Some('f'), Some("field"))];
 
 #[vapp::main]
 fn main() {
@@ -59,7 +57,6 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     if matches.flag("help") {
         return out.emit_text(HELP);
     }
-
 
     let mut fields = matches.values("field");
     let field = fields.next();
@@ -83,11 +80,11 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
                     schemas.lookup(&packet.payload)?.ok_or_else(|| Error::invalid_argument("select expected a record stream".into()))?;
 
                 if let Some(name) = field {
-                    let index = schema.fields.iter()
+                    let index = schema
+                        .fields
+                        .iter()
                         .position(|(key, _)| key == name)
-                        .ok_or_else(|| {
-                            Error::invalid_argument(format!("select: {} has no field {name:?}", schema.name))
-                        })?;
+                        .ok_or_else(|| Error::invalid_argument(format!("select: {} has no field {name:?}", schema.name)))?;
 
                     let fields = decode_fields(&schema, &packet.payload)?;
                     let value = encode_field_value(schema.fields[index].1, &fields[index])?;

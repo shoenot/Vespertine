@@ -1,18 +1,26 @@
 extern crate alloc;
 
-use vespertine_abi::packet::{PUBLISH_HAS_DISPLAY, PUBLISH_NONBLOCK};
-use vespertine_abi::{AccessRights, HandleID, Signal};
+use vespertine_abi::packet::{
+    PUBLISH_HAS_DISPLAY,
+    PUBLISH_NONBLOCK,
+};
+use vespertine_abi::{
+    HandleID,
+    Signal,
+};
 use vpacket::packet::PacketRef;
-use vrt::once::OnceCell;
 use vsys::{
-    sys_close, sys_create_packet_pipe, sys_create_socket, sys_publish_packet, sys_read, sys_socket_try_read, sys_wait, sys_write
+    sys_close,
+    sys_create_packet_pipe,
+    sys_create_socket,
+    sys_publish_packet,
+    sys_read,
+    sys_socket_try_read,
+    sys_wait,
+    sys_write,
 };
 
 use crate::Error;
-use crate::fs::{
-    Path,
-    resolve,
-};
 use crate::io::{
     Read,
     Write,
@@ -24,12 +32,12 @@ pub struct Socket {
 }
 
 impl Socket {
-    pub fn new_pair() -> Result<(Socket, Socket), Error> { 
+    pub fn new_pair() -> Result<(Socket, Socket), Error> {
         let (h1, h2) = sys_create_socket()?;
         Ok((Socket::from_handle(h1), Socket::from_handle(h2)))
     }
 
-    pub fn new_packet_pipe() -> Result<(Socket, Socket), Error> { 
+    pub fn new_packet_pipe() -> Result<(Socket, Socket), Error> {
         let (source, sink) = sys_create_packet_pipe()?;
         Ok((Socket::from_handle(source), Socket::from_handle(sink)))
     }
@@ -66,28 +74,14 @@ impl Socket {
             None => (0, 0),
         };
 
-        let payload_ptr = if packet.payload.is_empty() {
-            0
-        } else {
-            packet.payload.as_ptr() as usize
-        };
+        let payload_ptr = if packet.payload.is_empty() { 0 } else { packet.payload.as_ptr() as usize };
 
-        sys_publish_packet(
-            self.handle(),
-            packet.kind,
-            flags,
-            display_ptr,
-            display_len,
-            payload_ptr,
-            packet.payload.len(),
-        )
-        .map(|_| ())
-        .map_err(Error::from)
+        sys_publish_packet(self.handle(), packet.kind, flags, display_ptr, display_len, payload_ptr, packet.payload.len())
+            .map(|_| ())
+            .map_err(Error::from)
     }
 
-    pub fn try_reader(&self) -> SocketTryReader<'_> {
-        SocketTryReader(self)
-    }
+    pub fn try_reader(&self) -> SocketTryReader<'_> { SocketTryReader(self) }
 }
 
 impl Read for Socket {

@@ -5,12 +5,12 @@ extern crate alloc;
 
 mod boot;
 mod construct;
+mod elf;
 mod handle;
 mod issue;
-mod plan;
 mod launch;
+mod plan;
 mod session;
-mod elf;
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -18,11 +18,16 @@ use alloc::vec::Vec;
 use vespertine_abi::Signal;
 use vespertine_abi::tag::CAP_LAUNCHER_CONNECT;
 use vstd::fs::link_object;
-use vstd::{log::SystemLog, portal::create_portal};
+use vstd::log::SystemLog;
+use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 
-use crate::boot::{BootCaps, PROVIDERS, Running};
+use crate::boot::{
+    BootCaps,
+    PROVIDERS,
+    Running,
+};
 use crate::launch::Launcher;
 
 const PARK_NS: usize = 3_600_000_000_000;
@@ -74,7 +79,9 @@ fn supervise(mut running: Vec<Running>, accept: &Socket, launcher: &Arc<Launcher
             index += 1;
             if down {
                 let message = match child.process.info() {
-                    Ok(info) => format!("dawn: provider '{}' terminated: {} (status {})", child.name, info.short_status(), info.status_code()),
+                    Ok(info) => {
+                        format!("dawn: provider '{}' terminated: {} (status {})", child.name, info.short_status(), info.status_code())
+                    },
                     Err(error) => format!("dawn: provider '{}' terminated: {error:?}", child.name),
                 };
                 println!("[WARN] {message}");

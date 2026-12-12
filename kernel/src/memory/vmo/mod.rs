@@ -14,7 +14,12 @@ mod anonymous;
 pub use anonymous::AnonymousVmo;
 
 mod file;
-pub use file::{FilePageWriteback, FileVmo, PageFill, reclaim_page_cache};
+pub use file::{
+    FilePageWriteback,
+    FileVmo,
+    PageFill,
+    reclaim_page_cache,
+};
 
 mod device;
 pub use device::DeviceVmo;
@@ -46,7 +51,5 @@ pub trait PagedBackingStore: Send + Sync + Debug {
 
     fn as_anonymous(&self) -> Option<&AnonymousVmo> { None }
 
-    fn page_for_fault(&self, offset: usize, _write: bool) -> Result<PageLookup, ()> {
-        self.page_for_mapping(offset).map(PageLookup::Ready)
-    }
+    fn page_for_fault(&self, offset: usize, _write: bool) -> Result<PageLookup, ()> { self.page_for_mapping(offset).map(PageLookup::Ready) }
 }

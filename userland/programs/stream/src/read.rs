@@ -1,17 +1,26 @@
+use alloc::format;
+
 use vcli::args::{
     Command,
     Opt,
 };
-use alloc::format;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vstd::packet::record::{Field, NUMBER, TEXT};
-use vstd::packet::RecordRows;
-use vstd::packet::{PacketOutput, RecordDescriptor};
+use vstd::packet::record::{
+    Field,
+    NUMBER,
+    TEXT,
+};
+use vstd::packet::{
+    PacketOutput,
+    RecordDescriptor,
+    RecordRows,
+};
 use vstd::prelude::*;
 
 use crate::{
     Input,
-    input_from_path, write_help,
+    input_from_path,
+    write_help,
 };
 
 static READ_OPTIONS: &[Opt] = &[
@@ -31,33 +40,21 @@ enum LineOutput<'a> {
     Numbered(RecordRows<'a, Socket>),
 }
 
-const LINE_RECORD: RecordDescriptor = RecordDescriptor {
-    id: TYPE_FIRST_RECORD,
-    name: "vespertine.stream.Line",
-    version: 1,
-    fields: &[("number", NUMBER), ("line", TEXT)],
-};
+const LINE_RECORD: RecordDescriptor =
+    RecordDescriptor { id: TYPE_FIRST_RECORD, name: "vespertine.stream.Line", version: 1, fields: &[("number", NUMBER), ("line", TEXT)] };
 
 impl<'a> LineOutput<'a> {
     fn new(out: &'a mut PacketOutput<Socket>, numbered: bool) -> Result<Self, Error> {
-        if numbered {
-            Ok(Self::Numbered(out.records(LINE_RECORD)?))
-        } else {
-            Ok(Self::Plain(out))
-        }
+        if numbered { Ok(Self::Numbered(out.records(LINE_RECORD)?)) } else { Ok(Self::Plain(out)) }
     }
 
     fn line(&mut self, number: usize, input: &Input<'_>, source_line: usize, bytes: &[u8]) -> Result<(), Error> {
-        let text = str::from_utf8(bytes).map_err(|_| {
-            Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name()))
-        })?;
+        let text = str::from_utf8(bytes)
+            .map_err(|_| Error::invalid_encoding(format!("'{}' contains invalid UTF-8 on line {source_line}", input.name())))?;
 
         match self {
             Self::Plain(out) => out.emit_text(text),
-            Self::Numbered(out) => out.row(
-                &[Field::Number(number as u64), Field::Text(text)], 
-                || Some(format!("{number} {text}"))
-            ),
+            Self::Numbered(out) => out.row(&[Field::Number(number as u64), Field::Text(text)], || Some(format!("{number} {text}"))),
         }
     }
 }
@@ -190,7 +187,7 @@ fn copy_head(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
     let mut out = LineOutput::new(&mut sink, numbered)?;
 
     if limit == 0 {
-        return Ok(())
+        return Ok(());
     }
 
     let mut buf = [0u8; 4096];
@@ -214,7 +211,7 @@ fn copy_head(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
                 emitted += 1;
 
                 if emitted >= limit {
-                    return Ok(())
+                    return Ok(());
                 }
             } else {
                 line.push(b);
@@ -236,7 +233,7 @@ fn copy_tail(input: &Input<'_>, num_lines: Option<&str>, numbered: bool) -> Resu
     let mut out = LineOutput::new(&mut sink, numbered)?;
 
     if limit == 0 {
-        return Ok(())
+        return Ok(());
     }
 
     let mut buf = [0u8; 4096];

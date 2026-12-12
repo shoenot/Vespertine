@@ -74,7 +74,12 @@ impl Pager {
     pub fn root_phys(&self) -> PhysAddr { self.pml4_phys }
 
     pub fn map_page(
-        &mut self, virt: VirtAddr, phys: PhysAddr, flags: PageFlags, size: PageSize, alloc: &mut impl FrameAllocator,
+        &mut self,
+        virt: VirtAddr,
+        phys: PhysAddr,
+        flags: PageFlags,
+        size: PageSize,
+        alloc: &mut impl FrameAllocator,
     ) -> Result<(), PagerError> {
         let indices = [virt.p4_index(), virt.p3_index(), virt.p2_index(), virt.p1_index()];
         let depth = match size {

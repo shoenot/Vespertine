@@ -6,7 +6,10 @@ use alloc::sync::{
 };
 use alloc::vec::Vec;
 use core::future::poll_fn;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 use core::task::Poll;
 
 use crate::executor::Executor;

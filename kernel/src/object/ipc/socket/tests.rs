@@ -28,7 +28,10 @@ use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::obj::{KernelObject, ObjectWaitFuture};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
 use crate::tests::support::counting_waker;
 
 fn poll<F: Future + Unpin>(future: &mut F, context: &mut Context<'_>) -> Poll<F::Output> { Pin::new(future).poll(context) }

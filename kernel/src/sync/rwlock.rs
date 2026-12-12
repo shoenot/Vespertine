@@ -107,9 +107,7 @@ impl<T> RwLock<T> {
 
                 if self.state.load(Ordering::Acquire) != 0 {
                     let thread = current_core_mut().scheduler.get_current_thread();
-                    let transition = unsafe {
-                        (*thread).transition(ThreadState::Running, ThreadState::Blocked)
-                    };
+                    let transition = unsafe { (*thread).transition(ThreadState::Running, ThreadState::Blocked) };
                     if let Err(state) = transition {
                         panic!("rwlock writer was not running: {state:?}; write called from {caller}");
                     }

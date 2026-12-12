@@ -15,7 +15,10 @@ pub type KernelCoreAllocator = fn(logical_id: usize) -> KernelCorePtr;
 pub type KernelCoreRegistrar = fn(logical_id: usize, kernel_core: KernelCorePtr);
 
 pub fn start_application_cores(
-    allocate_kernel_core: KernelCoreAllocator, register_kernel_core: KernelCoreRegistrar, entry: ApplicationCoreEntry, alloc: BootAllocFn,
+    allocate_kernel_core: KernelCoreAllocator,
+    register_kernel_core: KernelCoreRegistrar,
+    entry: ApplicationCoreEntry,
+    alloc: BootAllocFn,
 ) -> usize {
     let mut logical_id = 1;
     for_each_ap(|ap: ApplicationProcessor| {

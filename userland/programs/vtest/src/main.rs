@@ -6,10 +6,20 @@ use alloc::format;
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
-use vstd::packet::{PacketOutput, PacketRef, Presentation};
+use vstd::fs::{
+    File,
+    Path,
+};
+use vstd::packet::{
+    PacketOutput,
+    PacketRef,
+    Presentation,
+};
 use vstd::socket::Socket;
-use vstd::{Error, env};
-use vstd::fs::{File, Path};
+use vstd::{
+    Error,
+    env,
+};
 
 #[vapp::main]
 fn main() {

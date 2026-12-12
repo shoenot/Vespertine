@@ -3,13 +3,20 @@ use core::ops::Drop;
 use vespertine_abi::{
     AccessRights,
     FileStat,
-    HandleID, UserID,
+    HandleID,
+    UserID,
 };
 use vsys::{
-    sys_change_owner, sys_change_permissions, sys_close, sys_file_sync, sys_read, sys_seek, sys_stat, sys_write
+    sys_change_owner,
+    sys_change_permissions,
+    sys_close,
+    sys_file_sync,
+    sys_read,
+    sys_seek,
+    sys_stat,
+    sys_write,
 };
 
-use crate::auth::AuthClient;
 use crate::fs::resolve;
 use crate::io::{
     Read,
@@ -70,8 +77,7 @@ impl File {
     pub fn create(path: &Path<'_>) -> Result<Self, Error> {
         let context = |error: Error| error.context(format_args!("cannot create file '{}'", path.as_str()));
 
-        super::edit_path(path, vespertine_abi::PathEdit::CreateFile)
-            .map(|id| File::from_handle(HandleID(id))).map_err(context)
+        super::edit_path(path, vespertine_abi::PathEdit::CreateFile).map(|id| File::from_handle(HandleID(id))).map_err(context)
     }
 
     pub fn read_at(&self, buf: &mut [u8], offset: usize) -> Result<usize, Error> {
@@ -82,9 +88,7 @@ impl File {
         sys_write(self.handle, buf.as_ptr(), buf.len(), offset).map_err(Error::from)
     }
 
-    pub fn sync(&self) -> Result<(), Error> {
-        sys_file_sync(self.handle).map_err(Error::from)
-    }
+    pub fn sync(&self) -> Result<(), Error> { sys_file_sync(self.handle).map_err(Error::from) }
 
     pub fn permissions(&self) -> Result<Permissions, Error> {
         let stat = self.stat()?;
@@ -98,17 +102,13 @@ impl File {
     }
 
     pub fn set_permissions(&self, permissions: Permissions) -> Result<(), Error> {
-        let invalid_rights = || {
-            Error::invalid_argument("file permissions accept only READ, WRITE and EXECUTE".into())
-        };
+        let invalid_rights = || Error::invalid_argument("file permissions accept only READ, WRITE and EXECUTE".into());
         let owner = permissions.owner.to_file_mode_bits().ok_or_else(invalid_rights)?;
         let others = permissions.others.to_file_mode_bits().ok_or_else(invalid_rights)?;
         sys_change_permissions(self.handle, (owner << 6) | others).map_err(Error::from)
     }
 
-    pub fn set_owner(&self, owner: UserID) -> Result<(), Error> {
-        sys_change_owner(self.handle, owner).map_err(Error::from)
-    }
+    pub fn set_owner(&self, owner: UserID) -> Result<(), Error> { sys_change_owner(self.handle, owner).map_err(Error::from) }
 }
 
 impl Read for File {

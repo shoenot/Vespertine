@@ -1,14 +1,10 @@
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{
-    AtomicUsize,
-    Ordering,
-};
+use core::sync::atomic::AtomicUsize;
 use core::task::{
     Context,
     Poll,
@@ -21,7 +17,14 @@ use hal::cpu::set_user_thread_pointer;
 use hal::usercopy::USER_SPACE_LIMIT;
 use vespertine_abi::op::ProcOp;
 use vespertine_abi::{
-    AccessRights, HandleID, Invocation, ProcInfo, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, Signal, WaitItem, WaitOp,
+    AccessRights,
+    HandleID,
+    Invocation,
+    ProcSignal,
+    ProcTermReason,
+    Signal,
+    WaitItem,
+    WaitOp,
 };
 use vespertine_common::slab::PAGE_SIZE_4K;
 
@@ -32,61 +35,36 @@ use crate::executor::async_sleep::{
     sleep_async_ns,
     sleep_until_ticks,
 };
-use crate::executor::waiter::{
-    AsyncWaiter,
-    WaiterList,
-    wake_all,
-};
-use crate::memory::vmm::{
-    VirtMemManager,
-    VmError,
-    VmPermissions,
-};
+use crate::executor::waiter::AsyncWaiter;
+use crate::memory::vmm::VmPermissions;
 use crate::memory::vmo::{
     AnonymousVmo,
     PagedBackingStore,
 };
-use crate::memory::{
-    ALLOCATOR,
-    kernel_heap_allocated,
-};
-use crate::object::{HandleEntry, KObj};
-use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_proc_info;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::mempool::MemPool;
 use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
     matching_signals,
 };
-use crate::process::INIT_PID;
-use crate::process::notifications::{
-    NotificationClaim,
-    NotificationReceiver,
+use crate::process::notifications::NotificationClaim;
+use crate::process::pcb::{
+    Process,
+    ProcessControlBlock,
 };
-use crate::process::pcb::{Process, ProcessControlBlock};
 use crate::process::thread_object::ThreadObject;
+use crate::sched::Thread;
 use crate::sched::dispatch::{
     create_user_tcb,
     enqueue_new_user_thread,
-    request_thread_termination,
 };
 use crate::sched::priority::ThreadPriority;
-use crate::sched::{
-    Thread,
-    ThreadPin, UserEntry,
-};
-use crate::security::credentials::Credentials;
-use crate::sync::{
-    IrqTicketLock,
-    RwLock,
-};
-use crate::syscall::futex::FutexTable;
+use crate::sync::RwLock;
 
 pub const DEFAULT_PROCESS_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 pub const DEFAULT_PROCESS_MEMORY_MAXIMUM: usize = 1024 * 1024 * 1024;
@@ -186,8 +164,11 @@ impl<'a> WaitManyFuture<'a> {
                 if signal.contains(Signal::WRITABLE) {
                     required = required.insert(AccessRights::WRITE)
                 };
-                if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED)
-                    || (signal & crate::object::event::USER_SIGNALS).bits() != 0 || signal.bits() == 0 {
+                if signal.contains(Signal::READABLE) ||
+                    signal.contains(Signal::TERMINATED) ||
+                    (signal & crate::object::event::USER_SIGNALS).bits() != 0 ||
+                    signal.bits() == 0
+                {
                     required = required.insert(AccessRights::READ);
                 }
                 let entry = table.resolve_entry(handle, required)?;
@@ -371,8 +352,7 @@ impl KernelObject for ProcessControlBlock {
             Invocation::Proc(ProcOp::InsertHandle { source_handle, rights, descendant_rights }) => {
                 calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let entry = caller.handles.read().resolve_entry(source_handle, rights)?
-                    .attenuated(rights, descendant_rights)?;
+                let entry = caller.handles.read().resolve_entry(source_handle, rights)?.attenuated(rights, descendant_rights)?;
                 Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {

@@ -107,7 +107,13 @@ pub struct Redraw {
 
 impl Redraw {
     pub fn paint(
-        &mut self, out: &impl Write<Error = Error>, prompt: &str, text: &[char], cursor: usize, rows: usize, cols: usize,
+        &mut self,
+        out: &impl Write<Error = Error>,
+        prompt: &str,
+        text: &[char],
+        cursor: usize,
+        rows: usize,
+        cols: usize,
     ) -> Result<(), Error> {
         if rows == 0 || cols < 2 || cursor > text.len() {
             return Err(Error::invalid_argument("invalid editor geometry".into()));

@@ -163,9 +163,8 @@ impl AppRegistry {
             return Err(Error::invalid_argument(format!("unsupported app registry version in {}", path).into()));
         }
 
-        let [app] = <[ApplicationRecord; 1]>::try_from(file.application).map_err(|_| {
-            Error::invalid_argument(format!("registry file {} must contain exactly one application", path).into())
-        })?;
+        let [app] = <[ApplicationRecord; 1]>::try_from(file.application)
+            .map_err(|_| Error::invalid_argument(format!("registry file {} must contain exactly one application", path).into()))?;
 
         if app.id != app_id {
             return Err(Error::invalid_argument(format!("registry file {} contains app ID {}, expected {}", path, app.id, app_id).into()));

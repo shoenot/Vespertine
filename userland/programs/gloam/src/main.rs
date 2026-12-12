@@ -7,35 +7,61 @@ mod term;
 use core::task::Poll;
 
 use input::translate_key_event;
-use vespertine_abi::{CapabilityGrant, Signal};
 use vespertine_abi::app::termios::*;
 use vespertine_abi::key::KeyEvent;
 use vespertine_abi::packet::{
-    KIND_BYTES, KIND_REPLY, MAX_FRAME_BODY
+    KIND_BYTES,
+    KIND_REPLY,
+    MAX_FRAME_BODY,
 };
 use vespertine_abi::tag::{
-    CAP_APP_TERM_REQUEST,
     CAP_APP_TERM_REPLY,
+    CAP_APP_TERM_REQUEST,
     CAP_FRAMEBUFFER,
     CAP_TERM_CONNECT,
 };
-
-use vstd::portal::{create_portal, offer_handle};
+use vespertine_abi::{
+    CapabilityGrant,
+    Signal,
+};
 use vrt::thread as rt_thread;
-use vstd::time::Time;
 use vstd::fb::Framebuffer;
-use vstd::launcher::{Launcher, Place, Program, Stdio};
+use vstd::launcher::{
+    Launcher,
+    Place,
+    Program,
+    Stdio,
+};
 use vstd::log::SystemLog;
+use vstd::packet::{
+    PacketReader,
+    PacketRef,
+    Reply,
+    ReplyBody,
+    decode_request,
+    encode_reply,
+};
+use vstd::portal::{
+    create_portal,
+    offer_handle,
+};
 use vstd::prelude::*;
 use vstd::proc::Waiter;
+use vstd::term::control::{
+    CLEAR,
+    GET_CURSOR,
+    GET_TERMIOS,
+    GET_WINSIZE,
+    SET_TERMIOS,
+    control_reader,
+    decode_ack,
+    decode_termios,
+    encode_termios,
+};
+use vstd::time::Time;
 use vsys::{
     sys_read,
     sys_write_bytes,
-};
-use vstd::packet::{PacketReader, PacketRef, Reply, ReplyBody, decode_request, encode_reply};
-use vstd::term::control::{
-    CLEAR, GET_CURSOR, GET_TERMIOS, GET_WINSIZE, SET_TERMIOS,
-    control_reader, decode_ack, decode_termios, encode_termios,
 };
 
 use crate::term::{
@@ -104,11 +130,14 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         CapabilityGrant::direct(connector.handle(), AccessRights::READ, CAP_TERM_CONNECT),
     ];
 
-
     let shell = Launcher::connect()?.launch_with_capabilities(
-        Program::App("dusk"), &[],
+        Program::App("dusk"),
+        &[],
         Stdio { source: app_stdin.handle(), sink: app_stdout.handle(), report: app_stdout.handle() },
-        Place::root(), Place::cwd(), &[], &control,
+        Place::root(),
+        Place::cwd(),
+        &[],
+        &control,
     )?;
 
     if let Err(e) = shell.resume() {
@@ -147,23 +176,17 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
         grid.present();
         grid.draw_cursor(grid.cursor_blink_on);
 
-        let writer = job.as_ref()
-            .map(|job| &job.writer)
-            .unwrap_or(&term_stdin);
+        let writer = job.as_ref().map(|job| &job.writer).unwrap_or(&term_stdin);
 
         let mut waiter = Waiter::new()
-            .readable(kbd_handle)               // 0
-            .readable(term_stdout.handle())     // 1
-            .readable(blink_read.handle())      // 2
-            .readable(term_requests.handle());  // 3
-
+            .readable(kbd_handle) // 0
+            .readable(term_stdout.handle()) // 1
+            .readable(blink_read.handle()) // 2
+            .readable(term_requests.handle()); // 3
 
         // while idle, dusk can open a job. while active, dusk can release it
         waiter = match &job {
-            Some(job) => waiter.on(
-                job.session.handle(),
-                Signal::READABLE | Signal::PEER_CLOSED,
-            ),
+            Some(job) => waiter.on(job.session.handle(), Signal::READABLE | Signal::PEER_CLOSED),
             None => waiter.readable(accept.handle()),
         };
 
@@ -330,10 +353,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
         if waiter.ready(3) {
             for _ in 0..8 {
-                let packet = match control_packets.poll_packet(
-                    &from_app_control,
-                    |e| e.kind == ErrorKind::WouldBlock,
-                )? {
+                let packet = match control_packets.poll_packet(&from_app_control, |e| e.kind == ErrorKind::WouldBlock)? {
                     Poll::Pending => break,
                     Poll::Ready(None) => break 'terminal,
                     Poll::Ready(Some(packet)) => packet,
@@ -353,13 +373,11 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
                     match request.operation {
                         GET_TERMIOS => Ok(encode_termios(&grid.termios).to_vec()),
-                        GET_WINSIZE => Ok([
-                            height_chars as u16, width_chars as u16,
-                            width_cols as u16, height_rows as u16,
-                        ].into_iter().flat_map(u16::to_le_bytes).collect()),
-                        GET_CURSOR => Ok([
-                            grid.cursor_y as u32, grid.cursor_x as u32,
-                        ].into_iter().flat_map(u32::to_le_bytes).collect()),
+                        GET_WINSIZE => Ok([height_chars as u16, width_chars as u16, width_cols as u16, height_rows as u16]
+                            .into_iter()
+                            .flat_map(u16::to_le_bytes)
+                            .collect()),
+                        GET_CURSOR => Ok([grid.cursor_y as u32, grid.cursor_x as u32].into_iter().flat_map(u32::to_le_bytes).collect()),
                         CLEAR => {
                             grid.clear_screen();
                             Ok(Vec::new())
@@ -370,10 +388,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
                 let body = match &result {
                     Ok(bytes) => ReplyBody::Success(bytes),
-                    Err(error) => ReplyBody::Failure {
-                        code: core::num::NonZeroU32::MIN,
-                        message: &error.message,
-                    },
+                    Err(error) => ReplyBody::Failure { code: core::num::NonZeroU32::MIN, message: &error.message },
                 };
                 let reply = encode_reply(Reply { id: request.id, body })?;
                 term_replies.publish_packet(PacketRef::new(KIND_REPLY, &reply), true)?;

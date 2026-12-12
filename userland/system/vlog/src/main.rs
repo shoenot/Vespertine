@@ -4,28 +4,29 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use vstd::portal::create_portal;
 use core::fmt::Write as _;
 use core::str;
 use core::task::Poll;
 
 use vespertine_abi::tag::{
-    CAP_LOGGER, CAP_SERIAL_WRITE, CAP_SERVICE_PUBLISH,
+    CAP_LOGGER,
+    CAP_SERVICE_PUBLISH,
 };
 use vespertine_abi::{
     MAX_LOG_PAYLOAD_BYTES,
     ProcInfo,
 };
 use vespertine_common::datetime::epoch_to_datetime;
-use vstd::time::Time;
 use vstd::fs::{
     link_object,
     resolve,
 };
 use vstd::log::LogMessage;
 use vstd::packet::ServicePacketReader;
+use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
+use vstd::time::Time;
 use vstd::{
     Process,
     Write,
@@ -38,10 +39,8 @@ const MAX_RECORD_BYTES: usize = 4096;
 const RETAIN_BOOT_COUNT: usize = 8;
 
 fn publish_log() -> Result<Socket, Error> {
-    let publisher = env::capability(CAP_SERVICE_PUBLISH)
-        .ok_or_else(|| Error::access_denied(
-            "vlog requires a service publication handle".into(),
-        ))?;
+    let publisher =
+        env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("vlog requires a service publication handle".into()))?;
 
     let (portal, accept) = create_portal(CAP_LOGGER, AccessRights::WRITE)?;
     let linked = link_object(publisher.id, "Log", portal.handle());
@@ -82,11 +81,9 @@ impl AppendFile {
 }
 
 fn open_serial_sink() -> Result<Socket, Error> {
-    let handle = resolve(&Path::new("/Devices/Serial"), AccessRights::WRITE)
-        .map_err(|e| e.context("opening the serial sink"))?;
+    let handle = resolve(&Path::new("/Devices/Serial"), AccessRights::WRITE).map_err(|e| e.context("opening the serial sink"))?;
     Ok(Socket::from_handle(handle))
 }
-
 
 #[vapp::main]
 fn main() -> Result<(), Error> {
@@ -182,7 +179,9 @@ fn main() -> Result<(), Error> {
             let socket = Socket::from_handle(session);
             let process = Process::from_handle(process);
 
-            if clients.len() < 63 && let Ok(caller) = process.info() {
+            if clients.len() < 63 &&
+                let Ok(caller) = process.info()
+            {
                 clients.push(Client { socket, caller, reader: ServicePacketReader::new(MAX_LOG_PAYLOAD_BYTES) });
             }
         }

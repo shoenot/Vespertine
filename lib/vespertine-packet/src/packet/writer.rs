@@ -6,7 +6,8 @@ use core::num::NonZeroU32;
 use core::task::Poll;
 
 use vespertine_abi::packet::{
-    END, FrameHeader, MAX_FRAME_BODY, PacketLayout, START, StartPrefix,
+    PacketLayout,
+    StartPrefix,
 };
 use vespertine_io::IoError;
 
@@ -117,15 +118,13 @@ impl<'a> PacketFragments<'a> {
     pub fn new(packet: PacketRef<'a>) -> Self {
         let display = packet.display.unwrap_or("").as_bytes();
         let payload = packet.payload;
-        let prefix = StartPrefix { 
-            payload_len: packet.payload.len() as u64, 
-            display_len: packet.display.map(|text| text.len() as u64) 
-        }.encode();
-        Self { 
-            layout: PacketLayout::new(packet.kind, display.len(), payload.len()), 
-            prefix: Some(prefix), 
-            display: packet.display.unwrap_or("").as_bytes(), 
-            payload: packet.payload 
+        let prefix =
+            StartPrefix { payload_len: packet.payload.len() as u64, display_len: packet.display.map(|text| text.len() as u64) }.encode();
+        Self {
+            layout: PacketLayout::new(packet.kind, display.len(), payload.len()),
+            prefix: Some(prefix),
+            display: packet.display.unwrap_or("").as_bytes(),
+            payload: packet.payload,
         }
     }
 }
@@ -180,9 +179,10 @@ impl PendingPacketWrite {
         Self { bytes, written: 0, failed: false }
     }
 
-    pub fn poll_write<W: Write + ?Sized>(&mut self, sink: &W, would_block: impl Fn(&W::Error) -> bool) -> Result<Poll<()>, W::Error> 
+    pub fn poll_write<W: Write + ?Sized>(&mut self, sink: &W, would_block: impl Fn(&W::Error) -> bool) -> Result<Poll<()>, W::Error>
     where
-        W::Error: From<Error> + From<IoError> {
+        W::Error: From<Error> + From<IoError>,
+    {
         if self.failed {
             return Err(Error::invalid_encoding("packet write has failed".into()).into());
         }
@@ -191,7 +191,7 @@ impl PendingPacketWrite {
             match sink.write(&self.bytes[self.written..]) {
                 Ok(0) => {
                     self.failed = true;
-                    return Err(IoError::WriteZero { expected: self.bytes.len(), written: self.written }.into())
+                    return Err(IoError::WriteZero { expected: self.bytes.len(), written: self.written }.into());
                 },
                 Ok(count) => self.written += count,
                 Err(e) if would_block(&e) => return Ok(Poll::Pending),

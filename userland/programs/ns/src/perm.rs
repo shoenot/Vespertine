@@ -1,9 +1,15 @@
-use vcli::args::{Command, Opt};
+use vcli::args::{
+    Command,
+    Opt,
+};
 use vstd::fs::Permissions;
 use vstd::packet::PacketOutput;
 use vstd::prelude::*;
 
-use crate::common::{HELP_OPTION, RECURSIVE_OPTION};
+use crate::common::{
+    HELP_OPTION,
+    RECURSIVE_OPTION,
+};
 use crate::file_tree::edit_files;
 
 #[derive(Clone, Copy)]
@@ -28,9 +34,8 @@ struct PermissionEdit {
 
 impl PermissionEdit {
     fn parse(op: PermissionOp, spec: &str) -> Result<Self, Error> {
-        let (class, rights) = spec.split_once(':').ok_or_else(|| {
-            Error::invalid_argument("expected owner:<rights> or others:<rights>".into())
-        })?;
+        let (class, rights) =
+            spec.split_once(':').ok_or_else(|| Error::invalid_argument("expected owner:<rights> or others:<rights>".into()))?;
 
         let class = match class {
             "owner" => PermissionClass::Owner,
@@ -41,12 +46,13 @@ impl PermissionEdit {
         let mut parsed = AccessRights::new();
         if rights != "none" || !matches!(op, PermissionOp::Set) {
             for right in rights.split(',') {
-                parsed = parsed | match right {
-                    "read" => AccessRights::READ,
-                    "write" => AccessRights::WRITE,
-                    "execute" => AccessRights::EXECUTE,
-                    _ => return Err(Error::invalid_argument(format!("unknown file right {right:?}"))),
-                };
+                parsed = parsed |
+                    match right {
+                        "read" => AccessRights::READ,
+                        "write" => AccessRights::WRITE,
+                        "execute" => AccessRights::EXECUTE,
+                        _ => return Err(Error::invalid_argument(format!("unknown file right {right:?}"))),
+                    };
             }
         }
 
@@ -102,18 +108,12 @@ rights: read,write,execute (use none with -s to clear a class)
     }
 
     let edit = PermissionEdit::parse(op, spec)?;
-    edit_files(
-        out,
-        paths,
-        matches.flag("recursive"),
-        "change permissions on",
-        |file, stat| {
-            let mut permissions = Permissions {
-                owner: AccessRights::from_file_mode_bits((stat.mode >> 6) as u16),
-                others: AccessRights::from_file_mode_bits(stat.mode as u16),
-            };
-            edit.apply(&mut permissions);
-            file.set_permissions(permissions)
-        },
-    )
+    edit_files(out, paths, matches.flag("recursive"), "change permissions on", |file, stat| {
+        let mut permissions = Permissions {
+            owner: AccessRights::from_file_mode_bits((stat.mode >> 6) as u16),
+            others: AccessRights::from_file_mode_bits(stat.mode as u16),
+        };
+        edit.apply(&mut permissions);
+        file.set_permissions(permissions)
+    })
 }

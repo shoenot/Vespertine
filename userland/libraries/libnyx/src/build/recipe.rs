@@ -1,12 +1,30 @@
-use super::{flatten_links, host_err, walk};
-use crate::manifest::{PackageInfo, validate};
-use crate::{Error, Result};
-use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{
+    BTreeMap,
+    BTreeSet,
+};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+use serde::Deserialize;
 use vconfig::manifest::parse_manifest;
+
+use super::{
+    flatten_links,
+    host_err,
+    walk,
+};
+use crate::manifest::{
+    PackageInfo,
+    validate,
+};
+use crate::{
+    Error,
+    Result,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,8 +63,7 @@ struct Mapping {
 
 pub fn read_recipe(path: &Path) -> Result<Recipe> {
     let text = fs::read_to_string(path).map_err(|e| host_err(path, e))?;
-    let recipe: Recipe = toml::from_str(&text)
-        .map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
+    let recipe: Recipe = toml::from_str(&text).map_err(|e| Error::Invalid(format!("{}: {e}", path.display())))?;
 
     validate(&recipe.package)?;
     Ok(recipe)
@@ -62,9 +79,7 @@ fn relative(value: &str) -> Result<&Path> {
 
 impl Mapping {
     fn paths(&self, artifacts: &Path) -> Result<(PathBuf, &Path)> {
-        let dest = self.to.strip_prefix('/').ok_or_else(|| {
-            Error::Invalid(format!("expected a guest-absolute path: {}", self.to))
-        })?;
+        let dest = self.to.strip_prefix('/').ok_or_else(|| Error::Invalid(format!("expected a guest-absolute path: {}", self.to)))?;
 
         Ok((artifacts.join(relative(&self.from)?), relative(dest)?))
     }
@@ -89,19 +104,14 @@ impl Layout {
                 return Ok(());
             }
 
-            return Err(Error::Conflict(format!(
-                "/{} claimed by {} and {origin}", dest.display(), old.origin,
-            )));
+            return Err(Error::Conflict(format!("/{} claimed by {} and {origin}", dest.display(), old.origin,)));
         }
 
         if let Some(parent) = dest.parent() {
             self.add(parent, None, origin)?;
         }
 
-        self.0.insert(dest.into(), Placement {
-            source: source.map(Path::to_path_buf),
-            origin: origin.into(),
-        });
+        self.0.insert(dest.into(), Placement { source: source.map(Path::to_path_buf), origin: origin.into() });
         Ok(())
     }
 
@@ -117,9 +127,7 @@ impl Layout {
 
             let meta = fs::symlink_metadata(&source).map_err(|e| host_err(&source, e))?;
             if !meta.is_file() {
-                return Err(Error::Invalid(format!(
-                    "{}: expected a regular file", source.display(),
-                )));
+                return Err(Error::Invalid(format!("{}: expected a regular file", source.display(),)));
             }
 
             let key = (meta.dev(), meta.ino());
@@ -148,8 +156,7 @@ impl Recipe {
             let bundle = PathBuf::from("Programs").join(format!("{}.app", self.package.name));
             layout.add(&bundle.join("manifest.toml"), Some(&manifest), "[bundle]")?;
 
-            let binaries: BTreeSet<_> =
-                app.entrypoints.values().map(|entry| &entry.binary).collect();
+            let binaries: BTreeSet<_> = app.entrypoints.values().map(|entry| &entry.binary).collect();
 
             for binary in binaries {
                 let path = Path::new("bin").join(binary);

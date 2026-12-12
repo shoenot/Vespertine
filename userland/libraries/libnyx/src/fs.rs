@@ -12,12 +12,12 @@ pub enum Kind {
 
 pub trait PackageFs {
     fn read(&self, path: &str) -> Result<Vec<u8>>;
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<()>;        // replaces existing file 
-    fn create_dir(&self, path: &str) -> Result<()>;                 // existing dirs are fine
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<()>; // replaces existing file 
+    fn create_dir(&self, path: &str) -> Result<()>; // existing dirs are fine
     fn hard_link(&self, target: &str, path: &str) -> Result<()>;
-    fn rename(&self, from: &str, to: &str) -> Result<()>;           // replaces existing file
+    fn rename(&self, from: &str, to: &str) -> Result<()>; // replaces existing file
     fn remove_file(&self, path: &str) -> Result<()>;
-    fn remove_dir(&self, path: &str) -> Result<()>;                 // only empty dirs
+    fn remove_dir(&self, path: &str) -> Result<()>; // only empty dirs
     fn kind(&self, path: &str) -> Result<Option<Kind>>;
     fn list(&self, path: &str) -> Result<Vec<String>>;
 }

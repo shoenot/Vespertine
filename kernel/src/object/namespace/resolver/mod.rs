@@ -8,7 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::{
-    ACCEPT_DIRECTORY, AccessRights as R, ObjectType
+    ACCEPT_DIRECTORY,
+    AccessRights as R,
+    ObjectType,
 };
 
 use crate::object::help::RightsWrapper;
@@ -16,7 +18,8 @@ use crate::object::invoke::InvocationError as Error;
 use crate::object::vfs::FileDescription;
 use crate::object::{
     InvocationResult as Result,
-    KObj, KernelFile,
+    KObj,
+    KernelFile,
 };
 use crate::storage::fs::backing::{
     BackingOpened,
@@ -86,7 +89,12 @@ impl Edge {
     }
 
     fn through(&self, entry: Edge) -> Edge {
-        Edge { volume: self.volume.clone(), binding: self.binding.clone(), node: entry.node, ceiling: entry.ceiling.limited_by(self.ceiling) }
+        Edge {
+            volume: self.volume.clone(),
+            binding: self.binding.clone(),
+            node: entry.node,
+            ceiling: entry.ceiling.limited_by(self.ceiling),
+        }
     }
 }
 
@@ -377,9 +385,7 @@ pub(crate) mod tests;
 
 fn component_present(part: &&str) -> bool { !part.is_empty() }
 
-fn directory_request(here: R, below: R) -> OpenRequest {
-    OpenRequest::exact(Some(ObjectType::Directory), Authority::new(here, below))
-}
+fn directory_request(here: R, below: R) -> OpenRequest { OpenRequest::exact(Some(ObjectType::Directory), Authority::new(here, below)) }
 
 struct Cursor {
     location: Location,
@@ -454,9 +460,9 @@ impl Cursor {
                     let opened = dir.open_child(Name::new(part)?, self.current(), request).await?;
                     return finish_child(self.location, part, opened);
                 }
-                if let Node::Synthetic(children) = self.location.edge().node.as_ref()
-                    && let Some(slot) = children.get(part)
-                    && let Node::Slot { dir, parent } = slot.node.as_ref()
+                if let Node::Synthetic(children) = self.location.edge().node.as_ref() &&
+                    let Some(slot) = children.get(part) &&
+                    let Node::Slot { dir, parent } = slot.node.as_ref()
                 {
                     let slot = slot.clone();
                     self.authorize(attempt, directory_request(R::TRAVERSE, NONE)).await?;

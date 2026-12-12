@@ -43,9 +43,7 @@ impl core::fmt::Display for AccessRights {
 }
 
 impl AccessRights {
-    pub fn directory_operations(self) -> Self {
-        self & (Self::TRAVERSE | Self::LIST | Self::CREATE | Self::REMOVE | Self::MUTATE)
-    }
+    pub fn directory_operations(self) -> Self { self & (Self::TRAVERSE | Self::LIST | Self::CREATE | Self::REMOVE | Self::MUTATE) }
 
     pub const fn from_file_mode_bits(bits: u16) -> Self {
         let mut rights = Self::new();

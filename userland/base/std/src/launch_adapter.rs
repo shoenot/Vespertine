@@ -10,7 +10,6 @@ use vpacket::packet::record::{
     TEXT,
 };
 
-use crate::time::get_monotonic_time;
 use crate::packet::record::{
     Field,
     encode_record,
@@ -23,8 +22,12 @@ use crate::packet::{
 };
 use crate::proc::wait_until;
 use crate::socket::Socket;
+use crate::time::get_monotonic_time;
 use crate::{
-    Error, ErrorKind, Read, Write
+    Error,
+    ErrorKind,
+    Read,
+    Write,
 };
 
 const REPLY_TIMEOUT_NS: usize = 2_000_000_000;
@@ -118,9 +121,7 @@ impl Read for AdapterSocket<'_> {
 impl Write for AdapterSocket<'_> {
     type Error = Error;
 
-    fn write(&self, buf: &[u8]) -> Result<usize, Error> {
-        self.socket.write(buf)
-    }
+    fn write(&self, buf: &[u8]) -> Result<usize, Error> { self.socket.write(buf) }
 }
 
 pub fn environment(socket: &Socket, app_id: &str) -> Result<Vec<(String, String)>, Error> {

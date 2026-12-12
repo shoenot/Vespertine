@@ -46,9 +46,7 @@ struct DirectoryLocation(Location);
 pub(crate) struct BackingGrant(TreeGrant);
 
 impl BackingGrant {
-    pub(crate) async fn issued(
-        issuer: &dyn RootIssuer, volume: Option<Identity>, rights: Authority,
-    ) -> InvocationResult<Self> {
+    pub(crate) async fn issued(issuer: &dyn RootIssuer, volume: Option<Identity>, rights: Authority) -> InvocationResult<Self> {
         let (id, dir) = issuer.issue();
         dir.authorize_directory(rights, directory_request(rights.here, rights.below)).await?;
         Ok(Self(TreeGrant(Edge { node: Arc::new(Node::Backing { id, dir }), binding: None, volume, ceiling: rights })))
@@ -83,11 +81,7 @@ impl CheckedBinding {
             return Err(InvocationError::InvalidArgument);
         }
         // a file binds as the file, not as the binder's open of it
-        let file = entry
-            .object
-            .as_any()
-            .downcast_ref::<FileDescription>()
-            .map(|description| description.file().clone());
+        let file = entry.object.as_any().downcast_ref::<FileDescription>().map(|description| description.file().clone());
         let node = match file {
             Some(file) => Node::File { id: Arc::new(()), file },
             None => Node::Object { id: Arc::new(()), kind: entry.object.object_type(), description: Some(entry.object) },
@@ -165,9 +159,8 @@ impl ProcessNamespace {
         let namespace = root.object.as_any().downcast_ref::<Self>().ok_or(InvocationError::InvalidArgument)?;
         let start = DirectoryLocation::checked(cwd)?;
         let namespace = namespace.checked(root.rights, root.descendant_rights);
-        let opened = namespace
-            .open(Start::Cwd(&start), Path::new(".")?, OpenRequest::exact(Some(ObjectType::Directory), start.held))
-            .await?;
+        let opened =
+            namespace.open(Start::Cwd(&start), Path::new(".")?, OpenRequest::exact(Some(ObjectType::Directory), start.held)).await?;
         opened.directory()?;
         Ok(())
     }
@@ -257,12 +250,9 @@ impl KernelObject for ProcessNamespace {
             Invocation::Directory(DirectoryOp::OpenTyped { start, path_ptr, path_len, rights, expected }) => {
                 (start, path_ptr, path_len, OpenRequest::exact(Some(expected), Authority::new(rights, NONE)))
             },
-            Invocation::Directory(DirectoryOp::OpenDirectory { start, path_ptr, path_len, rights, descendant_rights }) => (
-                start,
-                path_ptr,
-                path_len,
-                OpenRequest::exact(Some(ObjectType::Directory), Authority::new(rights, descendant_rights)),
-            ),
+            Invocation::Directory(DirectoryOp::OpenDirectory { start, path_ptr, path_len, rights, descendant_rights }) => {
+                (start, path_ptr, path_len, OpenRequest::exact(Some(ObjectType::Directory), Authority::new(rights, descendant_rights)))
+            },
             Invocation::Directory(DirectoryOp::OpenAny {
                 start,
                 path_ptr,
@@ -358,10 +348,7 @@ impl KernelObject for DirectoryLocation {
                 let path = copy_path(path_ptr, path_len, ctx)?;
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
                 let opened = cap
-                    .open_beneath(
-                        RelativePath::new(&path)?,
-                        OpenRequest::exact(None, Authority::new(requested, descendant_rights)),
-                    )
+                    .open_beneath(RelativePath::new(&path)?, OpenRequest::exact(None, Authority::new(requested, descendant_rights)))
                     .await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
             },
@@ -369,9 +356,7 @@ impl KernelObject for DirectoryLocation {
                 let name = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 validate_child_name(&name.name)?;
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
-                let opened = cap
-                    .open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE)))
-                    .await?;
+                let opened = cap.open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE))).await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
             },
             Invocation::Directory(DirectoryOp::CreateFile { name, name_len } | DirectoryOp::CreateDir { name, name_len }) => {

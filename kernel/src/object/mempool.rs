@@ -48,7 +48,9 @@ impl KernelObject for MemPool {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(
+        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+    ) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;

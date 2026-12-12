@@ -1,10 +1,9 @@
 #[cfg(feature = "diagnostics")]
-use crate::storage::fs::backing::CommitAt;
-#[cfg(feature = "diagnostics")]
 use crate::object::KObj;
-mod rename;
+#[cfg(feature = "diagnostics")]
+use crate::storage::fs::backing::CommitAt;
 mod backing;
-pub(in crate::storage::fs::ext2) use backing::Ext2BackingDir;
+mod rename;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -16,25 +15,27 @@ use core::{
 };
 
 use async_trait::async_trait;
-use vespertine_abi::{DirEntryType, STAT_DEVICE_EXT2};
+pub(in crate::storage::fs::ext2) use backing::Ext2BackingDir;
 use vespertine_abi::{
     AccessRights,
+    DirEntryType,
     FileStat,
     ObjectType,
+    STAT_DEVICE_EXT2,
     UserID,
 };
 
 use super::file::Ext2File;
 use crate::klogln;
 use crate::memory::PhysBuffer;
-use crate::storage::fs::backing::Name;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{
-    InvocationError,
-};
+use crate::object::invoke::InvocationError;
 use crate::object::obj::InvocationResult;
 use crate::object::vfs::FileDescription;
-use crate::storage::fs::backing::Page;
+use crate::storage::fs::backing::{
+    Name,
+    Page,
+};
 use crate::storage::fs::ext2::structs::{
     DiskDirHeader,
     DiskInode,
@@ -89,10 +90,7 @@ impl Ext2Directory {
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
 
-        let (record, mut buffer) = self
-            .read_entry(&parent, name)
-            .await?
-            .ok_or(InvocationError::PathNotFound)?;
+        let (record, mut buffer) = self.read_entry(&parent, name).await?.ok_or(InvocationError::PathNotFound)?;
         let inode_num = record.inode;
 
         let file = if let Some(file) = Ext2File::active(&self.fs, inode_num) {
@@ -125,12 +123,7 @@ impl Ext2Directory {
 
         let bytes = self.block_bytes_mut(&mut buffer)?;
         Self::remove_record(bytes, record.offset)?;
-        self.commit_directory_edit(
-            &[(record.block, bytes)],
-            &[(self.inode_num, parent), (inode_num, inode)],
-            None,
-        )
-        .await?;
+        self.commit_directory_edit(&[(record.block, bytes)], &[(self.inode_num, parent), (inode_num, inode)], None).await?;
 
         *self.inode_data.write() = parent;
         self.publish_unlinked_file(&file, inode);
@@ -144,10 +137,7 @@ impl Ext2Directory {
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
 
-        let (record, mut buffer) = self
-            .read_entry(&parent, name)
-            .await?
-            .ok_or(InvocationError::PathNotFound)?;
+        let (record, mut buffer) = self.read_entry(&parent, name).await?.ok_or(InvocationError::PathNotFound)?;
         if record.inode == self.inode_num {
             return Err(Ext2Error::InvalidMetadata.into());
         }
@@ -168,12 +158,7 @@ impl Ext2Directory {
 
         let bytes = self.block_bytes_mut(&mut buffer)?;
         Self::remove_record(bytes, record.offset)?;
-        self.commit_directory_edit(
-            &[(record.block, bytes)],
-            &[(self.inode_num, parent), (record.inode, inode)],
-            None,
-        )
-        .await?;
+        self.commit_directory_edit(&[(record.block, bytes)], &[(self.inode_num, parent), (record.inode, inode)], None).await?;
 
         *self.inode_data.write() = parent;
         *child.inode_data.write() = inode;
@@ -302,25 +287,23 @@ impl Ext2Directory {
         Ok(new_dir)
     }
 
-    pub fn new(fs: Arc<Ext2FileSystem>, inode_num: u32, inode: DiskInode) -> Self {
-        Self {
-            fs,
-            inode_num,
-            inode_data: RwLock::new(inode),
-        }
-    }
+    pub fn new(fs: Arc<Ext2FileSystem>, inode_num: u32, inode: DiskInode) -> Self { Self { fs, inode_num, inode_data: RwLock::new(inode) } }
 
     async fn lookup_entry_locked(&self, name: &str) -> InvocationResult<Ext2Entry> {
         let parent = *self.inode_data.read();
         Self::check_live_parent(&parent)?;
 
         let ino = self.fs.lookup_in_dir(&parent, name).await?.ok_or(InvocationError::PathNotFound)?;
-        if let Some(file) = Ext2File::active(&self.fs, ino) { return Ok(Ext2Entry::File(file)) };
+        if let Some(file) = Ext2File::active(&self.fs, ino) {
+            return Ok(Ext2Entry::File(file));
+        };
         let inode = self.fs.read_inode(ino).await?;
         if inode.mode & 0xf000 == 0x4000 {
             return Ok(Ext2Entry::Directory(self.open_directory(ino, inode)));
         }
-        if inode.links_count == 0 { return Err(Ext2Error::InvalidMetadata.into()) };
+        if inode.links_count == 0 {
+            return Err(Ext2Error::InvalidMetadata.into());
+        };
         Ok(Ext2Entry::File(Ext2File::get_or_open(&self.fs, ino, inode)))
     }
 
@@ -344,34 +327,39 @@ impl Ext2Directory {
         let mut skip = offset;
         let mut entries = Vec::new();
 
-        let more = self.fs.walk_directory::<()>(&inode, &buffer, |record| {
-            if record.header.inode == 0 { return Ok(None) };
-            let Ok(name) = str::from_utf8(record.name) else { return Ok(None) };
-            if matches!(name, "" | "." | "..") { return Ok(None) };
-            if skip != 0 {
-                skip -= 1;
-                return Ok(None);
-            }
-            if entries.len() == limit { return Ok(Some(())) };
-            entries.try_reserve(1).map_err(|_| Ext2Error::OutOfMemory)?;
-            let mut owned = String::new();
-            owned.try_reserve_exact(name.len()).map_err(|_| Ext2Error::OutOfMemory)?;
-            owned.push_str(name);
+        let more = self
+            .fs
+            .walk_directory::<()>(&inode, &buffer, |record| {
+                if record.header.inode == 0 {
+                    return Ok(None);
+                };
+                let Ok(name) = str::from_utf8(record.name) else { return Ok(None) };
+                if matches!(name, "" | "." | "..") {
+                    return Ok(None);
+                };
+                if skip != 0 {
+                    skip -= 1;
+                    return Ok(None);
+                }
+                if entries.len() == limit {
+                    return Ok(Some(()));
+                };
+                entries.try_reserve(1).map_err(|_| Ext2Error::OutOfMemory)?;
+                let mut owned = String::new();
+                owned.try_reserve_exact(name.len()).map_err(|_| Ext2Error::OutOfMemory)?;
+                owned.push_str(name);
 
-            let kind = match record.header.file_type {
-                1 => DirEntryType::File,
-                2 => DirEntryType::Directory,
-                _ => DirEntryType::Object,
-            };
-            entries.push((owned, kind));
-            Ok(None)
-        }).await?;
+                let kind = match record.header.file_type {
+                    1 => DirEntryType::File,
+                    2 => DirEntryType::Directory,
+                    _ => DirEntryType::Object,
+                };
+                entries.push((owned, kind));
+                Ok(None)
+            })
+            .await?;
 
-        let next = if more.is_some() {
-            Some(offset.checked_add(entries.len()).ok_or(Ext2Error::InvalidMetadata)?)
-        } else {
-            None
-        };
+        let next = if more.is_some() { Some(offset.checked_add(entries.len()).ok_or(Ext2Error::InvalidMetadata)?) } else { None };
         Ok(Page { entries, next })
     }
 

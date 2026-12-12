@@ -522,8 +522,8 @@ unsafe fn publish_thread_exit(thread: *mut Thread, exit_code: u32) {
     }
 }
 
-extern "sysv64" fn publish_retired_thread(arg: *mut ()) { 
+extern "sysv64" fn publish_retired_thread(arg: *mut ()) {
     let thread = arg.cast::<Thread>();
     unsafe { (*thread).process.finish_thread_retire() };
-    GRAVEYARD.lock().push(arg.cast::<Thread>()); 
+    GRAVEYARD.lock().push(arg.cast::<Thread>());
 }

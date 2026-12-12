@@ -3,13 +3,31 @@ use alloc::sync::Arc;
 use core::task::Waker;
 
 use async_trait::async_trait;
-use vespertine_abi::{AccessRights, Invocation, Signal, WaitOp};
+use vespertine_abi::{
+    AccessRights,
+    Invocation,
+    Signal,
+    WaitOp,
+};
 
-use crate::executor::waiter::{AsyncWaiter, WaiterList, wake_all};
-use crate::memory::pool::{PoolReservation, PoolState};
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::memory::pool::{
+    PoolReservation,
+    PoolState,
+};
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::obj::{KernelObject, ObjectWaitFuture};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
 use crate::sync::IrqTicketLock;
 
 pub(crate) const USER_SIGNALS: Signal = Signal(Signal::USER_0.0 | Signal::USER_1.0 | Signal::USER_2.0);

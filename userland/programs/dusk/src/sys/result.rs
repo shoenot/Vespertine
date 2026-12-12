@@ -61,6 +61,6 @@ fn format_process_result(info: &ProcInfo, f: &mut core::fmt::Formatter<'_>) -> c
             let signal = ProcSignal::from_raw(info.term_code).map(|signal| signal.name()).unwrap_or("unknown signal");
             write!(f, "pid: {} terminated by {} ({}) from pid {}", info.pid, signal, info.term_code, info.term_detail)
         },
-        ProcTermReason::Aborted => write!(f, "pid {} aborted (code {})", info.pid, info.term_code)
+        ProcTermReason::Aborted => write!(f, "pid {} aborted (code {})", info.pid, info.term_code),
     }
 }

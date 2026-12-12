@@ -6,15 +6,15 @@ pub mod help;
 pub mod invoke;
 pub mod io_queue;
 pub mod ipc;
+pub mod local;
 pub mod memman;
 pub mod mempool;
 pub mod namespace;
+pub mod null;
 pub mod obj;
 pub mod system;
 pub mod vfs;
 pub mod vmo;
 pub mod volume;
-pub mod local;
-pub mod null;
 
 pub use obj::*;

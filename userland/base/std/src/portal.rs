@@ -6,10 +6,12 @@ use vespertine_abi::{
     PortalOp,
 };
 use vsys::{
-    sys_close, sys_create_portal, sys_invoke
+    sys_create_portal,
+    sys_invoke,
 };
 
-use crate::{Error, socket::Socket};
+use crate::Error;
+use crate::socket::Socket;
 
 pub fn connect(portal: HandleID, capability: CapabilityID, requested_rights: AccessRights) -> Result<HandleID, Error> {
     let op = PortalOp::Connect { capability, requested_rights };
@@ -49,9 +51,7 @@ pub fn accept_handle_with_descendants(
     requested_rights: AccessRights,
     requested_descendant_rights: AccessRights,
 ) -> Result<HandleID, Error> {
-    let op = PortalOp::AcceptWithDescendants {
-        offer_id, requested_rights, requested_descendant_rights,
-    };
+    let op = PortalOp::AcceptWithDescendants { offer_id, requested_rights, requested_descendant_rights };
     sys_invoke(session, &Invocation::Portal(op)).map(HandleID).map_err(Error::from)
 }
 

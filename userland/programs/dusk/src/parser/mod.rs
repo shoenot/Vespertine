@@ -1,10 +1,10 @@
 pub mod ast;
 
 use alloc::vec::IntoIter;
-use vstd::launcher::Access;
 use core::iter::Peekable;
 
 use ast::*;
+use vstd::launcher::Access;
 use vstd::prelude::*;
 
 use crate::error::ShellError;

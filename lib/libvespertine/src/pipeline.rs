@@ -1,14 +1,32 @@
 use alloc::boxed::Box;
 use core::cell::Cell;
-use core::task::Poll;
 use core::ptr;
+use core::task::Poll;
 
-use vespertine_abi::packet::{HEADER_LEN, KIND_BYTES, PUBLISH_HAS_DISPLAY, PUBLISH_NONBLOCK, START_PREFIX_LEN};
-use vespertine_abi::{HandleID, Invocation, SocketOp, SysError};
+use vespertine_abi::packet::{
+    HEADER_LEN,
+    KIND_BYTES,
+    PUBLISH_HAS_DISPLAY,
+    PUBLISH_NONBLOCK,
+    START_PREFIX_LEN,
+};
+use vespertine_abi::{
+    HandleID,
+    Invocation,
+    SocketOp,
+    SysError,
+};
 use vespertine_io::Read;
-use vpacket::packet::{Packet, PipelineReadError, PipelineReader};
+use vpacket::packet::{
+    Packet,
+    PipelineReadError,
+    PipelineReader,
+};
 
-use crate::service::{BorrowedSocket, TransportError};
+use crate::service::{
+    BorrowedSocket,
+    TransportError,
+};
 
 const INPUT_PACKET_LIMIT: usize = 8 * 1024 * 1024;
 
@@ -44,7 +62,12 @@ pub unsafe extern "C" fn vespertine_byte_reader_create(source: usize, out: *mut 
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_byte_reader_read(reader: *mut ByteReader, buffer: *mut u8, capacity: usize, out_read: *mut usize) -> u32 {
+pub unsafe extern "C" fn vespertine_byte_reader_read(
+    reader: *mut ByteReader,
+    buffer: *mut u8,
+    capacity: usize,
+    out_read: *mut usize,
+) -> u32 {
     if out_read.is_null() || !out_read.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -112,10 +135,7 @@ impl Read for TrySocket {
         if remaining == 0 {
             return Err(TransportError(SysError::WouldBlock));
         }
-        let op = Invocation::Socket(SocketOp::TryRead {
-            buffer_ptr: dst.as_mut_ptr() as usize,
-            len: dst.len().min(remaining),
-        });
+        let op = Invocation::Socket(SocketOp::TryRead { buffer_ptr: dst.as_mut_ptr() as usize, len: dst.len().min(remaining) });
         let count = vsys::sys_invoke(self.handle, &op).map_err(TransportError)?;
         self.budget.set(remaining - count);
         Ok(count)
@@ -124,8 +144,11 @@ impl Read for TrySocket {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_byte_reader_try(
-    reader: *mut ByteReader, buffer: *mut u8, capacity: usize,
-    out_read: *mut usize, out_state: *mut ReaderState,
+    reader: *mut ByteReader,
+    buffer: *mut u8,
+    capacity: usize,
+    out_read: *mut usize,
+    out_state: *mut ReaderState,
 ) -> u32 {
     if out_read.is_null() || !out_read.is_aligned() || out_state.is_null() {
         return SysError::InvalidPointer as u32;
@@ -226,8 +249,8 @@ impl ByteReader {
 
     fn try_item(&mut self) -> (Result<Option<Packet>, SysError>, ReaderState) {
         if !self.reader.has_skipped_items() {
-            if let Some(error) = self.deferred_error.take()
-                && !self.reader.has_held_item()
+            if let Some(error) = self.deferred_error.take() &&
+                !self.reader.has_held_item()
             {
                 return (Err(error), self.cursor_state());
             }
@@ -236,11 +259,7 @@ impl ByteReader {
         let source = TrySocket { handle: self.source.0, budget: Cell::new(PROBE_WIRE_BYTES) };
         let result = match self.reader.poll_item(&source, |error| error.0 == SysError::WouldBlock) {
             Ok(Poll::Pending) => {
-                let state = if source.budget.get() == 0 {
-                    ReaderState::Retry
-                } else {
-                    ReaderState::NeedsInput
-                };
+                let state = if source.budget.get() == 0 { ReaderState::Retry } else { ReaderState::NeedsInput };
                 return (Err(SysError::WouldBlock), state);
             },
             Ok(Poll::Ready(packet)) => {
@@ -256,7 +275,9 @@ impl ByteReader {
 // Internal bridge to mlibc's fd and open-description layer.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_byte_reader_try_item(
-    reader: *mut ByteReader, out: *mut *mut Packet, out_state: *mut ReaderState,
+    reader: *mut ByteReader,
+    out: *mut *mut Packet,
+    out_state: *mut ReaderState,
 ) -> u32 {
     if out.is_null() || !out.is_aligned() || out_state.is_null() {
         return SysError::InvalidPointer as u32;
@@ -297,8 +318,7 @@ pub unsafe extern "C" fn vespertine_packet_view(packet: *const Packet, out: *mut
     }
 
     let packet = unsafe { &*packet };
-    let (display, display_len) = packet.display.as_ref()
-        .map_or((ptr::null(), 0), |display| (display.as_ptr(), display.len()));
+    let (display, display_len) = packet.display.as_ref().map_or((ptr::null(), 0), |display| (display.as_ptr(), display.len()));
     unsafe {
         out.write(PacketView {
             kind: packet.kind,
@@ -335,8 +355,13 @@ pub unsafe extern "C" fn vespertine_publish_item(sink: usize, packet: *const Pac
         None => (0, 0),
     };
     match vsys::sys_publish_packet(
-        HandleID(sink), packet.kind, flags, display_ptr, display_len,
-        packet.payload.as_ptr() as usize, packet.payload.len(),
+        HandleID(sink),
+        packet.kind,
+        flags,
+        display_ptr,
+        display_len,
+        packet.payload.as_ptr() as usize,
+        packet.payload.len(),
     ) {
         Ok(_) => SysError::Success as u32,
         Err(error) => error as u32,
@@ -376,12 +401,7 @@ pub unsafe extern "C" fn vespertine_publish_bytes(
     }
 
     let flags = if nonblocking != 0 { PUBLISH_NONBLOCK } else { 0 };
-    let publish = |count| {
-        vsys::sys_publish_packet(
-            HandleID(sink), KIND_BYTES, flags, 0, 0, buffer as usize, count,
-        )
-        .map(|_| count)
-    };
+    let publish = |count| vsys::sys_publish_packet(HandleID(sink), KIND_BYTES, flags, 0, 0, buffer as usize, count).map(|_| count);
 
     let result = match publish(length.min(OUTPUT_CHUNK_LIMIT)) {
         Err(SysError::WouldBlock) if nonblocking != 0 && length > PIPE_BUF => publish(1),

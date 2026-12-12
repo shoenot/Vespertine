@@ -94,9 +94,7 @@ impl Ext2FileSystem {
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
         let entry = self
             .walk_directory(inode, &buffer, |record| {
-                let is_child = record.header.inode != 0
-                    && record.name != b"."
-                    && record.name != b"..";
+                let is_child = record.header.inode != 0 && record.name != b"." && record.name != b"..";
                 Ok(is_child.then_some(()))
             })
             .await?;

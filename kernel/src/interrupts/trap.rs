@@ -18,7 +18,10 @@ use vespertine_abi::{
 
 use crate::cpu::current_core_mut;
 use crate::drivers::keyboard;
-use crate::interrupts::extable::{fixup_exception, is_usercopy_fault};
+use crate::interrupts::extable::{
+    fixup_exception,
+    is_usercopy_fault,
+};
 use crate::klogln;
 use crate::memory::handle_page_fault;
 use crate::memory::shootdown::service_pending_shootdown;

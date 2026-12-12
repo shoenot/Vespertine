@@ -4,7 +4,10 @@ use alloc::vec::Vec;
 use core::cmp::min;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
 use core::task::{
     Context,
     Poll,
@@ -17,7 +20,11 @@ use vespertine_abi::op::{
     SocketOp,
 };
 use vespertine_abi::{
-    AccessRights, HandleID, Invocation, Signal, WaitOp
+    AccessRights,
+    HandleID,
+    Invocation,
+    Signal,
+    WaitOp,
 };
 
 use crate::executor::waiter::{
@@ -25,7 +32,10 @@ use crate::executor::waiter::{
     WaiterList,
     wake_all,
 };
-use crate::memory::pool::{PoolReservation, PoolState};
+use crate::memory::pool::{
+    PoolReservation,
+    PoolState,
+};
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -93,7 +103,7 @@ pub struct SocketBusInner {
 pub struct SocketBus {
     pub inner: Mutex<SocketBusInner>,
     pub is_closed: AtomicBool,
-    /// pays for this bus's ring buffer. released when the last endpoint drops. 
+    /// pays for this bus's ring buffer. released when the last endpoint drops.
     _charge: Option<PoolReservation>,
 }
 

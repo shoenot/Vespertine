@@ -13,7 +13,10 @@ use vespertine_abi::app::vreg::{
     VREG_RELOAD_REQUEST,
     VREG_RESOLVE_REQUEST,
 };
-use vespertine_abi::tag::{CAP_VREG_CONNECT, CAP_SERVICE_PUBLISH};
+use vespertine_abi::tag::{
+    CAP_SERVICE_PUBLISH,
+    CAP_VREG_CONNECT,
+};
 use vrt::thread as rt_thread;
 use vstd::fs::link_object;
 use vstd::log::SystemLog;
@@ -51,7 +54,10 @@ fn recv_vreg_accept(socket: &Socket) -> Result<HandleID, Error> {
 }
 
 fn handle_request(
-    replies: &mut ReplyWriter<'_, Socket>, request: Request<'_>, registry: &SharedRegistry, log: &SystemLog,
+    replies: &mut ReplyWriter<'_, Socket>,
+    request: Request<'_>,
+    registry: &SharedRegistry,
+    log: &SystemLog,
 ) -> Result<(), Error> {
     let id = request.id;
     if request.operation != VREG_RESOLVE_REQUEST && !request.arguments.is_empty() {
@@ -130,8 +136,7 @@ fn spawn_vreg_session(handle: HandleID, registry: SharedRegistry) -> Result<(), 
 }
 
 fn publish_service() -> Result<Socket, Error> {
-    let publisher = env::capability(CAP_SERVICE_PUBLISH)
-        .ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
+    let publisher = env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
     let (portal, accept) = create_portal(CAP_VREG_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     link_object(publisher.id, "VRegistry", portal.handle())?;
     vstd::ready::announce()?;

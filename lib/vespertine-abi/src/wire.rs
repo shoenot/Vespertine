@@ -1,5 +1,30 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
+    AccessRights,
+    CapabilityID,
+    DirectoryOp,
+    FileOp,
+    HandleID,
+    InfoOp,
+    Invocation,
+    IoQueueOp,
+    LocalOp,
+    MemManOp,
+    MemPoolOp,
+    NotificationOp,
+    ObjectType,
+    PortalOp,
+    ProcManOp,
+    ProcOp,
+    ProcSignalSet,
+    Signal,
+    SocketOp,
+    SpawnCredentials,
+    SysError,
+    ThreadOp,
+    UserID,
+    VmoOp,
+    VolumeOp,
+    WaitOp,
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 192;
@@ -77,7 +102,7 @@ fn decode_local(op: &[u8]) -> Result<LocalOp, SysError> {
         4 => LocalOp::GetMonotonicTime,
         5 => LocalOp::GetRealTime { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
         6 => LocalOp::Sleep { ns: word(b, 0)? },
-        _ => return Err(BAD), 
+        _ => return Err(BAD),
     })
 }
 
@@ -110,18 +135,10 @@ fn decode_spawn(body: &[u8], has_descendant_rights: bool) -> Result<ProcManOp, S
         exec_handle: HandleID(word(body, 16)?),
         root_handle: HandleID(word(body, 24)?),
         root_rights: rights(body, 32)?,
-        root_descendant_rights: if has_descendant_rights {
-            rights(body, 33)?
-        } else {
-            AccessRights::new()
-        },
+        root_descendant_rights: if has_descendant_rights { rights(body, 33)? } else { AccessRights::new() },
         cwd_handle: HandleID(word(body, 40)?),
         cwd_rights: rights(body, 48)?,
-        cwd_descendant_rights: if has_descendant_rights {
-            rights(body, 49)?
-        } else {
-            AccessRights::new()
-        },
+        cwd_descendant_rights: if has_descendant_rights { rights(body, 49)? } else { AccessRights::new() },
         source: HandleID(word(body, 56)?),
         sink: HandleID(word(body, 64)?),
         report: HandleID(word(body, 72)?),
@@ -194,7 +211,9 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
         },
         12 => DirectoryOp::ExportTree { rights: rights(b, 0)?, descendant_rights: rights(b, 1)? },
         13 => DirectoryOp::EditPath {
-            start: handle(b, 0)?, path_ptr: word(b, 8)?, path_len: word(b, 16)?,
+            start: handle(b, 0)?,
+            path_ptr: word(b, 8)?,
+            path_len: word(b, 16)?,
             edit: match byte(b, 24)? {
                 0 => crate::PathEdit::CreateFile,
                 1 => crate::PathEdit::CreateDirectory,
@@ -203,7 +222,13 @@ fn decode_directory(op: &[u8]) -> Result<DirectoryOp, SysError> {
                 _ => return Err(BAD),
             },
         },
-        14 => DirectoryOp::RenamePath { start: handle(b, 0)?, from_ptr: word(b, 8)?, from_len: word(b, 16)?, to_ptr: word(b, 24)?, to_len: word(b, 32)? },
+        14 => DirectoryOp::RenamePath {
+            start: handle(b, 0)?,
+            from_ptr: word(b, 8)?,
+            from_len: word(b, 16)?,
+            to_ptr: word(b, 24)?,
+            to_len: word(b, 32)?,
+        },
         15 => DirectoryOp::ViewPath { buffer_ptr: word(b, 0)?, buffer_len: word(b, 8)? },
         16 => DirectoryOp::OpenAny {
             start: handle(b, 0)?,
@@ -302,10 +327,7 @@ fn decode_procman(op: &[u8]) -> Result<ProcManOp, SysError> {
         4 => decode_spawn(b, true),
         1 => Ok(ProcManOp::List { request_id: u32_at(b, 0)?, offset: word(b, 8)?, sink: handle(b, 16)? }),
         2 => Ok(ProcManOp::Open { pid: word(b, 0)?, rights: rights(b, 8)? }),
-        3 => Ok(ProcManOp::CreateNamespace {
-            bindings_ptr: word(b, 0)?,
-            bindings_len: word(b, 8)?,
-        }),
+        3 => Ok(ProcManOp::CreateNamespace { bindings_ptr: word(b, 0)?, bindings_len: word(b, 8)? }),
         _ => Err(BAD),
     }
 }
@@ -328,11 +350,7 @@ fn decode_portal(op: &[u8]) -> Result<PortalOp, SysError> {
         1 => PortalOp::Accept { offer_id: word(b, 0)?, requested_rights: rights(b, 8)? },
         2 => PortalOp::Revoke { offer_id: word(b, 0)? },
         3 => PortalOp::Connect { capability: CapabilityID(word(b, 0)?), requested_rights: rights(b, 8)? },
-        4 => PortalOp::OfferWithDescendants {
-            handle: handle(b, 0)?,
-            max_rights: rights(b, 8)?,
-            max_descendant_rights: rights(b, 9)?,
-        },
+        4 => PortalOp::OfferWithDescendants { handle: handle(b, 0)?, max_rights: rights(b, 8)?, max_descendant_rights: rights(b, 9)? },
         5 => PortalOp::AcceptWithDescendants {
             offer_id: word(b, 0)?,
             requested_rights: rights(b, 8)?,
@@ -371,7 +389,6 @@ fn decode_notification(op: &[u8]) -> Result<NotificationOp, SysError> {
         _ => return Err(BAD),
     })
 }
-
 
 fn decode_execute(op: &[u8]) -> Result<ProcOp, SysError> {
     let body = op.get(8..).ok_or(BAD)?;

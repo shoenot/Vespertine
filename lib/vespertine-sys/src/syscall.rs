@@ -1,10 +1,33 @@
 use core::arch::asm;
 
-use crate::SyscallResult;
-use vespertine_abi::{CapabilityGrant, CapabilityID, LocalOp, ProcManOp, ProcSignalSet, SpawnCredentials, SysError};
 use vespertine_abi::{
-    AccessRights, DirectoryOp, FileOp, FileStat, HandleID, Invocation, MemPoolOp, NotificationOp, ProcOp, ProcSignal, Signal, SocketOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
+    AccessRights,
+    CapabilityGrant,
+    CapabilityID,
+    DirectoryOp,
+    FileOp,
+    FileStat,
+    HandleID,
+    Invocation,
+    LocalOp,
+    MemPoolOp,
+    NotificationOp,
+    ProcManOp,
+    ProcOp,
+    ProcSignal,
+    ProcSignalSet,
+    Signal,
+    SocketOp,
+    SpawnCredentials,
+    SysError,
+    UserID,
+    VmoOp,
+    VolumeOp,
+    WaitItem,
+    WaitOp,
 };
+
+use crate::SyscallResult;
 
 //----------------------------------------------------------//
 //------------------ RAW SYSTEM CALLS ----------------------//
@@ -50,11 +73,7 @@ pub fn sys_close(handle: HandleID) -> SyscallResult<()> {
 }
 
 /// Duplicates a handle with exact direct and descendant rights.
-pub fn sys_duplicate(
-    handle: HandleID,
-    rights: AccessRights,
-    descendant_rights: AccessRights,
-) -> SyscallResult<HandleID> {
+pub fn sys_duplicate(handle: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> SyscallResult<HandleID> {
     let status: usize;
     let duplicate: usize;
 
@@ -133,7 +152,6 @@ pub fn sys_futex_wake(addr: usize, count: usize) {
 //---------------- LOCAL OPERATION HELPERS -----------------//
 //----------------------------------------------------------//
 
-
 pub fn sys_create_socket() -> SyscallResult<(HandleID, HandleID)> {
     let packed = sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateSocketPair))?;
     Ok((HandleID(packed & 0xffff_ffff), HandleID(packed >> 32)))
@@ -149,13 +167,9 @@ pub fn sys_create_portal(capability: CapabilityID, max_rights: AccessRights) -> 
     Ok((HandleID(packed & 0xffff_ffff), HandleID(packed >> 32)))
 }
 
-pub fn sys_create_event() -> SyscallResult<usize> {
-    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateEvent))
-}
+pub fn sys_create_event() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateEvent)) }
 
-pub fn sys_get_monotonic_time() -> SyscallResult<usize> {
-    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetMonotonicTime))
-}
+pub fn sys_get_monotonic_time() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetMonotonicTime)) }
 
 pub fn sys_get_time() -> SyscallResult<(usize, usize)> {
     let (mut s, mut ns) = (0, 0);
@@ -174,19 +188,18 @@ pub fn sys_sleep(ns: usize) -> SyscallResult<()> {
 //--------------------- SOCKET HELPERS ---------------------//
 //----------------------------------------------------------//
 
-
 pub fn sys_publish_packet(
-    handle: HandleID, 
-    kind: u16, 
-    flags: u16, 
-    display_ptr: usize, 
-    display_len: usize, 
-    payload_ptr: usize, 
-    payload_len: usize
+    handle: HandleID,
+    kind: u16,
+    flags: u16,
+    display_ptr: usize,
+    display_len: usize,
+    payload_ptr: usize,
+    payload_len: usize,
 ) -> SyscallResult<usize> {
     let op = SocketOp::PublishPacket { kind, flags, display_ptr, display_len, payload_ptr, payload_len };
     sys_invoke(handle, &Invocation::Socket(op))
-} 
+}
 
 pub fn sys_wait(handle: HandleID, signal: Signal) -> SyscallResult<usize> { sys_invoke(handle, &Invocation::Wait(WaitOp::One(signal))) }
 
@@ -264,7 +277,9 @@ pub fn sys_write_bytes(handle: HandleID, data: &[u8]) -> SyscallResult<usize> {
     let mut written = 0;
     while written < data.len() {
         let count = sys_write(handle, data[written..].as_ptr(), data.len() - written, 0)?;
-        if count == 0 { break };
+        if count == 0 {
+            break;
+        };
         written += count;
     }
     Ok(written)
@@ -280,9 +295,7 @@ pub fn sys_stat(handle: HandleID, stat: &mut FileStat) -> SyscallResult<usize> {
     sys_invoke(handle, &Invocation::File(op))
 }
 
-pub fn sys_file_sync(handle: HandleID) -> SyscallResult<()> {
-    sys_invoke(handle, &Invocation::File(FileOp::Sync)).map(|_| ())
-}
+pub fn sys_file_sync(handle: HandleID) -> SyscallResult<()> { sys_invoke(handle, &Invocation::File(FileOp::Sync)).map(|_| ()) }
 
 pub fn sys_view_path(dir: HandleID, buffer: &mut [u8]) -> SyscallResult<usize> {
     let op = DirectoryOp::ViewPath { buffer_ptr: buffer.as_mut_ptr() as usize, buffer_len: buffer.len() };
@@ -375,7 +388,7 @@ pub struct SysSpawnArgs<'a> {
 }
 
 pub fn sys_spawn(self_handle: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> {
-    let op = ProcManOp::Spawn { 
+    let op = ProcManOp::Spawn {
         name_ptr: args.name.as_ptr() as usize,
         name_len: args.name.len(),
 
@@ -456,23 +469,22 @@ pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
     }
 }
 
-
 //----------------------------------------------------------//
 //---------------------- VOLUME HELPERS --------------------//
 //----------------------------------------------------------//
 
 // returns the subtree handle id
-pub fn sys_mount_volume(volume: HandleID, ceiling: AccessRights) -> SyscallResult<HandleID>{
+pub fn sys_mount_volume(volume: HandleID, ceiling: AccessRights) -> SyscallResult<HandleID> {
     let op = VolumeOp::Mount { ceiling };
     sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))
 }
 
 pub fn sys_export_subtree(
-    volume: HandleID, 
-    namespace: HandleID, 
-    path_ptr: *const u8, 
-    path_len: usize, 
-    ceiling: AccessRights
+    volume: HandleID,
+    namespace: HandleID,
+    path_ptr: *const u8,
+    path_len: usize,
+    ceiling: AccessRights,
 ) -> SyscallResult<HandleID> {
     let op = VolumeOp::ExportSubtree { namespace, path_ptr: path_ptr as usize, path_len, ceiling };
     sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))

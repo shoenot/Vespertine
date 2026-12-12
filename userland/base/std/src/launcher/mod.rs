@@ -1,10 +1,9 @@
 extern crate alloc;
 
-use core::mem::ManuallyDrop;
-
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use alloc::format;
+use core::mem::ManuallyDrop;
 
 use vespertine_abi::app::launcher::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
@@ -22,7 +21,12 @@ use vpacket::packet::record::{
 };
 use vsys::sys_close;
 
-use crate::fs::{Dir, Path, open_directory_from, resolve_from};
+use crate::fs::{
+    Dir,
+    Path,
+    open_directory_from,
+    resolve_from,
+};
 use crate::packet::record::Field::*;
 use crate::packet::record::encode_record;
 use crate::packet::types::string::encode_text;
@@ -34,11 +38,18 @@ use crate::packet::{
     ServiceDescriptor,
 };
 use crate::portal::{
-    PortalOfferId, accept_handle, offer_handle, offer_handle_with_descendants, revoke_offer
+    PortalOfferId,
+    accept_handle,
+    offer_handle,
+    offer_handle_with_descendants,
+    revoke_offer,
 };
 use crate::socket::Socket;
 use crate::{
-    Error, ErrorKind, Process, env,
+    Error,
+    ErrorKind,
+    Process,
+    env,
 };
 
 const MAX_CAPABILITY_OFFERS: usize = 32;
@@ -157,9 +168,7 @@ pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
     ],
 };
 
-fn optional(value: u64) -> Result<Option<usize>, Error> {
-    if value == 0 { Ok(None) } else { positive(value).map(Some) }
-}
+fn optional(value: u64) -> Result<Option<usize>, Error> { if value == 0 { Ok(None) } else { positive(value).map(Some) } }
 
 fn byte(value: u64) -> Result<u8, Error> { u8::try_from(value).map_err(|_| Error::invalid_encoding("mode exceeds u8".into())) }
 
@@ -193,7 +202,8 @@ impl ExecuteRequest {
         if self.app_name.len() > MAX_APP_NAME ||
             self.arguments.len() > MAX_ARGUMENTS ||
             self.arguments.iter().any(|arg| arg.len() > MAX_ARGUMENT_LENGTH) ||
-            self.capability_offers.len() > MAX_CAPABILITY_OFFERS {
+            self.capability_offers.len() > MAX_CAPABILITY_OFFERS
+        {
             return Err(Error::invalid_argument("launch request exceeds service limits".into()));
         }
         if self.designated.len() > MAX_DESIGNATED || self.designated.iter().any(|d| d.path.len() > MAX_DESIGNATED_PATH) {
@@ -226,7 +236,9 @@ impl ExecuteRequest {
         let designated_offers = self.designated.iter().map(|d| Number(d.place.offer as u64)).collect();
         let designated_rights = self.designated.iter().map(|d| Number(d.place.rights.bits() as u64)).collect();
         let designated_below = self.designated.iter().map(|d| Number(d.place.below.bits() as u64)).collect();
-        let designated_flags = self.designated.iter()
+        let designated_flags = self
+            .designated
+            .iter()
             .map(|d| Number(if d.creatable { DESIGNATED_CREATABLE } else { 0 } | if d.explicit { DESIGNATED_EXPLICIT } else { 0 }))
             .collect();
 
@@ -261,12 +273,29 @@ impl ExecuteRequest {
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let fields = EXECUTE_RECORD.decode_argument(bytes)?;
-        let [Text(name), List(args), Number(source), Number(sink), Number(executable), Number(report),
-            Number(root_offer), Number(root_rights), Number(root_below),
-            Number(cwd_offer), Number(cwd_rights), Number(cwd_below),
-            List(designated_paths), List(designated_offers), List(designated_rights), List(designated_below),
-            List(designated_flags), List(ids), List(offers)] = fields.as_slice() else {
-                return Err(Error::invalid_encoding("invalid execute fields".into()));
+        let [
+            Text(name),
+            List(args),
+            Number(source),
+            Number(sink),
+            Number(executable),
+            Number(report),
+            Number(root_offer),
+            Number(root_rights),
+            Number(root_below),
+            Number(cwd_offer),
+            Number(cwd_rights),
+            Number(cwd_below),
+            List(designated_paths),
+            List(designated_offers),
+            List(designated_rights),
+            List(designated_below),
+            List(designated_flags),
+            List(ids),
+            List(offers),
+        ] = fields.as_slice()
+        else {
+            return Err(Error::invalid_encoding("invalid execute fields".into()));
         };
 
         if args.len() > MAX_ARGUMENTS || ids.len() != offers.len() || ids.len() > MAX_CAPABILITY_OFFERS {
@@ -293,7 +322,11 @@ impl ExecuteRequest {
         }
 
         let count = designated_paths.len();
-        if count > MAX_DESIGNATED || [designated_offers.len(), designated_rights.len(), designated_below.len(), designated_flags.len()].iter().any(|&len| len != count) {
+        if count > MAX_DESIGNATED ||
+            [designated_offers.len(), designated_rights.len(), designated_below.len(), designated_flags.len()]
+                .iter()
+                .any(|&len| len != count)
+        {
             return Err(Error::invalid_argument("invalid designated path lists".into()));
         }
         let mut designated = Vec::with_capacity(count);
@@ -316,8 +349,6 @@ impl ExecuteRequest {
                 explicit: flags & DESIGNATED_EXPLICIT != 0,
             });
         }
-
-
 
         let request = Self {
             app_name: (*name).into(),
@@ -371,8 +402,14 @@ impl Launcher {
     pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { revoke_offer(self.session.session_handle()?, offer_id) }
 
     pub fn launch_with_capabilities(
-        &mut self, program: Program<'_>, arguments: &[String], stdio: Stdio, root: Place, cwd: Place,
-        designated: &[Designated], capabilities: &[CapabilityGrant],
+        &mut self,
+        program: Program<'_>,
+        arguments: &[String],
+        stdio: Stdio,
+        root: Place,
+        cwd: Place,
+        designated: &[Designated],
+        capabilities: &[CapabilityGrant],
     ) -> Result<Process, Error> {
         let mut pending_offers = Vec::new();
 
@@ -483,9 +520,7 @@ impl Launcher {
     }
 }
 
-pub fn cwd_rights(below: AccessRights) -> AccessRights {
-    AccessRights::TRAVERSE | AccessRights::LIST | below.directory_operations()
-}
+pub fn cwd_rights(below: AccessRights) -> AccessRights { AccessRights::TRAVERSE | AccessRights::LIST | below.directory_operations() }
 
 /// a directory-like handle and exactly the rights held on it
 #[derive(Debug, Clone, Copy)]
@@ -496,7 +531,7 @@ pub struct Place {
 }
 
 impl Place {
-    pub fn root() -> Self { Self { handle: env::root(), rights: env::root_rights(), below: env::root_descendant_rights() }}
+    pub fn root() -> Self { Self { handle: env::root(), rights: env::root_rights(), below: env::root_descendant_rights() } }
 
     pub fn cwd() -> Self { Self { handle: env::cwd(), rights: env::cwd_rights(), below: env::cwd_descendant_rights() } }
 }
@@ -582,15 +617,17 @@ pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> 
     match as_dir {
         Ok(handle) => {
             let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
-            let view = view.inspect_err(|_| { let _ = sys_close(handle); })?;
+            let view = view.inspect_err(|_| {
+                let _ = sys_close(handle);
+            })?;
             return Ok(explicit(view, Place { handle, rights: cwd_rights(below), below }, false));
         },
         Err(ref error) if error.kind == ErrorKind::NotFound => {
             if access != Access::Write {
                 return Err(Error::not_found(format!("'{candidate}' doesn't exist")));
             }
-            let mut slot = designate_creatable(candidate, root, cwd)
-                .ok_or_else(|| Error::access_denied(format!("cannot create '{candidate}'")))?;
+            let mut slot =
+                designate_creatable(candidate, root, cwd).ok_or_else(|| Error::access_denied(format!("cannot create '{candidate}'")))?;
             slot.explicit = true;
             return Ok(slot);
         },
@@ -627,7 +664,12 @@ fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Desig
             Ok(handle) => {
                 let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
                 return match view {
-                    Ok(path) => Some(Designated { path, place: Place { handle, rights: cwd_rights(below), below }, creatable: false, explicit: false }),
+                    Ok(path) => Some(Designated {
+                        path,
+                        place: Place { handle, rights: cwd_rights(below), below },
+                        creatable: false,
+                        explicit: false,
+                    }),
                     Err(_) => {
                         let _ = sys_close(handle);
                         None
@@ -650,7 +692,14 @@ fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Desig
 
     for rights in [AccessRights::READ | AccessRights::WRITE, AccessRights::READ, AccessRights::WRITE] {
         match resolve_from(&path, root, cwd, rights) {
-            Ok(handle) => return Some(Designated { path: view, place: Place { handle, rights, below: AccessRights::new() }, creatable: false, explicit: false, }),
+            Ok(handle) => {
+                return Some(Designated {
+                    path: view,
+                    place: Place { handle, rights, below: AccessRights::new() },
+                    creatable: false,
+                    explicit: false,
+                });
+            },
             Err(error) if error.kind == ErrorKind::AccessDenied => continue,
             Err(_) => return None,
         }
@@ -668,9 +717,7 @@ fn split_name(candidate: &str) -> Option<(&str, &str)> {
     (!name.is_empty() && name != "." && name != "..").then_some((parent, name))
 }
 
-fn join(parent: &str, name: &str) -> String {
-    if parent == "/" { format!("/{name}") } else { format!("{parent}/{name}") }
-}
+fn join(parent: &str, name: &str) -> String { if parent == "/" { format!("/{name}") } else { format!("{parent}/{name}") } }
 
 /// a name that doesn't exist yet: offer its parent with just enough to create it.
 /// fails quietly if the caller couldn't create there itself

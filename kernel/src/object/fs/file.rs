@@ -8,7 +8,8 @@ use vespertine_abi::{
     AccessRights,
     FileStat,
     Invocation,
-    ObjectType, STAT_DEVICE_INITRD,
+    ObjectType,
+    STAT_DEVICE_INITRD,
 };
 
 use crate::memory::PAGE_SIZE_4K;

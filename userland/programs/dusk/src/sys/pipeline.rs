@@ -3,14 +3,36 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use vrt::thread::{self, JoinHandle};
-use vstd::fs::{File, Path, resolve_from};
-use vstd::launcher::{Designated, Launcher, MAX_DESIGNATED, Place, Program, Stdio, designate, grant};
+use vespertine_abi::AccessRights;
+use vespertine_abi::tag::CAP_TERM_CONNECT;
+use vrt::thread::{
+    self,
+    JoinHandle,
+};
+use vstd::fs::{
+    File,
+    Path,
+    resolve_from,
+};
+use vstd::launcher::{
+    Designated,
+    Launcher,
+    MAX_DESIGNATED,
+    Place,
+    Program,
+    Stdio,
+    designate,
+    grant,
+};
+use vstd::portal::accept_handle;
 use vstd::socket::Socket;
 use vstd::{
     Error,
     ErrorKind,
     Process,
+    Read,
+    Write,
+    env,
 };
 
 use crate::error::{
@@ -18,9 +40,14 @@ use crate::error::{
     pipeline_launch_error,
 };
 use crate::parser::ast::{
-    BaseNode, CommandNode, Grant,
+    BaseNode,
+    CommandNode,
+    Grant,
 };
-use crate::render::{render, render_report};
+use crate::render::{
+    render,
+    render_report,
+};
 use crate::runtime::env::ShellContext;
 use crate::sys::ShellResult;
 use crate::terminal::{
@@ -28,21 +55,10 @@ use crate::terminal::{
     terminal_println,
 };
 
-use vespertine_abi::{AccessRights, BrokerOp, HandleID, Invocation};
-use vespertine_abi::tag::CAP_TERM_CONNECT;
-use vstd::{Read, Write, env};
-use vstd::portal::accept_handle;
-
-
 fn open_job_input() -> Result<(Socket, Socket), Error> {
-    let connector = env::capability(CAP_TERM_CONNECT)
-        .ok_or_else(|| Error::access_denied("terminal connector missing".into()))?;
+    let connector = env::capability(CAP_TERM_CONNECT).ok_or_else(|| Error::access_denied("terminal connector missing".into()))?;
 
-    let id = vstd::portal::connect(
-        connector.id,
-        CAP_TERM_CONNECT,
-        AccessRights::READ | AccessRights::WRITE,
-    )?;
+    let id = vstd::portal::connect(connector.id, CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     let session = Socket::from_handle(id);
 
     let mut bytes = [0u8; 8];
@@ -144,13 +160,15 @@ fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
 }
 
 fn spawn_stages(
-    stages: Vec<Stage>, context: &ShellContext, children: &mut Vec<Child>, reports: &mut Vec<JoinHandle>, mut input: Socket,
+    stages: Vec<Stage>,
+    context: &ShellContext,
+    children: &mut Vec<Child>,
+    reports: &mut Vec<JoinHandle>,
+    mut input: Socket,
 ) -> Result<Socket, ShellResult> {
     let mut launcher = Launcher::connect().map_err(pipeline_launch_error)?;
 
-    let capabilities: Vec<_> = env::capabilities().iter().copied()
-        .filter(|grant| grant.capability != CAP_TERM_CONNECT)
-        .collect();
+    let capabilities: Vec<_> = env::capabilities().iter().copied().filter(|grant| grant.capability != CAP_TERM_CONNECT).collect();
 
     for Stage { name, args, grants } in stages {
         let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;

@@ -1,28 +1,55 @@
-use alloc::{collections::VecDeque, sync::Arc, vec::Vec, boxed::Box};
-use core::{
-    fmt,
-    future::poll_fn,
-    task::{Poll, Waker},
+use alloc::boxed::Box;
+use alloc::collections::VecDeque;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::fmt;
+use core::future::poll_fn;
+use core::task::{
+    Poll,
+    Waker,
 };
 
 use async_trait::async_trait;
+use vespertine_abi::op::{
+    FileOp,
+    SocketOp,
+};
+use vespertine_abi::packet::{
+    HEADER_LEN,
+    MAX_PIPE_PACKET_CONTENT,
+    MAX_PIPE_PACKET_WIRE,
+    MIN_PIPE_BYTE_PACKET_WIRE,
+    PUBLISH_HAS_DISPLAY,
+    PUBLISH_NONBLOCK,
+    PacketLayout,
+    START_PREFIX_LEN,
+    StartPrefix,
+    packet_wire_len,
+};
 use vespertine_abi::{
-    AccessRights, Invocation, Signal, WaitOp,
-    op::{FileOp, SocketOp},
-    packet::{
-        HEADER_LEN, MAX_PIPE_PACKET_CONTENT, MAX_PIPE_PACKET_WIRE,
-        MIN_PIPE_BYTE_PACKET_WIRE, PUBLISH_HAS_DISPLAY, PUBLISH_NONBLOCK,
-        PacketLayout, START_PREFIX_LEN, StartPrefix, packet_wire_len,
-    },
+    AccessRights,
+    Invocation,
+    Signal,
+    WaitOp,
 };
 
-use crate::{
-    executor::waiter::{AsyncWaiter, WaiterList, wake_all}, memory::pool::PoolReservation, object::{
-        help::RightsWrapper,
-        invoke::{InvocationError, InvokeContext},
-        obj::{KernelObject, ObjectWaitFuture},
-    }, process::current_process, sync::Mutex
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
 };
+use crate::memory::pool::PoolReservation;
+use crate::object::help::RightsWrapper;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::obj::{
+    KernelObject,
+    ObjectWaitFuture,
+};
+use crate::process::current_process;
+use crate::sync::Mutex;
 
 struct Queued {
     bytes: Vec<u8>,
@@ -48,8 +75,7 @@ struct Queue {
 impl Queue {
     fn new(slot_limit: usize, byte_limit: usize) -> Result<Self, InvocationError> {
         let mut items = VecDeque::new();
-        items.try_reserve_exact(slot_limit)
-            .map_err(|_| InvocationError::OutOfMemory)?;
+        items.try_reserve_exact(slot_limit).map_err(|_| InvocationError::OutOfMemory)?;
 
         Ok(Self {
             items,
@@ -66,8 +92,7 @@ impl Queue {
     }
 
     fn has_room(&self, charge: usize) -> bool {
-        self.items.len() + self.reserved_slots < self.slot_limit
-            && charge <= self.byte_limit - self.used_bytes
+        self.items.len() + self.reserved_slots < self.slot_limit && charge <= self.byte_limit - self.used_bytes
     }
 
     fn reserve(&mut self, charge: usize) -> Result<(), InvocationError> {
@@ -97,15 +122,11 @@ impl Queue {
 struct WaitRegistration(Arc<AsyncWaiter>);
 
 impl WaitRegistration {
-    fn new() -> Self {
-        Self(AsyncWaiter::new())
-    }
+    fn new() -> Self { Self(AsyncWaiter::new()) }
 }
 
 impl Drop for WaitRegistration {
-    fn drop(&mut self) {
-        self.0.deactivate();
-    }
+    fn drop(&mut self) { self.0.deactivate(); }
 }
 
 struct PacketReservation<'a> {
@@ -168,12 +189,7 @@ impl Drop for PacketReservation<'_> {
     }
 }
 
-fn copy_part(
-    ctx: InvokeContext<'_>,
-    base: usize,
-    offset: &mut usize,
-    dst: &mut [u8],
-) -> Result<(), InvocationError> {
+fn copy_part(ctx: InvokeContext<'_>, base: usize, offset: &mut usize, dst: &mut [u8]) -> Result<(), InvocationError> {
     if dst.is_empty() {
         return Ok(());
     }
@@ -192,26 +208,16 @@ enum PublishPause {
 }
 
 async fn publish(
-    queue: &Mutex<Queue>,
-    ctx: InvokeContext<'_>,
-    kind: u16,
-    flags: u16,
-    display_ptr: usize,
-    display_len: usize,
-    payload_ptr: usize,
-    payload_len: usize,
-    #[cfg(feature = "diagnostics")] pause: Option<PublishPause>,
+    queue: &Mutex<Queue>, ctx: InvokeContext<'_>, kind: u16, flags: u16, display_ptr: usize, display_len: usize, payload_ptr: usize,
+    payload_len: usize, #[cfg(feature = "diagnostics")] pause: Option<PublishPause>,
 ) -> Result<usize, InvocationError> {
     let has_display = flags & PUBLISH_HAS_DISPLAY != 0;
-    if flags & !(PUBLISH_HAS_DISPLAY | PUBLISH_NONBLOCK) != 0
-        || (!has_display && (display_ptr != 0 || display_len != 0))
-    {
+    if flags & !(PUBLISH_HAS_DISPLAY | PUBLISH_NONBLOCK) != 0 || (!has_display && (display_ptr != 0 || display_len != 0)) {
         return Err(InvocationError::InvalidArgument);
     }
 
-    let content_len = display_len.checked_add(payload_len)
-        .filter(|&len| len <= MAX_PIPE_PACKET_CONTENT)
-        .ok_or(InvocationError::InvalidArgument)?;
+    let content_len =
+        display_len.checked_add(payload_len).filter(|&len| len <= MAX_PIPE_PACKET_CONTENT).ok_or(InvocationError::InvalidArgument)?;
     let wire_len = packet_wire_len(content_len).ok_or(InvocationError::InvalidArgument)?;
 
     if display_len != 0 {
@@ -234,11 +240,7 @@ async fn publish(
     }
     bytes.resize(wire_len, 0);
 
-    let prefix = StartPrefix {
-        payload_len: payload_len as u64,
-        display_len: has_display.then_some(display_len as u64),
-    }
-    .encode();
+    let prefix = StartPrefix { payload_len: payload_len as u64, display_len: has_display.then_some(display_len as u64) }.encode();
 
     let mut remaining = bytes.as_mut_slice();
     let mut display_offset = 0;
@@ -293,36 +295,31 @@ impl Drop for ReadClaim<'_> {
     }
 }
 
-async fn read(
-    queue: &Mutex<Queue>,
-    ctx: InvokeContext<'_>,
-    dst: usize,
-    len: usize,
-    nonblocking: bool,
-) -> Result<usize, InvocationError> {
+async fn read(queue: &Mutex<Queue>, ctx: InvokeContext<'_>, dst: usize, len: usize, nonblocking: bool) -> Result<usize, InvocationError> {
     if len == 0 {
         return Ok(0);
     }
 
     let mut waiter = None;
-    let claim = ctx.wait(poll_fn(|cx| {
-        let mut state = queue.lock();
-        if !state.read_in_progress && !state.items.is_empty() {
-            state.read_in_progress = true;
-            return Poll::Ready(Ok(Some(ReadClaim(queue))));
-        }
-        if state.items.is_empty() && state.writer_closed {
-            return Poll::Ready(Ok(None));
-        }
-        if nonblocking {
-            return Poll::Ready(Err(InvocationError::WouldBlock));
-        }
+    let claim = ctx
+        .wait(poll_fn(|cx| {
+            let mut state = queue.lock();
+            if !state.read_in_progress && !state.items.is_empty() {
+                state.read_in_progress = true;
+                return Poll::Ready(Ok(Some(ReadClaim(queue))));
+            }
+            if state.items.is_empty() && state.writer_closed {
+                return Poll::Ready(Ok(None));
+            }
+            if nonblocking {
+                return Poll::Ready(Err(InvocationError::WouldBlock));
+            }
 
-        let waiter = waiter.get_or_insert_with(WaitRegistration::new);
-        state.changed.register(&waiter.0, cx.waker());
-        Poll::Pending
-    }))
-    .await?;
+            let waiter = waiter.get_or_insert_with(WaitRegistration::new);
+            state.changed.register(&waiter.0, cx.waker());
+            Poll::Pending
+        }))
+        .await?;
     drop(waiter);
 
     let Some(claim) = claim else { return Ok(0) };
@@ -364,33 +361,21 @@ pub(crate) struct PacketPipeEnd {
 }
 
 impl fmt::Debug for PacketPipeEnd {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PacketPipeEnd").field("side", &self.side).finish()
-    }
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.debug_struct("PacketPipeEnd").field("side", &self.side).finish() }
 }
 
 impl PacketPipeEnd {
     pub(crate) fn new_pair() -> Result<(Arc<Self>, Arc<Self>), InvocationError> {
         let queue = Arc::new(Mutex::new(Queue::new(PIPE_SLOTS, MAX_PIPE_PACKET_WIRE)?));
-        Ok((
-            Arc::new(Self { queue: queue.clone(), side: Side::Source }),
-            Arc::new(Self { queue, side: Side::Sink }),
-        ))
+        Ok((Arc::new(Self { queue: queue.clone(), side: Side::Source }), Arc::new(Self { queue, side: Side::Sink })))
     }
 }
 
 #[async_trait]
 impl KernelObject for PacketPipeEnd {
-    fn type_name(&self) -> &'static str {
-        "PacketPipe"
-    }
+    fn type_name(&self) -> &'static str { "PacketPipe" }
 
-    async fn invoke(
-        &self,
-        invocation: Invocation,
-        rights: AccessRights,
-        ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match (self.side, invocation) {
             (Side::Source, Invocation::File(FileOp::Read { buffer_ptr, len, .. })) => {
                 rights.err_if_no(AccessRights::READ)?;
@@ -400,13 +385,20 @@ impl KernelObject for PacketPipeEnd {
                 rights.err_if_no(AccessRights::READ)?;
                 read(&self.queue, ctx, buffer_ptr, len, true).await
             },
-            (Side::Sink, Invocation::Socket(SocketOp::PublishPacket {
-                kind, flags, display_ptr, display_len, payload_ptr, payload_len,
-            })) => {
+            (
+                Side::Sink,
+                Invocation::Socket(SocketOp::PublishPacket { kind, flags, display_ptr, display_len, payload_ptr, payload_len }),
+            ) => {
                 rights.err_if_no(AccessRights::WRITE)?;
                 publish(
-                    &self.queue, ctx, kind, flags,
-                    display_ptr, display_len, payload_ptr, payload_len,
+                    &self.queue,
+                    ctx,
+                    kind,
+                    flags,
+                    display_ptr,
+                    display_len,
+                    payload_ptr,
+                    payload_len,
                     #[cfg(feature = "diagnostics")]
                     None,
                 )
@@ -426,11 +418,7 @@ impl KernelObject for PacketPipeEnd {
 
         match self.side {
             Side::Source => {
-                let readable = if state.items.is_empty() {
-                    state.writer_closed
-                } else {
-                    !state.read_in_progress
-                };
+                let readable = if state.items.is_empty() { state.writer_closed } else { !state.read_in_progress };
                 if readable {
                     signals = signals | Signal::READABLE;
                 }
@@ -450,12 +438,7 @@ impl KernelObject for PacketPipeEnd {
         signals
     }
 
-    fn register_waiter(
-        &self,
-        requested: Signal,
-        waiter: &Arc<AsyncWaiter>,
-        waker: &Waker,
-    ) -> Result<(), InvocationError> {
+    fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> Result<(), InvocationError> {
         let supported = match self.side {
             Side::Source => Signal::READABLE | Signal::PEER_CLOSED,
             Side::Sink => Signal::WRITABLE | Signal::PEER_CLOSED,

@@ -1,9 +1,26 @@
 use alloc::sync::Arc;
-use vespertine_abi::{HandleID, LocalOp};
 
-use crate::{executor::async_sleep::sleep_async_ns, object::{InvocationResult, event::Event, invoke::{InvocationError, InvokeContext}, ipc::{pipeline::PacketPipeEnd, portal::Portal, socket::SocketEndpoint}}, process::current_process, time::{get_realtime, get_uptime_ns}};
+use vespertine_abi::{
+    AccessRights as R,
+    HandleID,
+    LocalOp,
+};
 
-use vespertine_abi::AccessRights as R;
+use crate::executor::async_sleep::sleep_async_ns;
+use crate::object::InvocationResult;
+use crate::object::event::Event;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::ipc::pipeline::PacketPipeEnd;
+use crate::object::ipc::portal::Portal;
+use crate::object::ipc::socket::SocketEndpoint;
+use crate::process::current_process;
+use crate::time::{
+    get_realtime,
+    get_uptime_ns,
+};
 
 fn pack(low: HandleID, high: HandleID) -> usize { (low.0 & 0xffff_ffff) | ((high.0 & 0xffff_ffff) << 32) }
 
@@ -42,7 +59,8 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
             ctx.wait(async move {
                 sleep_async_ns(ns).await;
                 Ok(())
-            }).await?;
+            })
+            .await?;
             Ok(0)
         },
     }

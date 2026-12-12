@@ -1,7 +1,16 @@
 use alloc::vec::Vec;
 
-use crate::{Error, payload::PayloadReader};
-use crate::packet::record::{Field, FieldType, RECORD_LIMIT, decode_field, encode_field, read_field_type, write_field_type};
+use crate::Error;
+use crate::packet::record::{
+    Field,
+    FieldType,
+    RECORD_LIMIT,
+    decode_field,
+    encode_field,
+    read_field_type,
+    write_field_type,
+};
+use crate::payload::PayloadReader;
 
 fn invalid(message: &str) -> Error { Error::invalid_encoding(message.into()) }
 

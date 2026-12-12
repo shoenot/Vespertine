@@ -3,12 +3,23 @@ use std::collections::{
     BTreeMap,
     BTreeSet,
 };
+use std::ffi::OsStr;
+use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{
+    Path,
+    PathBuf,
+};
+
+pub use recipe::{
+    Recipe,
+    read_recipe,
+};
+use vconfig::manifest::parse_manifest;
 
 use crate::archive::Writer;
-use crate::host::DirRepo;
 use crate::fs::RepoSource;
+use crate::host::DirRepo;
 use crate::index::{
     INDEX_FILE,
     IndexEntry,
@@ -27,12 +38,6 @@ use crate::{
     Result,
     elf,
 };
-use std::ffi::OsStr;
-use std::fs;
-use std::path::PathBuf;
-
-use vconfig::manifest::parse_manifest;
-pub use recipe::{Recipe, read_recipe};
 
 const POSIX_BIN: &str = "System/POSIX/bin";
 
@@ -40,17 +45,11 @@ type HostResult<T> = std::result::Result<T, String>;
 
 fn read(path: &Path) -> HostResult<Vec<u8>> { fs::read(path).map_err(|e| format!("reading {}: {e}", path.display())) }
 
-fn read_text(path: &Path) -> HostResult<String> {
-    fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display()))
-}
+fn read_text(path: &Path) -> HostResult<String> { fs::read_to_string(path).map_err(|e| format!("reading {}: {e}", path.display())) }
 
-fn write(path: &Path, bytes: &[u8]) -> HostResult<()> {
-    fs::write(path, bytes).map_err(|e| format!("writing {}: {e}", path.display()))
-}
+fn write(path: &Path, bytes: &[u8]) -> HostResult<()> { fs::write(path, bytes).map_err(|e| format!("writing {}: {e}", path.display())) }
 
-fn create_dir(path: &Path) -> HostResult<()> {
-    fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", path.display()))
-}
+fn create_dir(path: &Path) -> HostResult<()> { fs::create_dir_all(path).map_err(|e| format!("creating {}: {e}", path.display())) }
 
 fn is_link(path: &Path) -> HostResult<bool> {
     fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).map_err(|e| format!("inspecting {}: {e}", path.display()))
@@ -95,7 +94,7 @@ fn flatten_links(staged: &Path) -> HostResult<()> {
         resolved.push((link, target, soname));
     }
 
-    for (link, _, _) in &resolved {
+    for (link, ..) in &resolved {
         fs::remove_file(link).map_err(|e| format!("removing {}: {e}", link.display()))?;
     }
     for (_, target, soname) in &resolved {
@@ -181,10 +180,7 @@ pub fn scan(tree: &Path, mut info: PackageInfo) -> Result<Manifest> {
 
     for path in walk(tree)? {
         let relative = path.strip_prefix(tree).expect("walk stays under its root");
-        let name = relative
-            .to_str()
-            .map(|p| format!("/{p}"))
-            .ok_or_else(|| Error::Invalid(format!("{} is not UTF-8", path.display())))?;
+        let name = relative.to_str().map(|p| format!("/{p}")).ok_or_else(|| Error::Invalid(format!("{} is not UTF-8", path.display())))?;
         let meta = std::fs::symlink_metadata(&path).map_err(|e| host_err(&path, e))?;
         if meta.is_dir() {
             dirs.push(name);
@@ -194,8 +190,8 @@ pub fn scan(tree: &Path, mut info: PackageInfo) -> Result<Manifest> {
             return Err(Error::Invalid(format!("{name} in {} isn't a regular file", info.id)));
         }
         let key = (meta.dev(), meta.ino());
-        if meta.nlink() > 1
-            && let Some(first) = seen.get(&key)
+        if meta.nlink() > 1 &&
+            let Some(first) = seen.get(&key)
         {
             files.push(FileEntry { path: name, link: Some(first.path.clone()), ..first.clone() });
             continue;
@@ -242,8 +238,11 @@ pub fn publish(repo: &Path, manifest: &Manifest, archive: &[u8]) -> Result<()> {
     let file = manifest.package.file_name();
     std::fs::write(repo.join(&file), archive).map_err(|e| host_err(repo, e))?;
 
-    let entry = IndexEntry { file: file.clone(), size: archive.len() as u64, sha256: sha256_hex(archive), package: manifest.package.clone() };
-    if let Some(old) = index.upsert(entry) && old.file != file {
+    let entry =
+        IndexEntry { file: file.clone(), size: archive.len() as u64, sha256: sha256_hex(archive), package: manifest.package.clone() };
+    if let Some(old) = index.upsert(entry) &&
+        old.file != file
+    {
         let _ = std::fs::remove_file(repo.join(old.file));
     }
     let staged = repo.join(format!("{INDEX_FILE}.nyx-new"));

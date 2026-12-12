@@ -1,20 +1,41 @@
 use core::fmt::Write;
 
-use vcli::args::{Command, Opt};
-use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use libnyx::db::Db;
 use libnyx::fs::RepoSource;
-use libnyx::plan::{InstallPlan, plan_install, plan_remove};
+use libnyx::plan::{
+    InstallPlan,
+    plan_install,
+    plan_remove,
+};
 use libnyx::record::Reason;
-use libnyx::{Datetime, commit};
-use vstd::packet::record::{DATETIME, Field, TEXT};
-use vstd::packet::{PacketOutput, RecordDescriptor};
+use libnyx::{
+    Datetime,
+    commit,
+};
+use vcli::args::{
+    Command,
+    Opt,
+};
+use vespertine_abi::packet::TYPE_FIRST_RECORD;
+use vstd::packet::record::{
+    DATETIME,
+    Field,
+    TEXT,
+};
+use vstd::packet::{
+    PacketOutput,
+    RecordDescriptor,
+};
 use vstd::prelude::*;
 use vstd::time::Time;
 use vstd::typed::DateTimeValue;
 use vstd::vreg::VRegistryClient;
 
-use crate::fs::{VespertineFs, VespertineRepo, pkg_error};
+use crate::fs::{
+    VespertineFs,
+    VespertineRepo,
+    pkg_error,
+};
 
 const OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
 
@@ -22,14 +43,7 @@ const INSTALLED: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD + 2,
     name: "vespertine.nyx.InstalledPackage",
     version: 1,
-    fields: &[
-        ("name", TEXT),
-        ("version", TEXT),
-        ("id", TEXT),
-        ("reason", TEXT),
-        ("installed", DATETIME),
-        ("updated", DATETIME),
-    ],
+    fields: &[("name", TEXT), ("version", TEXT), ("id", TEXT), ("reason", TEXT), ("installed", DATETIME), ("updated", DATETIME)],
 };
 
 fn targets<'a>(name: &'a str, args: &'a [String], usage: &str, out: &mut PacketOutput<Socket>) -> Result<Option<Vec<&'a str>>, Error> {

@@ -5,7 +5,6 @@ use alloc::collections::btree_map::{
 use alloc::format;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vstd::typed::UserValue;
 use vstd::auth::AuthClient;
 use vstd::packet::record::{
     Field,
@@ -18,6 +17,7 @@ use vstd::packet::{
 };
 use vstd::socket::Socket;
 use vstd::system::SystemInformation;
+use vstd::typed::UserValue;
 use vstd::{
     Error,
     list_processes,

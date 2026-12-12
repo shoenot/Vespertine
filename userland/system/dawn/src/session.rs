@@ -4,21 +4,50 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
-use vespertine_abi::app::launcher::*;
 use vespertine_abi::AccessRights as R;
+use vespertine_abi::app::launcher::*;
 use vrt::thread as rt_thread;
-use vstd::launcher::{AppMetadataResponse, DesignatedOffer, ExecuteRequest, MAX_APP_NAME, METADATA_RECORD, PlaceOffer, cwd_rights};
+use vstd::Process;
+use vstd::launcher::{
+    AppMetadataResponse,
+    DesignatedOffer,
+    ExecuteRequest,
+    MAX_APP_NAME,
+    METADATA_RECORD,
+    PlaceOffer,
+    cwd_rights,
+};
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
-use vstd::packet::{ReplyWriter, Request, ServicePacketReader, decode_request, encode_u64_value};
-use vstd::portal::{accept_handle, accept_handle_with_descendants, offer_handle, revoke_offer};
+use vstd::packet::{
+    ReplyWriter,
+    Request,
+    ServicePacketReader,
+    decode_request,
+    encode_u64_value,
+};
+use vstd::portal::{
+    accept_handle,
+    accept_handle_with_descendants,
+    offer_handle,
+    revoke_offer,
+};
 use vstd::prelude::*;
 use vstd::socket::Socket;
-use vstd::Process;
 
-use crate::construct::{AbsPath, Granted, Slot, construct};
+use crate::construct::{
+    AbsPath,
+    Granted,
+    Slot,
+    construct,
+};
 use crate::handle::Owned;
-use crate::launch::{Designation, Inputs, Launcher, Program};
+use crate::launch::{
+    Designation,
+    Inputs,
+    Launcher,
+    Program,
+};
 
 /// take one connection off the portal's accept socket and serve it on its own thread
 pub fn accept(portal: &Socket, launcher: Arc<Launcher>, log: Arc<SystemLog>) -> Result<(), Error> {
@@ -50,7 +79,11 @@ pub fn accept(portal: &Socket, launcher: Arc<Launcher>, log: Arc<SystemLog>) -> 
 }
 
 fn handle(
-    launcher: &Launcher, socket: &Socket, replies: &mut ReplyWriter<'_, Socket>, request: Request<'_>, log: &SystemLog,
+    launcher: &Launcher,
+    socket: &Socket,
+    replies: &mut ReplyWriter<'_, Socket>,
+    request: Request<'_>,
+    log: &SystemLog,
 ) -> Result<(), Error> {
     let Request { id, operation, arguments } = request;
     let result = match operation {
@@ -158,7 +191,12 @@ fn metadata(launcher: &Launcher, replies: &mut ReplyWriter<'_, Socket>, id: u32,
 }
 
 fn launch(
-    launcher: &Launcher, socket: &Socket, replies: &mut ReplyWriter<'_, Socket>, id: u32, arguments: &[u8], log: &SystemLog,
+    launcher: &Launcher,
+    socket: &Socket,
+    replies: &mut ReplyWriter<'_, Socket>,
+    id: u32,
+    arguments: &[u8],
+    log: &SystemLog,
 ) -> Result<(), Error> {
     let request = ExecuteRequest::decode(arguments)?;
     let process = execute(launcher, socket, request, log)?;
@@ -172,7 +210,9 @@ fn launch(
 }
 
 fn designation(
-    item: &DesignatedOffer, ceiling: R, accept: &impl Fn(&PlaceOffer, R, R) -> Result<Granted, Error>,
+    item: &DesignatedOffer,
+    ceiling: R,
+    accept: &impl Fn(&PlaceOffer, R, R) -> Result<Granted, Error>,
 ) -> Result<Result<Designation, &'static str>, Error> {
     let Ok(at) = AbsPath::new(item.path.as_str()) else { return Ok(Err("invalid path")) };
     let (rights, below) = if item.creatable {

@@ -34,9 +34,7 @@ impl RootedFs {
 impl PackageFs for RootedFs {
     fn read(&self, path: &str) -> Result<Vec<u8>> { std::fs::read(self.at(path)).map_err(|e| Error::io(path, e)) }
 
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        std::fs::write(self.at(path), bytes).map_err(|e| Error::io(path, e))
-    }
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> { std::fs::write(self.at(path), bytes).map_err(|e| Error::io(path, e)) }
 
     fn create_dir(&self, path: &str) -> Result<()> {
         match std::fs::create_dir(self.at(path)) {
@@ -49,17 +47,11 @@ impl PackageFs for RootedFs {
         std::fs::hard_link(self.at(target), self.at(path)).map_err(|e| Error::io(path, e))
     }
 
-    fn rename(&self, from: &str, to: &str) -> Result<()> {
-        std::fs::rename(self.at(from), self.at(to)).map_err(|e| Error::io(to, e))
-    }
+    fn rename(&self, from: &str, to: &str) -> Result<()> { std::fs::rename(self.at(from), self.at(to)).map_err(|e| Error::io(to, e)) }
 
-    fn remove_file(&self, path: &str) -> Result<()> {
-        std::fs::remove_file(self.at(path)).map_err(|e| Error::io(path, e))
-    }
+    fn remove_file(&self, path: &str) -> Result<()> { std::fs::remove_file(self.at(path)).map_err(|e| Error::io(path, e)) }
 
-    fn remove_dir(&self, path: &str) -> Result<()> {
-        std::fs::remove_dir(self.at(path)).map_err(|e| Error::io(path, e))
-    }
+    fn remove_dir(&self, path: &str) -> Result<()> { std::fs::remove_dir(self.at(path)).map_err(|e| Error::io(path, e)) }
 
     fn kind(&self, path: &str) -> Result<Option<Kind>> {
         match std::fs::symlink_metadata(self.at(path)) {
@@ -97,7 +89,11 @@ impl RepoSource for DirRepo {
     fn fetch(&self, file: &str) -> Result<Vec<u8>> { std::fs::read(self.dir.join(file)).map_err(|e| Error::io(file, e)) }
 
     fn fetch_range(&self, file: &str, offset: usize, len: usize) -> Result<Vec<u8>> {
-        use std::io::{Read, Seek, SeekFrom};
+        use std::io::{
+            Read,
+            Seek,
+            SeekFrom,
+        };
         let io = |e: std::io::Error| Error::io(file, e);
         let mut handle = std::fs::File::open(self.dir.join(file)).map_err(io)?;
         handle.seek(SeekFrom::Start(offset as u64)).map_err(io)?;

@@ -35,7 +35,9 @@ impl<const N: usize> FrameReader<N> {
     pub fn new() -> Self { Self { header_bytes: [0; HEADER_LEN], payload: Vec::new(), header: None, filled: 0 } }
 
     pub fn poll_frame<R: Read>(
-        &mut self, source: &R, is_would_block: impl Fn(&R::Error) -> bool,
+        &mut self,
+        source: &R,
+        is_would_block: impl Fn(&R::Error) -> bool,
     ) -> Result<Poll<Option<FrameView<'_>>>, R::Error>
     where
         R::Error: From<Error> + From<IoError>,

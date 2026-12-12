@@ -27,7 +27,7 @@ impl Invocation {
     /// Returns the minimum rights checked before dispatch.
     pub fn required_rights(&self) -> AccessRights {
         match self {
-            Invocation::Local( .. ) => AccessRights::new(),
+            Invocation::Local(..) => AccessRights::new(),
             Invocation::Info(InfoOp::GetSnapshot { .. }) => AccessRights::READ,
             Invocation::Directory(DirectoryOp::Lookup { .. }) => AccessRights::TRAVERSE,
             Invocation::Directory(DirectoryOp::Resolve { .. }) => AccessRights::TRAVERSE,
@@ -40,13 +40,14 @@ impl Invocation {
             Invocation::Directory(DirectoryOp::RemoveDir { .. }) => AccessRights::REMOVE,
             Invocation::Directory(DirectoryOp::Rename { .. }) => AccessRights::REMOVE,
             Invocation::Directory(
-                DirectoryOp::EditPath { .. } 
-                | DirectoryOp::RenamePath { .. } 
-                | DirectoryOp::OpenTyped { .. } 
-                | DirectoryOp::OpenDirectory { .. } 
-                | DirectoryOp::OpenBeneath { .. }
-                | DirectoryOp::OpenAny { .. }
-                | DirectoryOp::ViewPath { .. }) => AccessRights::TRAVERSE,
+                DirectoryOp::EditPath { .. } |
+                DirectoryOp::RenamePath { .. } |
+                DirectoryOp::OpenTyped { .. } |
+                DirectoryOp::OpenDirectory { .. } |
+                DirectoryOp::OpenBeneath { .. } |
+                DirectoryOp::OpenAny { .. } |
+                DirectoryOp::ViewPath { .. },
+            ) => AccessRights::TRAVERSE,
             Invocation::File(FileOp::Read { .. }) => AccessRights::READ,
             Invocation::File(FileOp::Write { .. }) => AccessRights::WRITE,
             Invocation::File(FileOp::Stat { .. }) => AccessRights::new(),

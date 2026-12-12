@@ -2,7 +2,8 @@ use vcli::args::{
     Command,
     Opt,
 };
-use vstd::{packet::PacketOutput, prelude::*};
+use vstd::packet::PacketOutput;
+use vstd::prelude::*;
 
 use crate::write_help;
 

@@ -2,7 +2,6 @@ use vcli::args::{
     Command,
     Opt,
 };
-use vstd::HandleReader;
 use vstd::packet::PacketByteReader;
 use vstd::prelude::*;
 
@@ -14,7 +13,7 @@ pub fn run(args: &[String]) -> Result<(), Error> {
     let matches = Command::new("write").options(WRITE_OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
-       write_help("usage: stream write -o <file> [text...]")?;
+        write_help("usage: stream write -o <file> [text...]")?;
     }
 
     let Some(path_str) = matches.value("output-file") else {
@@ -48,7 +47,9 @@ pub fn run(args: &[String]) -> Result<(), Error> {
         let mut buf = [0u8; 4096];
         loop {
             let n = reader.read(&mut buf).map_err(|e| e.context("cannot read input from source"))?;
-            if n == 0 { break; }
+            if n == 0 {
+                break;
+            }
             write_output(&buf[..n])?
         }
     };

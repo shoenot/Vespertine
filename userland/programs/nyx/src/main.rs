@@ -2,9 +2,9 @@
 #![no_main]
 
 mod command;
-mod trust;
 mod fs;
 mod package;
+mod trust;
 
 extern crate alloc;
 use vespertine_abi::packet::KIND_ERROR;

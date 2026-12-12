@@ -41,10 +41,7 @@ impl Default for Index {
 
 impl Index {
     pub fn find(&self, query: &str) -> Option<&IndexEntry> {
-        self.entries
-            .iter()
-            .find(|e| e.package.id == query)
-            .or_else(|| self.entries.iter().find(|e| e.package.name == query))
+        self.entries.iter().find(|e| e.package.id == query).or_else(|| self.entries.iter().find(|e| e.package.name == query))
     }
 
     pub fn upsert(&mut self, entry: IndexEntry) -> Option<IndexEntry> {

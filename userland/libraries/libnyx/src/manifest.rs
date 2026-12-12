@@ -30,11 +30,11 @@ pub struct PackageInfo {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub depends: Vec<String>,       // package ids needed
+    pub depends: Vec<String>, // package ids needed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub provides: Vec<String>,      // sonames installed
+    pub provides: Vec<String>, // sonames installed
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub requires: Vec<String>,      // sonames needed from other packages
+    pub requires: Vec<String>, // sonames needed from other packages
 }
 
 impl PackageInfo {
@@ -80,8 +80,7 @@ pub fn validate(info: &PackageInfo) -> Result<()> {
     if id.is_empty() || id.starts_with('.') || id.contains('/') || id.contains('\0') {
         return Err(Error::Invalid(format!("invalid package id '{id}'")));
     }
-    let name_ok = !info.name.is_empty()
-        && info.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let name_ok = !info.name.is_empty() && info.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     if !name_ok {
         return Err(Error::Invalid(format!("{id}: name '{}' must be [a-z0-9-]", info.name)));
     }
@@ -92,8 +91,7 @@ pub fn validate(info: &PackageInfo) -> Result<()> {
 }
 
 pub fn parse_manifest(text: &str, description: &str) -> Result<Manifest> {
-    let manifest: Manifest =
-        toml::from_str(text).map_err(|e| Error::Invalid(format!("invalid manifest {description}: {e:?}")))?;
+    let manifest: Manifest = toml::from_str(text).map_err(|e| Error::Invalid(format!("invalid manifest {description}: {e:?}")))?;
     if manifest.format != MANIFEST_FORMAT {
         return Err(Error::Invalid(format!("{description}: unsupported manifest format {}", manifest.format)));
     }

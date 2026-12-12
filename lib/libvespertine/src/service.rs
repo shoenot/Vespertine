@@ -13,7 +13,15 @@ use core::{
 };
 
 use vespertine_abi::{
-    AT_VESPERTINE_INITPKG, AccessRights, CapabilityID, DirectoryOp, HandleID, Invocation, PortalOp, ProcessInitPackage, SysError
+    AT_VESPERTINE_INITPKG,
+    AccessRights,
+    CapabilityID,
+    DirectoryOp,
+    HandleID,
+    Invocation,
+    PortalOp,
+    ProcessInitPackage,
+    SysError,
 };
 use vespertine_io::{
     IoError,
@@ -74,9 +82,7 @@ pub(crate) fn with_service<T>(
 ) -> Result<T, SysError> {
     let package = init_package()?;
     if package.capabilities_len != 0 {
-        if let Some(grant) = package.capabilities().iter().find(|grant| {
-            grant.capability == capability && grant.rights.contains(rights)
-        }) {
+        if let Some(grant) = package.capabilities().iter().find(|grant| grant.capability == capability && grant.rights.contains(rights)) {
             return operation(grant.id);
         }
     }
@@ -116,25 +122,19 @@ impl Read for BorrowedSocket {
 impl Write for BorrowedSocket {
     type Error = TransportError;
 
-    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> {
-        sys_write(self.0, buf.as_ptr(), buf.len(), 0).map_err(TransportError)
-    }
+    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> { sys_write(self.0, buf.as_ptr(), buf.len(), 0).map_err(TransportError) }
 }
 
 impl Read for ServiceTransport {
     type Error = TransportError;
 
-    fn read(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
-        BorrowedSocket(self.0).read(buf)
-    }
+    fn read(&self, buf: &mut [u8]) -> Result<usize, Self::Error> { BorrowedSocket(self.0).read(buf) }
 }
 
 impl Write for ServiceTransport {
     type Error = TransportError;
 
-    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> {
-        BorrowedSocket(self.0).write(buf)
-    }
+    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> { BorrowedSocket(self.0).write(buf) }
 }
 
 impl Drop for ServiceTransport {
@@ -194,7 +194,11 @@ pub unsafe extern "C" fn vespertine_service_close(session: *mut ServiceSession) 
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_service_call(
-    session: *mut ServiceSession, operation: u32, argument: *const u8, argument_len: usize, out: *mut *mut ServiceResult,
+    session: *mut ServiceSession,
+    operation: u32,
+    argument: *const u8,
+    argument_len: usize,
+    out: *mut *mut ServiceResult,
 ) -> u32 {
     if session.is_null() || !session.is_aligned() || out.is_null() || !out.is_aligned() || (argument_len != 0 && argument.is_null()) {
         return SysError::InvalidPointer as u32;
@@ -220,7 +224,11 @@ pub unsafe extern "C" fn vespertine_service_call(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_service_call_stream(
-    session: *mut ServiceSession, operation: u32, argument: *const u8, argument_len: usize, out: *mut *mut ServiceStream,
+    session: *mut ServiceSession,
+    operation: u32,
+    argument: *const u8,
+    argument_len: usize,
+    out: *mut *mut ServiceStream,
 ) -> u32 {
     if session.is_null() || !session.is_aligned() || out.is_null() || !out.is_aligned() || (argument_len != 0 && argument.is_null()) {
         return SysError::InvalidPointer as u32;
@@ -271,7 +279,10 @@ pub unsafe extern "C" fn vespertine_stream_close(stream: *mut ServiceStream) {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_result_view(
-    result: *const ServiceResult, remote_status: *mut u32, bytes: *mut *const u8, length: *mut usize,
+    result: *const ServiceResult,
+    remote_status: *mut u32,
+    bytes: *mut *const u8,
+    length: *mut usize,
 ) -> u32 {
     if result.is_null() ||
         !result.is_aligned() ||

@@ -1,12 +1,11 @@
-mod process;
-mod pcb;
 pub mod notifications;
+mod pcb;
+mod process;
 pub mod procman;
 pub mod thread_object;
 
-use core::sync::atomic::Ordering;
-
 use alloc::sync::Arc;
+use core::sync::atomic::Ordering;
 
 use hal::mmu::get_cr3;
 pub use process::*;
@@ -18,8 +17,10 @@ use vespertine_common::once::KernelOnceCell;
 
 use crate::object::handle::HandleTable;
 use crate::object::namespace::resolver::adapter::ProcessNamespace;
-pub use crate::process::pcb::Process;
-pub use crate::process::pcb::ProcessControlBlock;
+pub use crate::process::pcb::{
+    Process,
+    ProcessControlBlock,
+};
 use crate::security::credentials::Credentials;
 
 pub static KERNEL_PROCESS: KernelOnceCell<Process> = KernelOnceCell::new();

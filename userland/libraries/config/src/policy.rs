@@ -65,7 +65,9 @@ impl BindRule {
             self.account,
         ];
         if named.iter().filter(|&&set| set).count() != 1 {
-            return Err(ConfigError::invalid("a [[bind]] names exactly one of service, capability, device, tree, home, system or account".into()));
+            return Err(ConfigError::invalid(
+                "a [[bind]] names exactly one of service, capability, device, tree, home, system or account".into(),
+            ));
         }
 
         let key = if let Some(name) = &self.service {

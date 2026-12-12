@@ -6,10 +6,10 @@ use core::task::{
 
 use vespertine_abi::{
     AccessRights,
-    PortalOp,
     CapabilityID,
     HandleID,
     Invocation,
+    PortalOp,
 };
 
 use super::{
@@ -26,7 +26,10 @@ use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
-use crate::object::obj::{HandleEntry, KernelObject};
+use crate::object::obj::{
+    HandleEntry,
+    KernelObject,
+};
 use crate::tests::support::counting_waker;
 
 fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
@@ -79,10 +82,7 @@ fn assert_descendant_attenuation() {
         descendant_rights: AccessRights::READ | AccessRights::WRITE,
     });
     let offer = sender.offer(source, AccessRights::TRAVERSE, AccessRights::READ).unwrap();
-    assert_eq!(
-        receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::WRITE),
-        Err(InvocationError::AccessDenied),
-    );
+    assert_eq!(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::WRITE), Err(InvocationError::AccessDenied),);
 
     let accepted = HandleID(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::READ).unwrap());
     let mut handles = caller.handles.write();

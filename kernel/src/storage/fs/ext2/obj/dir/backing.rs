@@ -89,7 +89,9 @@ impl BackingDirectory for Ext2BackingDir {
         Ok(self.dir.list_page_locked(offset, limit.get()).await?)
     }
 
-    async fn create(&self, name: Name<'_>, parent: Rights, kind: CreateKind, caller: UserID, at: CommitAt) -> InvocationResult<BackingOpened> {
+    async fn create(
+        &self, name: Name<'_>, parent: Rights, kind: CreateKind, caller: UserID, at: CommitAt,
+    ) -> InvocationResult<BackingOpened> {
         let _guard = self.dir.fs.begin_namespace_mutation(at).await?;
         let parent = self.available(parent)?;
         parent.here.err_if_no(AccessRights::CREATE)?;

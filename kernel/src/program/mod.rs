@@ -17,18 +17,28 @@ use vespertine_abi::{
 use crate::klogln;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmm::{
-    CachePolicy, MapBehavior, USER_INTERPRETER_BASE, USER_NULL_GUARD_END, USER_SPACE_LIMIT, VirtMemManager, VmOptions, VmPermissions, VmaBacking, VmaChargeKind
+    CachePolicy,
+    MapBehavior,
+    USER_INTERPRETER_BASE,
+    USER_NULL_GUARD_END,
+    USER_SPACE_LIMIT,
+    VirtMemManager,
+    VmOptions,
+    VmPermissions,
+    VmaBacking,
+    VmaChargeKind,
 };
-use crate::memory::vmo::{AnonymousVmo, PagedBackingStore, PrivateFileVmo};
+use crate::memory::vmo::{
+    AnonymousVmo,
+    PagedBackingStore,
+    PrivateFileVmo,
+};
 use crate::object::KObj;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::object::obj::KernelObject;
-use crate::process::{
-    Process,
-};
 use crate::sync::RwLock;
 
 #[derive(Debug)]
@@ -128,11 +138,7 @@ async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_
 }
 
 async fn map_elf_segments(
-    file_obj: &Arc<dyn KernelObject>, 
-    header: &Elf64_Ehdr, 
-    file_bytes: &[u8], 
-    vmm: &RwLock<Option<VirtMemManager>>, 
-    load_base: usize,
+    file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr, file_bytes: &[u8], vmm: &RwLock<Option<VirtMemManager>>, load_base: usize,
 ) -> Result<usize, LoaderError> {
     const PT_PHDR: u32 = 6;
 
@@ -241,14 +247,10 @@ async fn map_elf_segments(
 }
 
 pub async fn load_elf(
-    file_obj: &KObj, 
-    interpreter: Option<KObj>, 
-    vmm: &RwLock<Option<VirtMemManager>>,
-    ctx: InvokeContext<'_>
+    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
 ) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
-    let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?
-        .any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
+    let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?.any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
 
     let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, vmm, 0).await?;
     let mut result = ElfLoadResult {
@@ -264,8 +266,8 @@ pub async fn load_elf(
     };
 
     let (interp_bytes, interp_header) = read_elf_header(&interpreter, ctx).await?;
-    let nested = interp_header.prog_headers(&interp_bytes).ok_or(LoaderError::InvalidBuffer)?
-        .any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
+    let nested =
+        interp_header.prog_headers(&interp_bytes).ok_or(LoaderError::InvalidBuffer)?.any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
     if interp_header.e_type != 3 || nested {
         return Err(LoaderError::InvalidInterpreter);
     }

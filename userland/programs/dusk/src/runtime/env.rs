@@ -4,8 +4,11 @@ use vespertine_abi::{
     ProcSignal,
     ProcTermReason,
 };
-use vstd::fs::{open_directory_from, resolve_from};
-use vstd::launcher::{Place, cwd_rights};
+use vstd::fs::open_directory_from;
+use vstd::launcher::{
+    Place,
+    cwd_rights,
+};
 use vstd::prelude::*;
 use vsys::sys_close;
 
@@ -22,12 +25,7 @@ pub struct ShellContext {
 
 impl ShellContext {
     pub fn new(foreground: Foreground) -> Self {
-        Self { 
-            cwd: PathBuf::root(), 
-            place: Place::cwd(),
-            environment: BTreeMap::new(), 
-            foreground, 
-            last_result: ShellResult::None }
+        Self { cwd: PathBuf::root(), place: Place::cwd(), environment: BTreeMap::new(), foreground, last_result: ShellResult::None }
     }
 
     pub fn cwd(&self) -> &PathBuf { &self.cwd }

@@ -3,10 +3,13 @@ use vcli::args::{
     Opt,
 };
 use vstd::fs::{
-   ReadDir, remove, resolve_from, split_parent_name, 
+    remove,
+    resolve_from,
+    split_parent_name,
 };
 use vstd::packet::PacketOutput;
 use vstd::prelude::*;
+
 use crate::common::*;
 
 const HELP_OPTION: Opt = Opt::flag("help", Some('h'), Some("help"));
@@ -41,9 +44,7 @@ pub fn delete(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<bool, E
     Ok(success)
 }
 
-fn report_delete_error(out: &mut PacketOutput<Socket>, error: Error) -> Result<(), Error> {
-    out.emit_text(&format!("ns: {error}"))
-}
+fn report_delete_error(out: &mut PacketOutput<Socket>, error: Error) -> Result<(), Error> { out.emit_text(&format!("ns: {error}")) }
 
 struct DeleteFrame {
     scan: DirectoryScan,
@@ -57,11 +58,7 @@ fn open_delete_frame(parent: &Dir, name: &str, path: &str) -> Result<DeleteFrame
         .map(Dir::from_handle)
         .map_err(|error| error.context(format_args!("cannot open directory {path:?}")))?;
 
-    Ok(DeleteFrame {
-        scan: DirectoryScan::open(dir, path)?,
-        name: name.into(),
-        failed: false,
-    })
+    Ok(DeleteFrame { scan: DirectoryScan::open(dir, path)?, name: name.into(), failed: false })
 }
 
 fn start_delete(path: &Path<'_>, recursive: bool) -> Result<Option<(Dir, DeleteFrame)>, Error> {
@@ -113,9 +110,7 @@ fn delete_tree(out: &mut PacketOutput<Socket>, parent: &Dir, root: DeleteFrame) 
             Some(Ok((name, path))) => {
                 let result = match frame.scan.dir.remove_child(&name) {
                     Ok(()) => continue,
-                    Err(error) if error.kind == ErrorKind::DirectoryNotEmpty => {
-                        open_delete_frame(&frame.scan.dir, &name, &path)
-                    },
+                    Err(error) if error.kind == ErrorKind::DirectoryNotEmpty => open_delete_frame(&frame.scan.dir, &name, &path),
                     Err(error) => Err(error.context(format_args!("cannot remove {path:?}"))),
                 };
 
@@ -139,10 +134,7 @@ fn delete_tree(out: &mut PacketOutput<Socket>, parent: &Dir, root: DeleteFrame) 
                 if !failed {
                     if let Err(error) = parent_dir.remove_child_dir(&frame.name) {
                         failed = true;
-                        report_path_error(out, error.context(format_args!(
-                            "cannot remove directory {:?}",
-                            frame.scan.path,
-                        )))?;
+                        report_path_error(out, error.context(format_args!("cannot remove directory {:?}", frame.scan.path,)))?;
                     }
                 }
 

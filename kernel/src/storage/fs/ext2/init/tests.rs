@@ -30,9 +30,7 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
         PAGE_SIZE_4K as PAGE,
         PhysBuffer,
     };
-    use crate::object::obj::{
-        KernelObject,
-    };
+    use crate::object::obj::KernelObject;
     use crate::storage::fs::VfsNode;
 
     async fn read_exact(file: &dyn KernelObject, output: &mut [u8]) {

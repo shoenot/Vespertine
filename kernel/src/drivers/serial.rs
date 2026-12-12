@@ -10,9 +10,7 @@ use hal::io::{
 
 use crate::executor::Executor;
 use crate::executor::async_sleep::sleep_async;
-use crate::object::invoke::{
-    InvocationError,
-};
+use crate::object::invoke::InvocationError;
 use crate::object::ipc::socket::SocketEndpoint;
 use crate::sync::IrqTicketLock;
 
@@ -109,7 +107,6 @@ pub(crate) fn create_serial_sink() -> Arc<SocketEndpoint> {
 
     client
 }
-
 
 async fn drain_serial(driver: &SocketEndpoint, buf: &mut [u8]) -> Result<usize, InvocationError> {
     let count = driver.read_internal(buf).await?;

@@ -1,4 +1,3 @@
-use crate::storage::fs::backing::CommitAt;
 use alloc::collections::{
     BTreeMap,
     VecDeque,
@@ -11,13 +10,17 @@ use alloc::sync::{
 use alloc::vec::Vec;
 use core::ptr;
 
-use crate::executor::async_mutex::{AsyncMutex, AsyncMutexGuard};
+use crate::executor::async_mutex::{
+    AsyncMutex,
+    AsyncMutexGuard,
+};
 use crate::memory::PhysBuffer;
 use crate::object::invoke::InvocationError;
 use crate::storage::blockdev::{
     AsyncBlockDevice,
     BlockCache,
 };
+use crate::storage::fs::backing::CommitAt;
 use crate::storage::fs::ext2::obj::{
     Ext2Directory,
     Ext2File,
@@ -620,14 +623,14 @@ impl Ext2FileSystem {
         (total_bytes, used_bytes)
     }
 
-    pub async fn namespace_epoch(&self) -> u64 {
-        *self.namespace_lock.lock().await
-    }
+    pub async fn namespace_epoch(&self) -> u64 { *self.namespace_lock.lock().await }
 
     async fn begin_namespace_mutation(&self, at: CommitAt) -> Result<AsyncMutexGuard<'_, u64>, InvocationError> {
         let mut epoch = self.namespace_lock.lock().await;
         if let CommitAt::Epoch(expected) = at {
-            if *epoch != expected { return Err(InvocationError::StalePrecondition) };
+            if *epoch != expected {
+                return Err(InvocationError::StalePrecondition);
+            };
         }
         *epoch = epoch.checked_add(1).expect("ext2 namespace epoch exhausted");
         Ok(epoch)

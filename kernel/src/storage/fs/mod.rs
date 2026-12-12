@@ -6,8 +6,8 @@ pub use ext2::init::Ext2Backend;
 
 use crate::object::invoke::InvocationError;
 
-pub(crate) mod ext2;
 pub(crate) mod backing;
+pub(crate) mod ext2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VfsNodeType {

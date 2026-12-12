@@ -1,16 +1,22 @@
-use vespertine_abi::SysInfoSnapshot;
 use vespertine_abi::{
     AccessRights,
     HandleID,
     InfoOp,
     Invocation,
+    SysInfoSnapshot,
 };
-use vsys::{sys_close, sys_invoke};
+use vsys::{
+    sys_close,
+    sys_invoke,
+};
 
-use crate::{Error, env};
 use crate::fs::{
     Path,
     resolve_from,
+};
+use crate::{
+    Error,
+    env,
 };
 
 // low level capability api
@@ -20,12 +26,7 @@ pub struct SystemService {
 
 impl SystemService {
     pub fn open_from(root: HandleID, cwd: HandleID) -> Result<Self, Error> {
-        let handle = resolve_from(
-            &Path::new("/Services/System"),
-            root,
-            cwd,
-            AccessRights::READ,
-        )?;
+        let handle = resolve_from(&Path::new("/Services/System"), root, cwd, AccessRights::READ)?;
         Ok(Self { handle })
     }
 
@@ -38,16 +39,12 @@ impl SystemService {
 }
 
 impl Drop for SystemService {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
 // high level functions
 pub struct SystemInformation;
 
 impl SystemInformation {
-    pub fn snapshot() -> Result<SysInfoSnapshot, Error> {
-        SystemService::open_from(env::root(), env::cwd())?.get_snapshot()
-    }
+    pub fn snapshot() -> Result<SysInfoSnapshot, Error> { SystemService::open_from(env::root(), env::cwd())?.get_snapshot() }
 }

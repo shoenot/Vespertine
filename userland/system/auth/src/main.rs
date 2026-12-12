@@ -11,7 +11,10 @@ use core::num::NonZeroU32;
 
 use vespertine_abi::UserID;
 use vespertine_abi::app::auth::*;
-use vespertine_abi::tag::{CAP_AUTH_CONNECT, CAP_SERVICE_PUBLISH};
+use vespertine_abi::tag::{
+    CAP_AUTH_CONNECT,
+    CAP_SERVICE_PUBLISH,
+};
 use vrt::thread as rt_thread;
 use vstd::auth::{
     ACCOUNT_RECORD,
@@ -91,8 +94,7 @@ fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(
     .map_err(Error::from)
 }
 fn publish_service() -> Result<Socket, Error> {
-    let publisher = env::capability(CAP_SERVICE_PUBLISH)
-        .ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
+    let publisher = env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
     let (portal, accept) = create_portal(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     link_object(publisher.id, "Auth", portal.handle())?;
     vstd::ready::announce()?;
