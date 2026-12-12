@@ -23,13 +23,7 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights,
-    DirEntryType,
-    FileStat,
-    HandleID,
-    Invocation,
-    ObjectType,
-    STAT_DEVICE_INITRD,
+    AccessRights, DirEntryType, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation, ObjectType, STAT_DEVICE_INITRD,
 };
 use vpacket::packet::record::{
     Field,
@@ -46,7 +40,7 @@ use vpacket::packet::{
 
 use crate::memory::PAGE_SIZE_4K;
 use crate::object::help::RightsWrapper;
-use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -154,6 +148,13 @@ impl KernelObject for Directory {
                 let stat = self.stat_value();
 
                 unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
+                Ok(0)
+            },
+            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+                let mut stat = FsStats::zeroed();
+                stat.filesystem_kind = FilesystemKind::Ramfs;
+                stat.flags = FilesystemFlags::READ_ONLY;
+                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
                 Ok(0)
             },
             _ => Err(InvocationError::UnsupportedOperation),

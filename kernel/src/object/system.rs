@@ -71,7 +71,10 @@ impl KernelObject for System {
                 let managed_memory_bytes = (memory.total_frames * 4096) as u64;
                 let free_memory_bytes = (memory.free_frames * 4096) as u64;
 
-                let root_disk_stats = self.system_volume.disk_usage().await?;
+                let root_disk_stats = self.system_volume.fs_stats().await?;
+                let block_size = u64::from(root_disk_stats.block_size);
+                let total = root_disk_stats.total_blocks * block_size;
+                let used = root_disk_stats.total_blocks.saturating_sub(root_disk_stats.free_blocks) * block_size;
 
                 let info = SysInfoSnapshot {
                     abi_version: 1,
@@ -87,8 +90,8 @@ impl KernelObject for System {
                     uptime_ns: get_uptime_ns() as u64,
                     managed_memory_bytes,
                     free_memory_bytes,
-                    total_root_bytes: root_disk_stats.total_bytes,
-                    used_root_bytes: root_disk_stats.used_bytes,
+                    total_root_bytes: total,
+                    used_root_bytes: used,
 
                     kernel_name,
                     kernel_version,

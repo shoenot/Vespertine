@@ -2,12 +2,7 @@ use alloc::boxed::Box;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    DirEntryType,
-    DirectoryOp,
-    FileOp,
-    FileStat,
-    HandleID,
-    Invocation,
+    DirEntryType, DirectoryOp, FileOp, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation,
 };
 
 use super::*;
@@ -17,7 +12,7 @@ use crate::object::fs::directory::{
     start_directory_list,
     validate_child_name,
 };
-use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -325,6 +320,18 @@ impl KernelObject for DirectoryLocation {
                 unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
                 Ok(0)
             },
+            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+                if let Some(dir) = backing {
+                    let stat = dir.fs_stats().await?;
+                    unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
+                    return Ok(0);
+                }
+                let mut stat = FsStats::zeroed();
+                stat.filesystem_kind = FilesystemKind::Unknown;
+                stat.flags = FilesystemFlags::READ_ONLY;
+                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
+                Ok(0)
+            }
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
                 let entries = match node {
                     Node::Synthetic(children) => children

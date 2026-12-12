@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
 use alloc::sync::{
     Arc,
     Weak,
@@ -8,15 +9,7 @@ use alloc::vec::Vec;
 use async_trait::async_trait;
 use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
-    AccessRights,
-    FileOp,
-    FileStat,
-    HandleID,
-    Invocation,
-    IoCompletion,
-    ObjectType,
-    STAT_DEVICE_EXT2,
-    SysError,
+    AccessRights, FileOp, FileStat, FsStats, HandleID, Invocation, IoCompletion, ObjectType, STAT_DEVICE_EXT2, SysError,
 };
 
 use crate::executor::Executor;
@@ -60,15 +53,14 @@ use crate::process::current_process;
 use crate::storage::blockdev::BlockFlushError;
 use crate::storage::fs::ext2::structs::DiskInode;
 use crate::storage::fs::ext2::{
-    Ext2Error,
-    Ext2FileSystem,
+    Allocation, Ext2Error, Ext2FileSystem,
 };
 use crate::storage::fs::{
     VfsNode,
     VfsNodeType,
     VfsReadError,
 };
-use crate::sync::RwLock;
+use crate::sync::{Mutex, RwLock};
 use crate::time::get_realtime;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
@@ -79,7 +71,17 @@ pub struct Ext2File {
     pub inode_num: u32,
     pub inode_data: RwLock<DiskInode>,
     pub file_vmo: Arc<FileVmo>,
+    reservations: Mutex<BTreeMap<usize, u32>>,
     self_ref: Weak<Self>,
+}
+
+const MAX_PAGE_BLOCKS: usize = PAGE_SIZE_4K / 1024;
+
+#[derive(Debug, Default)]
+struct Charge {
+    blocks: [(usize, u32); MAX_PAGE_BLOCKS],
+    len: usize,
+    total: u64,
 }
 
 unsafe impl Send for Ext2File {}
@@ -205,7 +207,13 @@ impl Ext2File {
 
         let file = Arc::new_cyclic(|me: &Weak<Self>| {
             let node = me.clone() as Weak<dyn VfsNode>;
-            Self { fs: Arc::clone(fs), inode_num, inode_data: RwLock::new(inode), file_vmo: FileVmo::new(node), self_ref: me.clone() }
+            Self { 
+                fs: Arc::clone(fs), 
+                inode_num, 
+                inode_data: RwLock::new(inode), 
+                file_vmo: FileVmo::new(node), 
+                reservations: Mutex::new(BTreeMap::new()),
+                self_ref: me.clone() }
         });
         active.insert(inode_num, Arc::downgrade(&file));
         file
@@ -359,6 +367,17 @@ impl Ext2File {
             let in_page = pos % PAGE_SIZE_4K;
             let page_offset = pos - in_page;
             let count = (len - written).min(PAGE_SIZE_4K - in_page);
+            let size = (self.inode_data.read().size as usize).max(pos + count);
+            let charge = match linked {
+                true => match self.charge_page(page_offset, size).await {
+                    Ok(charge) => Some(charge),
+                    Err(error) => {
+                        outcome.chunk_error = Some(error.into());
+                        break;
+                    },
+                },
+                false => None,
+            };
 
             let chunk = async {
                 memory::without_fault_sleep(|| source.stage(written, count))?;
@@ -369,7 +388,11 @@ impl Ext2File {
             }
             .await;
 
+
             if let Err(error) = chunk {
+                if let Some(charge) = charge {
+                    self.uncharge(charge);
+                }
                 outcome.chunk_error = Some(error);
                 break;
             }
@@ -517,6 +540,7 @@ impl Ext2File {
     async fn flush_dirty_pages_locked(&self) -> Result<(), Ext2Error> {
         let inode = *self.inode_data.read();
         if inode.links_count == 0 {
+            self.release_reservations_from(0);
             return Ok(());
         }
         let size = inode.size as usize;
@@ -555,8 +579,13 @@ impl Ext2File {
             let mut disk_block = self.fs.resolve_file_block(&inode, file_block).await?;
 
             if disk_block == 0 {
-                disk_block = self.fs.allocate_file_block(&mut inode, file_block).await?;
+                let reserved = self.reservations.lock().get(&file_block).is_some_and(|&blocks| blocks != 0);
+                let allocation = if reserved { Allocation::Reserved } else { Allocation::Unreserved };
+                disk_block = self.fs.allocate_file_block(&mut inode, file_block, allocation).await?;
                 *self.inode_data.write() = inode;
+            }
+            if let Some(blocks) = self.reservations.lock().remove(&file_block) {
+                self.fs.release_blocks(u64::from(blocks));
             }
 
             let sector = u64::from(disk_block) * u64::from(sectors);
@@ -572,10 +601,50 @@ impl Ext2File {
         let inode = *self.inode_data.read();
         self.fs.write_inode(self.inode_num, &inode).await
     }
+
+    fn page_blocks(&self, page_offset: usize, size: usize) -> Result<core::ops::Range<usize>, Ext2Error> {
+        let block_size = self.fs.metadata_block_size()? as usize;
+        let end = (page_offset + PAGE_SIZE_4K).min(size);
+        Ok(page_offset / block_size..end.div_ceil(block_size))
+    }
+
+    async fn charge_page(&self, page_offset: usize, size: usize) -> Result<Charge, Ext2Error> {
+        let inode = *self.inode_data.read();
+        let mut charge = Charge::default();
+        for block in self.page_blocks(page_offset, size)? {
+            if self.reservations.lock().contains_key(&block) {
+                continue;
+            }
+            let needed = self.fs.blocks_needed(&inode, block).await?;
+            charge.blocks[charge.len] = (block, needed);
+            charge.len += 1;
+            charge.total += u64::from(needed);
+        }
+        self.fs.reserve_blocks(charge.total).await?;
+        let mut reservations = self.reservations.lock();
+        for &(block, needed) in &charge.blocks[..charge.len] {
+            reservations.insert(block, needed);
+        }
+        Ok(charge)
+    }
+
+    fn uncharge(&self, charge: Charge) {
+        let mut reservations = self.reservations.lock();
+        for (block, _) in &charge.blocks[..charge.len] {
+            reservations.remove(block);
+        }
+        self.fs.release_blocks(charge.total);
+    }
+
+    fn release_reservations_from(&self, first_block: usize) {
+        let dropped = self.reservations.lock().split_off(&first_block);
+        self.fs.release_blocks(dropped.values().map(|&blocks| u64::from(blocks)).sum());
+    }
 }
 
 impl Drop for Ext2File {
     fn drop(&mut self) {
+        self.release_reservations_from(0);
         let inode = *self.inode_data.read();
         if inode.links_count == 0 {
             self.fs.queue_orphan(self.inode_num, inode);
@@ -619,6 +688,8 @@ impl KernelFile for Ext2File {
         *self.inode_data.write() = inode;
         Ok(())
     }
+
+    async fn fs_stats(&self) -> Result<FsStats, InvocationError> { Ok(self.fs.stats()) }
 }
 
 #[async_trait]
@@ -691,6 +762,8 @@ impl VfsNode for Ext2File {
     fn size(&self) -> usize { self.inode_data.read().size as usize }
 
     fn node_type(&self) -> VfsNodeType { VfsNodeType::File }
+
+
 }
 
 struct IoBufferRange {

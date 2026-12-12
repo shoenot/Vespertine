@@ -10,7 +10,7 @@ mod native;
 mod packages;
 mod ports;
 use boot::{build_iso, build_kernel, build_kernel_asm, run_qemu};
-use disk::{pull_partition, refresh_disk, reset_disk};
+use disk::{pull_partition, push_files, refresh_disk, reset_disk};
 
 use clap::{Parser, Subcommand};
 
@@ -38,6 +38,13 @@ enum Commands {
     Pull {
         #[arg(default_value = "target/pulled")]
         dest: PathBuf,
+    },
+    /// copy a host file or directory onto the disk at a guest path, keeping everything else
+    Push {
+        /// host file or directory
+        source: PathBuf,
+        /// absolute guest path it becomes, e.g. /Users/Dev/Home/.vimrc
+        guest: PathBuf,
     },
     /// build bootable iso image
     Iso {
@@ -92,6 +99,7 @@ fn run() -> Result<(), String> {
         }
         Commands::Reset => reset_disk(&root, &stage, &disk),
         Commands::Pull { dest } => pull_partition(&disk, &root.join(dest)),
+        Commands::Push { source, guest } => push_files(&stage, &disk, &source, &guest),
         Commands::Iso { diagnostics } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;

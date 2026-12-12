@@ -4,10 +4,7 @@ use core::fmt::Debug;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    HandleID,
-    Invocation,
-    VolumeOp,
+    AccessRights, FsStats, HandleID, Invocation, VolumeOp,
 };
 
 use crate::executor::async_mutex::AsyncMutex;
@@ -24,19 +21,16 @@ use crate::object::namespace::resolver::adapter::{
 use crate::object::obj::KernelObject;
 use crate::process::current_process;
 use crate::storage::fs::backing::{
-    Identity,
-    Rights,
-    RootIssuer,
+    DirRef, Identity, Rights, RootIssuer,
 };
 use crate::storage::fs::{
     DiskUsage,
-    FilesystemStats,
 };
 
 #[derive(Debug)]
 pub struct MountedFilesystem {
     pub issuer: Arc<dyn RootIssuer>,
-    pub stats: Arc<dyn FilesystemStats>,
+    pub root: DirRef,
 }
 
 #[async_trait]
@@ -80,14 +74,12 @@ impl Volume {
         Ok(handle.0)
     }
 
-    pub async fn disk_usage(&self) -> Result<DiskUsage, InvocationError> {
-        let stats = {
+    pub async fn fs_stats(&self) -> Result<FsStats, InvocationError> {
+        let root = {
             let mounted = self.mounted.lock().await;
-            let fs = mounted.as_ref().ok_or(InvocationError::WouldBlock)?;
-            fs.stats.clone()
+            mounted.as_ref().ok_or(InvocationError::WouldBlock)?.root.clone()
         };
-
-        Ok(stats.disk_usage())
+        root.fs_stats().await
     }
 }
 
@@ -114,12 +106,14 @@ impl KernelObject for Volume {
             },
             Invocation::Volume(VolumeOp::GetDiskUsage { buffer_ptr }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
-                let usage = self.disk_usage().await?;
+                let stats = self.fs_stats().await?;
+                let block_size = u64::from(stats.block_size);
+                let total = stats.total_blocks * block_size;
+                let used = stats.total_blocks.saturating_sub(stats.free_blocks) * block_size;
 
                 let mut bytes = [0u8; 16];
-                bytes[..8].copy_from_slice(&usage.total_bytes.to_le_bytes());
-                bytes[8..].copy_from_slice(&usage.used_bytes.to_le_bytes());
-
+                bytes[..8].copy_from_slice(&total.to_le_bytes());
+                bytes[8..].copy_from_slice(&used.to_le_bytes());
                 unsafe { ctx.write_buffer(buffer_ptr, &bytes)? };
                 Ok(bytes.len())
             },

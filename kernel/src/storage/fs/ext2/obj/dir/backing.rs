@@ -1,6 +1,8 @@
 use core::any::Any;
 use core::num::NonZeroUsize;
 
+use vespertine_abi::FsStats;
+
 use super::*;
 use crate::storage::fs::backing::{
     AncestryClock,
@@ -137,4 +139,6 @@ impl BackingDirectory for Ext2BackingDir {
         target.here.err_if_no(AccessRights::CREATE)?;
         self.dir.rename_ext2_child_locked(from.as_str(), &dest.dir, to.as_str(), target.here, directory_required).await
     }
+
+    async fn fs_stats(&self) -> InvocationResult<FsStats> { Ok(self.dir.fs.stats()) }
 }

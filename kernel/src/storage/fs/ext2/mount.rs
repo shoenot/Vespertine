@@ -5,6 +5,7 @@ use alloc::collections::{
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ptr;
+use core::sync::atomic::AtomicU64;
 
 use super::Ext2FileSystem;
 use super::structs::{
@@ -204,9 +205,9 @@ impl Ext2FileSystem {
             .map_err(|_| Ext2MountError::BlockRead)?
             .await
             .map_err(|_| Ext2MountError::BlockRead)?;
-        let geometry = {
+        let (geometry, uuid) = {
             let sb = unsafe { &*(buffer.virt() as *const DiskSuperblock) };
-            MountGeometry::validate(sb, partition_sectors)?
+            (MountGeometry::validate(sb, partition_sectors)?, sb.uuid)
         };
 
         let sectors_per_block = geometry.block_size / SECTOR_SIZE;
@@ -235,11 +236,13 @@ impl Ext2FileSystem {
         let cache = BlockCache::new(partition.clone(), geometry.block_size as usize, 512);
         Ok(Self {
             partition,
+            uuid,
             cache,
             block_size: geometry.block_size,
             sectors_per_block,
             blocks_count: geometry.blocks_count,
             first_data_block: geometry.first_data_block,
+            reserved_blocks: AtomicU64::new(0),
             inodes_count: geometry.inodes_count,
             first_inode: geometry.first_inode,
             inodes_per_group: geometry.inodes_per_group,

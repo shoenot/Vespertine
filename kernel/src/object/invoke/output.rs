@@ -4,9 +4,7 @@ use core::mem::{
 };
 
 use vespertine_abi::{
-    FileStat,
-    IoCompletion,
-    ProcInfo,
+    FileStat, FsStats, IoCompletion, ProcInfo,
 };
 
 macro_rules! field {
@@ -35,6 +33,21 @@ pub(crate) fn encode_file_stat(stat: &FileStat) -> [u8; size_of::<FileStat>()] {
     field!(bytes, FileStat, mtime_nsec, stat.mtime_nsec);
     field!(bytes, FileStat, ctime_sec, stat.ctime_sec);
     field!(bytes, FileStat, ctime_nsec, stat.ctime_nsec);
+    bytes
+}
+
+pub(crate) fn encode_fs_stat(stat: &FsStats) -> [u8; size_of::<FsStats>()] {
+    let mut bytes = [0; size_of::<FsStats>()];
+    field!(bytes, FsStats, total_blocks, stat.total_blocks);
+    field!(bytes, FsStats, free_blocks, stat.free_blocks);
+    field!(bytes, FsStats, available_blocks, stat.available_blocks);
+    field!(bytes, FsStats, total_inodes, stat.total_inodes);
+    field!(bytes, FsStats, free_inodes, stat.free_inodes);
+    field!(bytes, FsStats, filesystem_id, stat.filesystem_id);
+    field!(bytes, FsStats, block_size, stat.block_size);
+    field!(bytes, FsStats, maximum_name_length, stat.maximum_name_length);
+    field!(bytes, FsStats, filesystem_kind, stat.filesystem_kind as u32);
+    field!(bytes, FsStats, flags, stat.flags.0 as u32);
     bytes
 }
 

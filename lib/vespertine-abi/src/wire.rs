@@ -285,6 +285,7 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
         10 => FileOp::ChangePermissions { new: u16::from_le_bytes(read(b, 0)?) },
         11 => FileOp::ChangeOwner { new: userid(b, 0)? },
         12 => FileOp::SetAppend { enabled: byte(b, 0)? },
+        13 => FileOp::FilesystemStat { stat_ptr: word(b, 0)? },
         _ => return Err(BAD),
     })
 }

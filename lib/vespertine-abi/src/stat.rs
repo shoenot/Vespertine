@@ -1,3 +1,5 @@
+use common::define_bitflags;
+
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ObjectType {
@@ -42,7 +44,7 @@ pub struct FileStat {
 }
 
 impl FileStat {
-    pub fn zeroed() -> FileStat {
+    pub const fn zeroed() -> FileStat {
         FileStat {
             object_type: 0,
             mode: 0,
@@ -70,4 +72,79 @@ pub enum DirEntryType {
     Directory = 1,
     File = 2,
     Object = 3,
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct FsStats {
+    pub total_blocks: u64,
+    pub free_blocks: u64,
+    pub available_blocks: u64,
+    pub total_inodes: u64,
+    pub free_inodes: u64,
+    pub filesystem_id: u64,
+    pub block_size: u32,
+    pub maximum_name_length: u32,
+    pub filesystem_kind: FilesystemKind, 
+    pub flags: FilesystemFlags,
+}
+
+impl FsStats {
+    pub const fn zeroed() -> Self {
+        Self { 
+            total_blocks: 0,
+            free_blocks: 0,
+            available_blocks: 0,
+            total_inodes: 0,
+            free_inodes: 0,
+            filesystem_id: 0,
+            block_size: 0,
+            maximum_name_length: 0,
+            filesystem_kind: FilesystemKind::Unknown,
+            flags: FilesystemFlags::new(),
+        }
+    }
+}
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy)]
+pub enum FilesystemKind {
+    Unknown = 0,
+
+    // virtual or memory backed
+    Tmpfs = 1,
+    Ramfs = 2,
+
+    // ext filesystems
+    Ext2 = 3,
+    Ext3 = 4,
+    Ext4 = 5,
+
+    // cross platform + windows
+    Fat = 6,
+    ExFat = 7,
+    Iso9660 = 8,
+    Udf = 9,
+    Ntfs = 10,
+
+    // other linux/unix
+    Ufs = 11,
+    Zfs = 12,
+    Btrfs = 13,
+    Xfs = 14,
+
+    // apple 
+    Apfs = 15,
+    HfsPlus = 16,
+
+    // userspace/virtio
+    Fuse = 17,
+    VirtioFs = 18,
+}
+
+define_bitflags! {
+    pub struct FilesystemFlags(u32) {
+        READ_ONLY           = 1 << 0;
+        RECORDS_ATIME       = 1 << 1;
+    }
 }

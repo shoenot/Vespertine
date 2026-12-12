@@ -456,7 +456,7 @@ impl Ext2Directory {
         if let Some(buffer) = &growth_buffer {
             let index = self.fs.directory_block_count(&destination_parent)?;
             let size = destination_parent.size.checked_add(self.fs.block_size).ok_or(Ext2Error::NoSpace)?;
-            let allocation = self.fs.stage_file_block(&mut destination_parent, index, Some(buffer)).await?;
+            let allocation = self.fs.stage_file_block(&mut destination_parent, index, Some(buffer), Allocation::Unreserved).await?;
             if allocation.count == 0 {
                 return Err(Ext2Error::InvalidMetadata.into());
             }

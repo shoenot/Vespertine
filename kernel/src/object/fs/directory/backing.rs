@@ -7,11 +7,7 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    DirEntryType,
-    FileStat,
-    ObjectType,
-    UserID,
+    AccessRights, DirEntryType, FileStat, FsStats, ObjectType, UserID,
 };
 
 use super::{
@@ -86,4 +82,6 @@ impl BackingDirectory for ServiceBackingDir {
     ) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }
+
+    async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 }

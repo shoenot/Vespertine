@@ -41,8 +41,7 @@ use crate::storage::fs::ext2::structs::{
     DiskInode,
 };
 use crate::storage::fs::ext2::{
-    Ext2Error,
-    Ext2FileSystem,
+    Allocation, Ext2Error, Ext2FileSystem,
 };
 use crate::sync::RwLock;
 use crate::time::get_realtime;
@@ -229,7 +228,7 @@ impl Ext2Directory {
         let buffer = PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?;
         let new_inode_num = self.fs.allocate_inode(true).await?;
 
-        let block_id = match self.fs.allocate_block().await {
+        let block_id = match self.fs.allocate_block(Allocation::Unreserved).await {
             Ok(block) => block,
             Err(error) => {
                 if let Err(cleanup_error) = self.fs.free_inode(new_inode_num, true).await {

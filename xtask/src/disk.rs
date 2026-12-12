@@ -2,7 +2,7 @@ use crate::{create_dir, packages, remove_dir, run_cmd};
 use std::fs;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Component, Path};
 use std::process::Command;
 
 const DISK_BYTES: u64 = 512 * 1024 * 1024;
@@ -214,6 +214,54 @@ pub(crate) fn refresh_disk(root: &Path, stage: &Path, disk_img: &Path) -> Result
     pull_partition(disk_img, stage)?;
     ensure_install_roots(stage)?;
     sync_repository(root, stage)?;
+    update_disk_image(stage, disk_img)
+}
+
+/// like refresh_disk, but places a host file or tree in the pulled stage instead of the repository
+pub(crate) fn push_files(
+    stage: &Path,
+    disk_img: &Path,
+    source: &Path,
+    guest: &Path,
+) -> Result<(), String> {
+    let relative = guest
+        .strip_prefix("/")
+        .map_err(|_| format!("{} must be an absolute guest path", guest.display()))?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return Err(format!(
+            "{} must name a path below / without . or ..",
+            guest.display()
+        ));
+    }
+    if !source.exists() {
+        return Err(format!("{} doesn't exist", source.display()));
+    }
+    if !disk_img.exists() {
+        return Err(format!(
+            "{} doesn't exist; run cargo x reset first",
+            disk_img.display()
+        ));
+    }
+
+    pull_partition(disk_img, stage)?;
+    let target = stage.join(relative);
+    if let Some(parent) = target.parent() {
+        create_dir(parent)?;
+    }
+    // -T makes target the copy itself (a directory merges into an existing one). the kernel
+    // doesn't resolve symlinks, so copy what they point at
+    let mut cp = Command::new("cp");
+    cp.args(["-R", "-L", "-T", "--preserve=mode,timestamps"])
+        .arg(source)
+        .arg(&target);
+    run_cmd(
+        cp,
+        &format!("copying {} to {}", source.display(), guest.display()),
+    )?;
     update_disk_image(stage, disk_img)
 }
 

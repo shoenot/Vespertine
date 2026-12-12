@@ -14,8 +14,7 @@ use crate::object::volume::{
 use crate::storage::fs::ext2::Ext2FileSystem;
 use crate::storage::fs::ext2::mount::Ext2MountError;
 use crate::storage::fs::ext2::obj::{
-    Ext2Directory,
-    Ext2File,
+    Ext2BackingDir, Ext2Directory, Ext2File,
 };
 use crate::storage::partition::gpt::GptPartition;
 
@@ -88,6 +87,6 @@ impl VolumeBackend for Ext2Backend {
         let root = open_ext2_partition(self.partition.clone()).await?;
         let fs = root.fs.clone();
         Executor::new().spawn(ext2_writeback_daemon(fs.clone()));
-        Ok(MountedFilesystem { issuer: Arc::new(Ext2Issuer(root)), stats: fs })
+        Ok(MountedFilesystem { root: Ext2BackingDir::issued_root(root.clone()), issuer: Arc::new(Ext2Issuer(root)) })
     }
 }

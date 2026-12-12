@@ -190,6 +190,9 @@ pub enum FileOp {
     SetAppend {
         enabled: u8,
     },
+    FilesystemStat {
+        stat_ptr: usize,
+    },
 }
 
 #[repr(C)]

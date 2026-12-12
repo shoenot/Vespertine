@@ -1,4 +1,5 @@
 use alloc::boxed::Box;
+use vespertine_abi::FsStats;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
@@ -49,8 +50,4 @@ pub trait VfsNode: Send + Sync + Debug {
 pub struct DiskUsage {
     pub total_bytes: u64,
     pub used_bytes: u64,
-}
-
-pub trait FilesystemStats: Send + Sync + Debug {
-    fn disk_usage(&self) -> DiskUsage;
 }

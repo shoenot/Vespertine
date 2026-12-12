@@ -22,6 +22,7 @@ use crate::memory::vmo::{
     FileVmo,
 };
 use crate::object::help::RightsWrapper;
+use crate::object::invoke::output::encode_fs_stat;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -223,6 +224,12 @@ impl KernelObject for FileDescription {
                 self.change_metadata(FileMetadataChange::Permissions(*new), rights).await
             },
             Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new), rights).await,
+            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+                rights.err_if_no(AccessRights::READ)?;
+                let stat = self.inner.fs_stats().await?;
+                unsafe { ctx.write_buffer(*stat_ptr, &encode_fs_stat(&stat))? };
+                Ok(0)
+            },
             _ => self.inner.invoke(invocation, rights, ctx).await,
         }
     }

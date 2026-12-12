@@ -5,16 +5,12 @@ use core::cmp::min;
 use async_trait::async_trait;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
-    AccessRights,
-    FileStat,
-    Invocation,
-    ObjectType,
-    STAT_DEVICE_INITRD,
+    AccessRights, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD,
 };
 
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmo::AnonymousVmo;
-use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -123,6 +119,13 @@ impl KernelObject for FileObj {
                 }
 
                 install_private_file_vmo(backing, calling_rights)
+            },
+            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+                let mut stat = FsStats::zeroed();
+                stat.filesystem_kind = FilesystemKind::Ramfs;
+                stat.flags = FilesystemFlags::READ_ONLY;
+                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
+                Ok(0)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

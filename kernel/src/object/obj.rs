@@ -10,11 +10,7 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    Invocation,
-    ObjectType,
-    Signal,
-    UserID,
+    AccessRights, FsStats, Invocation, ObjectType, Signal, UserID,
 };
 
 use crate::executor::waiter::AsyncWaiter;
@@ -40,6 +36,8 @@ pub enum FileMetadataChange {
 #[async_trait]
 pub trait KernelFile: KernelObject {
     async fn change_metadata(&self, change: FileMetadataChange) -> InvocationResult<()>;
+
+    async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 }
 
 #[async_trait]

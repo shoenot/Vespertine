@@ -8,13 +8,7 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    ACCEPT_ANY,
-    AccessRights,
-    DirEntryType,
-    FileStat,
-    ObjectType,
-    UserID,
-    accept_bit,
+    ACCEPT_ANY, AccessRights, DirEntryType, FileStat, FsStats, ObjectType, UserID, accept_bit,
 };
 
 use crate::object::invoke::InvocationError;
@@ -192,4 +186,6 @@ pub trait BackingDirectory: Debug + Send + Sync {
         &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, directory_required: bool,
         at: CommitAt,
     ) -> InvocationResult<()>;
+
+    async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 }
