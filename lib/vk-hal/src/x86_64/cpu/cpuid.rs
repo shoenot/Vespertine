@@ -1,7 +1,7 @@
-use core::arch::x86_64::{
+use core::{arch::x86_64::{
     __cpuid,
     __cpuid_count,
-};
+}, sync::atomic::{AtomicU8, Ordering}};
 
 use common::bitwise::check_bit;
 
@@ -41,6 +41,21 @@ pub fn check_apic_frequency() -> Option<usize> {
         Some(apic_fq)
     }
 }
+
+// Entropy
+// 0 = unknown, 1 = no, 2 = yes
+static RDRAND: AtomicU8 = AtomicU8::new(0);
+static RDSEED: AtomicU8 = AtomicU8::new(0);
+
+fn cached(slot: &AtomicU8, probe: impl FnOnce() -> bool) -> bool {
+    match slot.load(Ordering::Relaxed) {
+        0 => { let has = probe(); slot.store(if has { 2 } else { 1 }, Ordering::Relaxed); has }
+        v => v == 2,
+    }
+}
+
+pub fn has_rdrand() -> bool { cached(&RDRAND, || check_bit(__cpuid(1).ecx, 30)) }
+pub fn has_rdseed() -> bool { cached(&RDSEED, || check_bit(__cpuid_count(7, 0).ebx, 18)) }
 
 // FPU/AVX
 

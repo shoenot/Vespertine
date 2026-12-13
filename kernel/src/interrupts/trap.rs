@@ -22,7 +22,7 @@ use crate::interrupts::extable::{
     fixup_exception,
     is_usercopy_fault,
 };
-use crate::klogln;
+use crate::{klogln, random};
 use crate::memory::handle_page_fault;
 use crate::memory::shootdown::service_pending_shootdown;
 use crate::process::{
@@ -50,6 +50,7 @@ pub extern "C" fn register_irq_entry(vector: u8, handler: extern "C" fn(arg: usi
 }
 
 pub extern "C" fn dispatch(frame: &mut TrapFrame) {
+    if frame.is_irq() { random::add_interrupt_entropy(frame); }
     match frame.vector() {
         6 => invalid_opcode_handler(frame),
         8 => panic!("DOUBLE FAULT: {:#?}", frame),

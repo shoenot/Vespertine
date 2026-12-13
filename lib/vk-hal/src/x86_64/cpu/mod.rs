@@ -1,7 +1,9 @@
 use core::arch::asm;
+use core::arch::x86_64::_rdtsc;
 
 pub mod cpuid;
 pub mod gdt;
+pub mod entropy;
 
 pub use gdt::{
     BootAllocFn,
@@ -141,6 +143,9 @@ pub fn current_logical_id() -> usize { unsafe { (*current_cpu_local()).logical_i
 
 #[inline(always)]
 pub fn current_hardware_id() -> usize { unsafe { (*current_cpu_local()).hardware_id } }
+
+#[inline(always)]
+pub fn cycles() -> u64 { unsafe { _rdtsc() } }
 
 #[inline(always)]
 pub unsafe fn set_kernel_stack(stack_top: usize) {

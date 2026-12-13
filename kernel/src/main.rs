@@ -20,6 +20,7 @@ mod syscall;
 mod tests;
 mod time;
 mod util;
+mod random;
 
 use alloc::sync::Arc;
 
@@ -89,6 +90,7 @@ pub extern "C" fn kmain() -> ! {
     current_core_mut().scheduler.init_threads(0);
 
     time::init();
+    random::init();
     let data_ptr = current_core_mut() as *mut KernelCoreData;
     init_timer_daemon(data_ptr);
 

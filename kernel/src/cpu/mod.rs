@@ -16,6 +16,7 @@ use hal::cpu::{
     init_bootstrap_cpu_local,
 };
 use hal::smp::start_application_cores;
+use crate::random::{CoreRng, InterruptPool};
 
 use crate::cpu::ap_entry::ap_entry;
 use crate::klogln;
@@ -43,6 +44,8 @@ pub struct KernelCoreData {
     pub magazine: Magazine,
     pub steal_requester: AtomicUsize,
     pub shootdown_generation: AtomicUsize,
+    pub rng: CoreRng,
+    pub irq_entropy: InterruptPool,
 }
 
 impl KernelCoreData {
@@ -59,6 +62,8 @@ impl KernelCoreData {
             magazine: Magazine::init(),
             steal_requester: AtomicUsize::new(NO_STEAL_REQUEST),
             shootdown_generation: AtomicUsize::new(0),
+            rng: CoreRng::new(),
+            irq_entropy: InterruptPool::new(),
         }
     }
 }

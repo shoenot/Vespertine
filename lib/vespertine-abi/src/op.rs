@@ -12,6 +12,7 @@ pub enum LocalOp {
     GetMonotonicTime,
     GetRealTime { s_ptr: usize, ns_ptr: usize },
     Sleep { ns: usize },
+    GetRandom { buffer_ptr: usize, len: usize },
 }
 
 #[repr(C)]

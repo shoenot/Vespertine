@@ -147,11 +147,11 @@ pub fn plan_grants(wants: &Grants, allows: &Grants) -> Result<LaunchPlan, Error>
     if has(|bind| matches!(bind, PlannedBind::System { .. })) &&
         has(|bind| match bind {
             PlannedBind::Tree { path, at, .. } => path == at,
-            PlannedBind::Home { .. } | PlannedBind::Service(_) => true,
+            PlannedBind::Home { .. } | PlannedBind::Service(_) | PlannedBind::Device { .. } => true,
             _ => false,
         })
     {
-        return Err(Error::invalid_argument("a system bind already covers trees at their own path, home and services".into()));
+        return Err(Error::invalid_argument("a system bind already covers trees at their own path, home, devices, and services".into()));
     }
     if has(|bind| matches!(bind, PlannedBind::Account { .. })) && has(|bind| matches!(bind, PlannedBind::Home { .. })) {
         return Err(Error::invalid_argument("an account bind already covers home".into()));

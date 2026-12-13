@@ -34,7 +34,7 @@ use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::memman::MemoryManager;
 use crate::object::mempool::MemPool;
 use crate::object::namespace::resolver::adapter::BackingGrant;
-use crate::object::null::Null;
+use crate::object::pseudo::{Null, Random};
 use crate::object::system::System;
 use crate::object::vfs::{
     kernel_close,
@@ -48,6 +48,7 @@ use crate::process::{
     ProcessControlBlock,
     current_process,
 };
+use crate::random::reseed_task;
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::reap::reaper_daemon;
@@ -82,6 +83,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
     spawn_kernel_thread(executor_thread as *const () as usize, 0, ThreadPriority::MEDIUM, KERNEL_PROCESS.clone());
 
     let executor = Executor::new();
+    executor.spawn(reseed_task());
     executor.spawn(async move {
         let procman = Arc::new(ProcessManager {});
         let pm_handle = kernel_register_obj(procman.clone(), R::READ | R::CREATE | R::EXECUTE);
@@ -190,6 +192,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
         boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE)),
         boot_grant(CAP_SYSINFO, HandleEntry::direct(system, R::READ)),
         boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE)),
+        boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE)),
     ]
 }
 

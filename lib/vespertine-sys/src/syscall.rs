@@ -184,6 +184,10 @@ pub fn sys_sleep(ns: usize) -> SyscallResult<()> {
     Ok(())
 }
 
+pub fn sys_get_random(buf: &mut [u8]) -> SyscallResult<usize> {
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetRandom { buffer_ptr: buf.as_mut_ptr() as usize, len: buf.len() }))
+}
+
 //----------------------------------------------------------//
 //--------------------- SOCKET HELPERS ---------------------//
 //----------------------------------------------------------//

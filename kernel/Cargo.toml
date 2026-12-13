@@ -20,4 +20,5 @@ simple-psf = "0.1.2"
 vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
 vpacket = { workspace = true }
+vrand = { workspace = true }
 hal = { workspace = true }

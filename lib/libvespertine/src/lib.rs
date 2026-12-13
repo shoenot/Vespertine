@@ -9,6 +9,7 @@ pub mod pipeline;
 pub mod service;
 pub mod system;
 pub mod terminal;
+pub mod random;
 
 unsafe extern "C" {
     fn abort() -> !;

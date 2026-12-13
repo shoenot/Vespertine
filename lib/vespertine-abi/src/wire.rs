@@ -102,6 +102,7 @@ fn decode_local(op: &[u8]) -> Result<LocalOp, SysError> {
         4 => LocalOp::GetMonotonicTime,
         5 => LocalOp::GetRealTime { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
         6 => LocalOp::Sleep { ns: word(b, 0)? },
+        7 => LocalOp::GetRandom { buffer_ptr: word(b, 0)?, len: word(b, 8)? },
         _ => return Err(BAD),
     })
 }

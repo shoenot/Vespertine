@@ -5,7 +5,7 @@ use core::cmp::min;
 use async_trait::async_trait;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
-    AccessRights, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD,
+    AccessRights, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD, STAT_DEVICE_KERNEL,
 };
 
 use crate::memory::PAGE_SIZE_4K;
@@ -34,6 +34,34 @@ pub struct FileObj {
 
 unsafe impl Send for FileObj {}
 unsafe impl Sync for FileObj {}
+
+pub fn device_stat(calling_rights: AccessRights) -> FileStat {
+    let mut mode = 0;
+    if calling_rights.contains(AccessRights::READ) {
+        mode |= 0o444
+    };
+    if calling_rights.contains(AccessRights::WRITE) {
+        mode |= 0o222
+    };
+    FileStat {
+        object_type: ObjectType::Device as u32,
+        mode,
+        user: 0,
+        _group: 0,
+        inode: 1,
+        device: STAT_DEVICE_KERNEL,
+        size: 0,
+        block_size: PAGE_SIZE_4K as u32,
+        blocks: 0,
+        nlink: 1,
+        atime_sec: 0,
+        atime_nsec: 0,
+        mtime_sec: 0,
+        mtime_nsec: 0,
+        ctime_sec: 0,
+        ctime_nsec: 0,
+    }
+}
 
 #[async_trait]
 impl KernelObject for FileObj {

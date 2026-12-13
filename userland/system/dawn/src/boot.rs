@@ -67,6 +67,7 @@ pub struct BootCaps {
     pub serial: HandleID,
     pub framebuffer: HandleID,
     pub null: HandleID,
+    pub random: HandleID,
 }
 
 fn required(tag: CapabilityID) -> Result<HandleID, Error> {
@@ -87,6 +88,7 @@ impl BootCaps {
             serial: required(CAP_SERIAL_WRITE)?,
             framebuffer: required(CAP_BOOT_FRAMEBUFFER)?,
             null: required(CAP_NULL)?,
+            random: required(CAP_RANDOM)?,
         })
     }
 }
@@ -123,6 +125,7 @@ pub fn publish_kernel_objects(caps: &BootCaps) -> Result<(), Error> {
     link_object(caps.service_publish, "System", caps.sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
     link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
+    link_object(caps.device_publish, "Random", caps.random).map_err(|error| error.context("publishing /Devices/Random"))?;
     Ok(())
 }
 

@@ -344,6 +344,12 @@ impl Launcher {
         let services = Owned::new(vsys::sys_duplicate(self.caps.services_tree, here, below)?);
         bindings.push(Binding { at: AbsPath::new("/Services")?, source: BindingSource::Tree { grant: services, here, below } });
         trees.push(("/Services".into(), below));
+
+        let (here, below) = (R::TRAVERSE | R::LIST, R::READ | R::WRITE);
+        let devices = Owned::new(vsys::sys_duplicate(self.caps.devices_tree, here, below)?);
+        bindings.push(Binding { at: AbsPath::new("/Devices")?, source: BindingSource::Tree { grant: devices, here, below } });
+        trees.push(("/Devices".into(), below));
+
         Ok(())
     }
 

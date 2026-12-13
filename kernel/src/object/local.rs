@@ -6,6 +6,7 @@ use vespertine_abi::{
     LocalOp,
 };
 
+use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::sleep_async_ns;
 use crate::object::InvocationResult;
 use crate::object::event::Event;
@@ -17,6 +18,7 @@ use crate::object::ipc::pipeline::PacketPipeEnd;
 use crate::object::ipc::portal::Portal;
 use crate::object::ipc::socket::SocketEndpoint;
 use crate::process::current_process;
+use crate::random;
 use crate::time::{
     get_realtime,
     get_uptime_ns,
@@ -62,6 +64,17 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
             })
             .await?;
             Ok(0)
+        },
+        LocalOp::GetRandom { buffer_ptr, len } => {
+            if !random::is_ready() {
+                ctx.wait(async {
+                    random::wait_ready().await;
+                    Ok(())
+                }).await?;
+            }
+            let len = len.min(random::MAX_REQUEST);
+            random::fill_user(ctx, buffer_ptr, len)?;
+            Ok(len)
         },
     }
 }

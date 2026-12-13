@@ -28,6 +28,12 @@ pub mod cpu {
 }
 
 #[cfg(target_arch = "x86_64")]
+pub mod entropy {
+    pub use crate::x86_64::cpu::entropy::{rdrand, rdseed};
+    pub use crate::x86_64::cpu::cycles;
+}
+
+#[cfg(target_arch = "x86_64")]
 pub mod smp {
     pub use crate::x86_64::smp::{
         ApplicationCoreEntry,

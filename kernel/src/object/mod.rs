@@ -10,7 +10,7 @@ pub mod local;
 pub mod memman;
 pub mod mempool;
 pub mod namespace;
-pub mod null;
+pub mod pseudo;
 pub mod obj;
 pub mod system;
 pub mod vfs;

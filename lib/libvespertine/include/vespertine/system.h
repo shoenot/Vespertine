@@ -46,6 +46,13 @@ vespertine_status_t vespertine_system_get_snapshot(
     struct vespertine_sysinfo *out,
     size_t out_size);
 
+/*
+ * fills buffer[0..len] with random bytes, waiting until the kernel
+ * generator is ready. len 0 just waits.
+ * returns VESPERTINE_OK or a native vespertine error code
+ */
+vespertine_status_t vespertine_get_random(void *buffer, size_t len);
+
 #ifdef __cplusplus
 }
 #endif
