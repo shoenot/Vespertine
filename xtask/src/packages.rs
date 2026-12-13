@@ -116,7 +116,7 @@ pub(crate) fn finish(root: &Path, staged: &Staged) -> Result<(), String> {
         let to = sysroot.join(part);
         create_dir(&to)?;
         let mut cp = Command::new("cp");
-        cp.arg("-a").arg(format!("{}/.", from.display())).arg(&to);
+        cp.args(["-a", "--remove-destination"]).arg(format!("{}/.", from.display())).arg(&to);
         run_cmd(cp, &format!("adding {} to the sysroot", from.display()))?;
     }
     Ok(())

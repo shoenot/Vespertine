@@ -1,5 +1,5 @@
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::pin::Pin;
 use core::ptr::null;
@@ -29,7 +29,7 @@ use vespertine_abi::{
     ProcSignalSet,
     ProcState,
     ProcTermReason,
-    ProcessInitPackage,
+    ProcessInitPackage, TASK_GROUP_SLOT,
 };
 
 use crate::cpu::current_core_mut;
@@ -67,6 +67,7 @@ use crate::process::procman::{
     StartupBuffers,
     resolve_grants,
 };
+use crate::process::task_group::TaskGroup;
 use crate::process::{
     DEFAULT_PROCESS_MEMORY_LIMIT,
     DEFAULT_PROCESS_MEMORY_MAXIMUM,
@@ -139,6 +140,7 @@ struct ExecHandles {
     source: Option<KObj>,
     sink: Option<KObj>,
     report: Option<KObj>,
+    group: Option<HandleEntry>,
 }
 
 struct ExecClaim<'a> {
@@ -189,7 +191,11 @@ fn copy_entry(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> { ent
 
 impl ProcessControlBlock {
     pub fn new_unregistered(
-        mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>,
+        mut init_table: HandleTable,
+        name: String,
+        credentials: Credentials,
+        default_pool: Arc<MemPool>,
+        task_group: Arc<TaskGroup>,
     ) -> Result<Process, VmError> {
         init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
 
@@ -201,6 +207,8 @@ impl ProcessControlBlock {
             initial_thread: None,
             notification_claim: None,
             exec_in_progress: false,
+            task_group,
+            spawner: Weak::new(),
         });
 
         Ok(Arc::new(Self {
@@ -228,7 +236,9 @@ impl ProcessControlBlock {
 
     pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
         let pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
-        let proc = Self::new_unregistered(init_table, name, credentials, pool).expect("cannot create kernel process address space");
+        let group = TaskGroup::new();
+        let proc = Self::new_unregistered(init_table, name, credentials, pool, group.clone()).expect("cannot create kernel process address space");
+        group.admit(&proc).expect("a new group was just opened");
         register_process(&proc);
         proc
     }
@@ -341,9 +351,48 @@ impl ProcessControlBlock {
             }
         }
 
+        if signal.ignored_by_default() {
+            return;
+        }
+
         Self::begin_termination_locked(&mut lifecycle, ProcTermination::signal(signal, sender_pid));
         drop(lifecycle);
         self.cancel_threads_for_termination();
+    }
+
+    pub fn send_signal(&self, signal: ProcSignal, sender_pid: usize) {
+        match signal {
+            ProcSignal::Kill => {
+                self.request_terminate(ProcTermination::signal(signal, sender_pid));
+            },
+            _ => self.deliver_signal(signal, sender_pid),
+        }
+    }
+
+    pub(super) fn claim_initial_notifications(&self, caught: ProcSignalSet) -> HandleID {
+        if caught.is_empty() { return HandleID::NONE };
+        let receiver = Arc::new(NotificationReceiver::new(caught));
+        let owner_handle = self.handles.write().insert(receiver.clone(), AccessRights::READ);
+        self.lifecycle.lock().notification_claim = Some(NotificationClaim { owner_handle, receiver });
+        owner_handle
+    }
+
+    pub(super) fn join_group(self: &Arc<Self>, group: Arc<TaskGroup>, rights: AccessRights) -> Result<(), InvocationError> {
+        let mut handles = self.handles.write();
+        let mut lifecycle = self.lifecycle.lock();
+        if lifecycle.phase != ProcLifecycle::Running {
+            return Err(InvocationError::InvalidArgument);
+        }
+        if Arc::ptr_eq(&lifecycle.task_group, &group) { return Ok(()) };
+
+        group.admit(self)?;
+        let old = core::mem::replace(&mut lifecycle.task_group, group.clone());
+        handles.insert_entry_at(TASK_GROUP_SLOT, HandleEntry::direct(group, rights));
+        drop(lifecycle);
+        drop(handles);
+
+        wake_all(old.leave(self.proc_id));
+        Ok(())
     }
 
     pub fn close_handle(&self, id: HandleID) -> Result<(), InvocationError> {
@@ -389,9 +438,12 @@ impl ProcessControlBlock {
         lc.phase = ProcLifecycle::Terminated(termination);
 
         let notification_wakers = lc.notification_claim.take().map(|claim| claim.receiver.release()).unwrap_or_default();
+        let task_group = lc.task_group.clone();
+        let spawner = core::mem::take(&mut lc.spawner);
 
         drop(lc);
         wake_all(notification_wakers);
+        wake_all(task_group.leave(self.proc_id));
 
         unregister_process(self.proc_id);
 
@@ -404,6 +456,9 @@ impl ProcessControlBlock {
 
         let wakers = self.completion_waiters.lock().take_wakers();
         wake_all(wakers);
+        if let Some(spawner) = spawner.upgrade() {
+            spawner.send_signal(ProcSignal::ChildExited, self.proc_id);
+        }
         if INIT_PID.get() == Some(&self.proc_id) {
             panic!("init (pid {}) terminated: {:?}", self.proc_id, termination);
         }
@@ -523,13 +578,14 @@ impl ProcessControlBlock {
             source: optional(source, AccessRights::READ)?,
             sink: optional(sink, AccessRights::WRITE)?,
             report: optional(report, AccessRights::WRITE)?,
+            group: handles.get(&TASK_GROUP_SLOT).map(copy_entry).transpose()?,
         })
     }
 
     async fn build_image(
         &self, ctx: InvokeContext<'_>, bufs: &StartupBuffers, handles: ExecHandles, caught: ProcSignalSet,
     ) -> Result<NewImage, InvocationError> {
-        let ExecHandles { executable, interpreter, root, this, pool, cwd, source, sink, report } = handles;
+        let ExecHandles { executable, interpreter, root, this, pool, cwd, source, sink, report, group } = handles;
 
         let slot = RwLock::new(Some(VirtMemManager::try_new(&ALLOCATOR).map_err(|_| InvocationError::OutOfMemory)?));
         let load = load_elf(&executable, interpreter, &slot, ctx).await?;
@@ -552,6 +608,13 @@ impl ProcessControlBlock {
         if let Some(report) = report {
             table.insert_at(HandleID(6), report, AccessRights::WRITE);
         }
+        let task_group_handle = match group {
+            Some(group) => {
+                table.insert_entry_at(TASK_GROUP_SLOT, group);
+                TASK_GROUP_SLOT
+            },
+            None => HandleID::NONE,
+        };
 
         let grants = resolve_grants(&self.handles.read(), &mut table, &bufs.grants, true)?;
 
@@ -595,6 +658,7 @@ impl ProcessControlBlock {
             startup_ptr: null(),
             startup_len: bufs.startup.len(),
             notifications_handle,
+            task_group_handle,
         };
 
         let (pkg_vaddr, stack_top) = ProcessEnvironment::inject(
@@ -628,13 +692,17 @@ impl ProcessControlBlock {
     }
 
     fn commit_exec(&self, mut claim: ExecClaim<'_>, image: NewImage) -> Result<UserEntry, InvocationError> {
-        let NewImage { vmm, root, table, claim: new_claim, name, entry } = image;
+        let NewImage { vmm, root, mut table, claim: new_claim, name, entry } = image;
 
         let mut handles = self.handles.write();
         let mut lifecycle = self.lifecycle.lock();
 
         if lifecycle.phase != ProcLifecycle::Running {
             return Err(InvocationError::Terminating);
+        }
+
+        if let Some(current) = handles.get(&TASK_GROUP_SLOT) {
+            table.insert_entry_at(TASK_GROUP_SLOT, copy_entry(current)?);
         }
 
         let old_claim = core::mem::replace(&mut lifecycle.notification_claim, new_claim);

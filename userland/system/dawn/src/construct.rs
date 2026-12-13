@@ -7,7 +7,7 @@ use vespertine_abi::{
     CapabilityID,
     HandleID,
     Invocation,
-    ProcManOp,
+    ProcManOp, ProcSignalSet,
 };
 use vstd::Process;
 use vstd::exec::{
@@ -37,9 +37,9 @@ pub struct ChildSpec {
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
     pub suspended: bool,
+    pub task_group: Option<Owned>,
 }
 
-/// a handle with exactly the rights it was accepted or opened with
 #[derive(Debug)]
 pub struct Granted {
     pub handle: Owned,
@@ -49,9 +49,7 @@ pub struct Granted {
 
 #[derive(Debug)]
 pub enum View {
-    /// a synthetic namespace from bindings, with the cwd at a path inside it
     Build { bindings: Vec<Binding>, cwd: AbsPath, cwd_below: AccessRights },
-    /// the caller's namespace and cwd, already attenuated
     Inherit { root: Granted, cwd: Granted },
 }
 
@@ -69,16 +67,9 @@ pub struct Binding {
 
 #[derive(Debug)]
 pub enum BindingSource {
-    /// an exported tree grant
-    /// `here` limits operations on the bound directory
-    /// `below` limits authority derivable beneath it
     Tree { grant: Owned, here: AccessRights, below: AccessRights },
-    /// a single object, bound with exactly `rights`
     Object { handle: Owned, rights: AccessRights },
-    /// one name in a granted directory, resolved on use, which the child may create
-    /// `rights` limits whatever ends up there
     CreateSlot { grant: Owned, rights: AccessRights },
-    /// an empty directory: the path exists in the child's view, nothing is granted
     Directory,
 }
 
@@ -181,6 +172,8 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
         startup_ptr: 0,
         startup_len: 0,
+        task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
+        caught: ProcSignalSet::EMPTY,
     };
 
     let handle = sys_invoke(manager, &Invocation::ProcessManager(op)).map_err(|error| context(Error::from(error)))?;

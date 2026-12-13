@@ -24,8 +24,9 @@ use vstd::launcher::{
     designate,
     grant,
 };
-use vstd::portal::accept_handle;
+use vstd::portal::{accept_handle, offer_handle};
 use vstd::socket::Socket;
+use vstd::task_group::TaskGroup;
 use vstd::{
     Error,
     ErrorKind,
@@ -55,7 +56,7 @@ use crate::terminal::{
     terminal_println,
 };
 
-fn open_job_input() -> Result<(Socket, Socket), Error> {
+fn open_job_input(group: &TaskGroup) -> Result<(Socket, Socket), Error> {
     let connector = env::capability(CAP_TERM_CONNECT).ok_or_else(|| Error::access_denied("terminal connector missing".into()))?;
 
     let id = vstd::portal::connect(connector.id, CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
@@ -65,6 +66,9 @@ fn open_job_input() -> Result<(Socket, Socket), Error> {
     session.read_exact(&mut bytes)?;
     let offer = u64::from_le_bytes(bytes) as usize;
     let reader = accept_handle(session.handle(), offer, AccessRights::READ)?;
+
+    let group_offer = offer_handle(session.handle(), group.handle(), AccessRights::WRITE)?;
+    session.write_all(&(group_offer as u64).to_le_bytes())?;
 
     Ok((Socket::from_handle(reader), session))
 }
@@ -110,47 +114,17 @@ fn collect_stages(node: BaseNode, stages: &mut Vec<Stage>) -> Result<(), Error> 
     }
 }
 
-fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket) -> ShellResult {
-    let mut reports = Vec::new();
-    let result = run_stages(stages, context, input, &mut reports);
-    for report in reports {
-        let _ = report.join();
-    }
-    result
-}
-
-fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, reports: &mut Vec<JoinHandle>) -> ShellResult {
-    let mut children = Vec::new();
-    let final_input = match spawn_stages(stages, context, &mut children, reports, input) {
-        Ok(socket) => socket,
-        Err(result) => {
-            stop_children(&children);
-            return result;
-        },
-    };
-
-    let targets = children.iter().map(|(_, process)| Arc::clone(process)).collect();
-
-    if let Err(e) = context.foreground.begin(targets) {
-        drop(final_input);
-        stop_children(&children);
-        return ShellResult::FailedToLaunch("pipeline".into(), e);
-    }
-
-    let result = run_foreground(children, final_input);
-    if let Err(e) = context.foreground.finish() {
-        terminal_println!("dusk: cannot restore terminal: {e}");
-    }
-    result
-}
-
 fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
-    let (input, session) = match open_job_input() {
+    let group = match TaskGroup::create() {
+        Ok(group) => group,
+        Err(e) => return pipeline_launch_error(e),
+    };
+    let (input, session) = match open_job_input(&group) {
         Ok(pair) => pair,
         Err(e) => return pipeline_launch_error(e),
     };
 
-    let result = run_with_input(stages, context, input);
+    let result = run_with_input(stages, context, input, &group);
 
     if let Err(e) = release_job_input(session) {
         terminal_println!("dusk: cannot return keyboard to prompt: {e}");
@@ -159,9 +133,44 @@ fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
     result
 }
 
+fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup) -> ShellResult {
+    let mut reports = Vec::new();
+    let result = run_stages(stages, context, input, group, &mut reports);
+    for report in reports {
+        let _ = report.join();
+    }
+    result
+}
+
+fn run_stages(
+    stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>,
+) -> ShellResult {
+    let mut children = Vec::new();
+    let final_input = match spawn_stages(stages, context, group, &mut children, reports, input) {
+        Ok(socket) => socket,
+        Err(result) => {
+            stop_children(&children, group);
+            return result;
+        },
+    };
+
+    if let Err(e) = context.foreground.begin() {
+        drop(final_input);
+        stop_children(&children, group);
+        return ShellResult::FailedToLaunch("pipeline".into(), e);
+    }
+
+    let result = run_foreground(children, final_input, group);
+    if let Err(e) = context.foreground.finish() {
+        terminal_println!("dusk: cannot restore terminal: {e}");
+    }
+    result
+}
+
 fn spawn_stages(
     stages: Vec<Stage>,
     context: &ShellContext,
+    group: &TaskGroup,
     children: &mut Vec<Child>,
     reports: &mut Vec<JoinHandle>,
     mut input: Socket,
@@ -185,7 +194,7 @@ fn spawn_stages(
         let stdio = Stdio { source: input.handle(), sink: child_output.handle(), report: child_report.handle() };
         let designated = designations(&name, &args, &grants, context)?;
         let process = launcher
-            .launch_with_capabilities(program, &args, stdio, Place::root(), context.cwd_place(), &designated, &capabilities)
+            .launch_in_group(program, &args, stdio, Place::root(), context.cwd_place(), &designated, &capabilities, Some(group))
             .map_err(|e| if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.clone()) } else { launch_error(&name, e) })?;
 
         reports.push(watch_reports(label, report_input).map_err(|e| launch_error(&name, e))?);
@@ -219,11 +228,11 @@ fn watch_reports(name: String, source: Socket) -> Result<JoinHandle, Error> {
     .map_err(Error::from)
 }
 
-fn run_foreground(children: Vec<Child>, final_input: Socket) -> ShellResult {
+fn run_foreground(children: Vec<Child>, final_input: Socket, group: &TaskGroup) -> ShellResult {
     for (name, process) in &children {
         if let Err(e) = process.resume() {
             drop(final_input);
-            stop_children(&children);
+            stop_children(&children, group);
             return launch_error(&name, e);
         }
     }
@@ -232,7 +241,7 @@ fn run_foreground(children: Vec<Child>, final_input: Socket) -> ShellResult {
 
     // drain while the processes run. waiting first can deadlock
     if let Err(e) = render(final_input, &TerminalWriter) {
-        stop_children(&children);
+        stop_children(&children, group);
         return ShellResult::from_render_error(producer, e);
     }
 
@@ -241,7 +250,7 @@ fn run_foreground(children: Vec<Child>, final_input: Socket) -> ShellResult {
         match process.wait() {
             Ok(info) => result = ShellResult::Launched(info),
             Err(e) => {
-                stop_children(&children);
+                stop_children(&children, group);
                 return ShellResult::FailedToWait(name.clone(), e);
             },
         }
@@ -249,9 +258,11 @@ fn run_foreground(children: Vec<Child>, final_input: Socket) -> ShellResult {
     result
 }
 
-fn stop_children(children: &[Child]) {
-    for (_, process) in children {
-        let _ = process.send_kill();
+fn stop_children(children: &[Child], group: &TaskGroup) {
+    if group.kill().is_err() {
+        for (_, process) in children {
+            let _ = process.send_kill();
+        }
     }
     for (_, process) in children {
         let _ = process.wait();

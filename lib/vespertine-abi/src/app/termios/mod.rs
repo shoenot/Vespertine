@@ -20,6 +20,7 @@ impl Termios {
     pub const fn new() -> Self {
         let mut cc = [0u8; 32];
         cc[VINTR] = 0x03;
+        cc[VQUIT] = 0x1c;
         cc[VEOF] = 0x04;
         Self {
             c_iflag: ICRNL | IXON,

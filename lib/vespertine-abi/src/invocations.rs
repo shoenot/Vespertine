@@ -21,6 +21,7 @@ pub enum Invocation {
     IoQueue(IoQueueOp),
     SetEvent { signals: crate::Signal },
     Volume(VolumeOp),
+    TaskGroup(TaskGroupOp),
 }
 
 impl Invocation {
@@ -102,6 +103,9 @@ impl Invocation {
             Invocation::SetEvent { .. } => AccessRights::MUTATE,
             Invocation::Volume(VolumeOp::GetDiskUsage { .. }) => AccessRights::READ,
             Invocation::Volume(VolumeOp::Mount { .. } | VolumeOp::ExportSubtree { .. }) => AccessRights::CREATE,
+            Invocation::TaskGroup(TaskGroupOp::Signal { .. } | TaskGroupOp::Terminate { .. }) => AccessRights::WRITE,
+            Invocation::TaskGroup(TaskGroupOp::Assign { .. }) => AccessRights::MUTATE,
+            Invocation::TaskGroup(TaskGroupOp::GetInfo { .. }) => AccessRights::READ,
         }
     }
 }

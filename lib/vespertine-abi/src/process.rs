@@ -36,6 +36,17 @@ pub struct ProcessInitPackage {
     pub startup_ptr: *const u8,
     pub startup_len: usize,
     pub notifications_handle: HandleID,
+    pub task_group_handle: HandleID,
+}
+
+pub const TASK_GROUP_SLOT: HandleID = HandleID(7);
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TaskGroupInfo {
+    pub id: usize,
+    pub leader: usize, // first member's pid
+    pub members: usize,
 }
 
 impl ProcessInitPackage {
@@ -166,25 +177,53 @@ pub enum ProcSignal {
     Interrupt = 2,
     // shut down request
     Terminate = 3,
+    // the terminal went away
+    Hangup = 4,
+    // quit from the terminal
+    Quit = 5,
+    // a child process ended
+    ChildExited = 6,
+    // the terminal size changed
+    WindowChanged = 7,
 }
 
 impl ProcSignal {
+    pub const KINDS: [Self; 7] = [
+        Self::Kill, 
+        Self::Interrupt, 
+        Self::Terminate, 
+        Self::Hangup, 
+        Self::Quit, 
+        Self::ChildExited, 
+        Self::WindowChanged,
+    ];
+
     pub const fn from_raw(code: u32) -> Option<Self> {
         match code {
             1 => Some(Self::Kill),
             2 => Some(Self::Interrupt),
             3 => Some(Self::Terminate),
+            4 => Some(Self::Hangup),
+            5 => Some(Self::Quit),
+            6 => Some(Self::ChildExited),
+            7 => Some(Self::WindowChanged),
             _ => None,
         }
     }
 
     pub const fn bit(self) -> u64 { 1 << self as u32 }
 
+    pub const fn ignored_by_default(self) -> bool { matches!(self, Self::ChildExited | Self::WindowChanged) }
+
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Kill => "Kill",
             Self::Interrupt => "Interrupt",
             Self::Terminate => "Terminate",
+            Self::Hangup => "Hangup",
+            Self::Quit => "Quit",
+            Self::ChildExited => "ChildExited",
+            Self::WindowChanged => "WindowChanged",
         }
     }
 }
@@ -195,7 +234,16 @@ pub struct ProcSignalSet(u64);
 
 impl ProcSignalSet {
     pub const EMPTY: Self = Self(0);
-    pub const ALL: Self = Self(ProcSignal::Kill.bit() | ProcSignal::Interrupt.bit() | ProcSignal::Terminate.bit());
+
+    pub const ALL: Self = {
+        let mut bits = 0;
+        let mut index = 0;
+        while index < ProcSignal::KINDS.len() {
+            bits |= ProcSignal::KINDS[index].bit();
+            index += 1;
+        }
+        Self(bits)
+    };
 
     pub const fn from_bits_truncate(bits: u64) -> Self { Self(bits & Self::ALL.0) }
 
@@ -214,6 +262,6 @@ impl ProcSignalSet {
     pub const fn is_empty(self) -> bool { self.0 == 0 }
 
     pub fn iter(self) -> impl Iterator<Item = ProcSignal> {
-        [ProcSignal::Kill, ProcSignal::Interrupt, ProcSignal::Terminate].into_iter().filter(move |signal| self.contains(*signal))
+        ProcSignal::KINDS.into_iter().filter(move |signal| self.contains(*signal))
     }
 }

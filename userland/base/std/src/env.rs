@@ -64,6 +64,8 @@ pub fn cwd_rights() -> AccessRights { pkg().cwd_rights }
 
 pub fn cwd_descendant_rights() -> AccessRights { pkg().cwd_descendant_rights }
 
+pub fn task_group() -> HandleID { pkg().task_group_handle }
+
 pub fn capability(capability: CapabilityID) -> Option<CapabilityGrant> {
     capabilities().iter().copied().find(|g| g.capability == capability)
 }

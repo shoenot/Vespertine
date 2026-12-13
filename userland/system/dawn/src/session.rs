@@ -176,7 +176,12 @@ fn execute(launcher: &Launcher, socket: &Socket, request: ExecuteRequest, log: &
         }
     }
 
-    let inputs = Inputs { source: Some(source), sink: Some(sink), report, root, cwd, offered, args: request.arguments, designated };
+    let task_group = request
+        .task_group_offer
+        .map(|offer| accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE).map(Owned::new))
+        .transpose()?;
+
+    let inputs = Inputs { source: Some(source), sink: Some(sink), report, root, cwd, offered, args: request.arguments, designated, task_group };
     construct(launcher.caps.procman, launcher.realize(prepared, inputs)?)
 }
 

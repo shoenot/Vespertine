@@ -51,6 +51,7 @@ impl<T> Mutex<T> {
                 return MutexGuard { mutex: self };
             }
 
+            let int_state = interrupts_enabled();
             disable_interrupts();
 
             let sched = &mut current_core_mut().scheduler;
@@ -73,7 +74,7 @@ impl<T> Mutex<T> {
             sched.schedule(crate::sched::scheduler::ScheduleReason::Blocked);
 
             // continues here when unlocked
-            enable_interrupts();
+            if int_state { enable_interrupts() };
         }
     }
 

@@ -76,6 +76,7 @@ pub(crate) fn build_mlibc(root: &Path) -> Result<(), String> {
                 "--libdir=Libraries",
                 "-Dlibgcc_dependency=false",
                 "-Ddefault_library=shared",
+                "-Ddefault_library_paths=/System/Libraries",
             ]);
         meson.arg(&sysroot_option);
         run_cmd(meson, "configuring mlibc")?;

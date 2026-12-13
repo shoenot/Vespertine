@@ -18,6 +18,7 @@ use crate::object::ipc::pipeline::PacketPipeEnd;
 use crate::object::ipc::portal::Portal;
 use crate::object::ipc::socket::SocketEndpoint;
 use crate::process::current_process;
+use crate::process::task_group::TaskGroup;
 use crate::random;
 use crate::time::{
     get_realtime,
@@ -75,6 +76,9 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
             let len = len.min(random::MAX_REQUEST);
             random::fill_user(ctx, buffer_ptr, len)?;
             Ok(len)
+        },
+        LocalOp::CreateTaskGroup => {
+            Ok(process.handles.write().insert(TaskGroup::new(), R::READ | R::WRITE | R::MUTATE).0)
         },
     }
 }

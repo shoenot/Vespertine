@@ -36,6 +36,7 @@ use crate::time::{
     ns_to_ticks,
     sleep,
 };
+use crate::process::task_group::TaskGroup;
 
 const NO_TARGET: usize = usize::MAX;
 const DEFERRED: u8 = 1;
@@ -165,6 +166,7 @@ fn make_suspended_child(name: &str, entry: extern "C" fn(usize) -> !) -> Process
         name.into(),
         Credentials::system(),
         Arc::new(crate::object::mempool::MemPool::new(None, None)),
+        TaskGroup::new(),
     )
     .expect("cannot create suspended test process");
 
@@ -374,6 +376,7 @@ fn test_smp_address_space_reap() {
             "smp-address-space-reap".into(),
             Credentials::system(),
             Arc::new(MemPool::new(None, None)),
+            TaskGroup::new(),
         )
         .expect("create SMP test process");
 

@@ -4,6 +4,7 @@ use vespertine_abi::{
     FileOp,
     HandleID,
     Invocation,
+    ProcSignalSet,
 };
 
 use crate::klogln;
@@ -286,6 +287,8 @@ async fn test_failed_spawn_releases_child() {
         interpreter: HandleID::NONE,
         startup_ptr: 0,
         startup_len: 0,
+        task_group: HandleID::NONE,
+        caught: ProcSignalSet::EMPTY,
     };
 
     assert_eq!(

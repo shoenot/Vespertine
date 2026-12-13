@@ -39,6 +39,7 @@ use crate::time::{
     ns_to_ticks,
     sleep,
 };
+use crate::process::task_group::TaskGroup;
 
 static COMPLETE: AtomicBool = AtomicBool::new(false);
 
@@ -91,6 +92,7 @@ pub(super) fn run() {
         "futex-diagnostics".into(),
         Credentials::system(),
         alloc::sync::Arc::new(crate::object::mempool::MemPool::new(None, None)),
+        TaskGroup::new(),
     )
     .expect("create futex test process");
     let addr = process

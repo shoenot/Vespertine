@@ -2,28 +2,7 @@ use alloc::format;
 
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    NAMESPACE_BINDING_DIRECTORY,
-    NAMESPACE_BINDING_HEADER_LEN,
-    NAMESPACE_BINDING_OBJECT,
-    NAMESPACE_BINDING_SLOT,
-    NAMESPACE_BINDING_TREE,
-    NAMESPACE_BINDINGS_MAX_BYTES,
-    PROC_NAME_LEN_MAX,
-    ProcInfo,
-    ProcManOp,
-    ProcOp,
-    ProcSignal,
-    ProcState,
-    ProcTermReason,
-    Signal,
-    SpawnCredentials,
-    UserID,
-    WaitOp,
+    AccessRights, CapabilityGrant, CapabilityID, HandleID, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, Signal, SpawnCredentials, UserID, WaitOp
 };
 use vpacket::packet::record::{
     Field,
@@ -170,6 +149,7 @@ pub struct Exec {
     start_suspended: bool,
     pool: HandleID,
     interpreter: HandleID,
+    task_group: HandleID,
 }
 
 // --------------------------------------------------------//
@@ -308,6 +288,16 @@ impl Exec {
         self
     }
 
+    pub fn task_group(mut self, handle: HandleID) -> Self {
+        self.task_group = handle;
+        self
+    }
+
+    pub fn new_task_group(mut self) -> Self {
+        self.task_group = HandleID::NONE;
+        self
+    }
+
     pub fn build(exec_handle: HandleID, owns_exec_handle: bool, argv0: String) -> Self {
         Self {
             exec_handle,
@@ -330,6 +320,7 @@ impl Exec {
             start_suspended: false,
             pool: env::memory_pool(),
             interpreter: HandleID::NONE,
+            task_group: env::task_group(),
         }
     }
 
@@ -369,6 +360,8 @@ impl Exec {
             interpreter: self.interpreter,
             startup_ptr: 0,
             startup_len: 0,
+            task_group: self.task_group,
+            caught: ProcSignalSet::EMPTY,
         };
 
         let id = sys_invoke(manager, &Invocation::ProcessManager(op))

@@ -1,33 +1,8 @@
 use crate::{
-    AccessRights,
-    CapabilityID,
-    DirectoryOp,
-    FileOp,
-    HandleID,
-    InfoOp,
-    Invocation,
-    IoQueueOp,
-    LocalOp,
-    MemManOp,
-    MemPoolOp,
-    NotificationOp,
-    ObjectType,
-    PortalOp,
-    ProcManOp,
-    ProcOp,
-    ProcSignalSet,
-    Signal,
-    SocketOp,
-    SpawnCredentials,
-    SysError,
-    ThreadOp,
-    UserID,
-    VmoOp,
-    VolumeOp,
-    WaitOp,
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
 };
 
-pub const INVOCATION_WIRE_LEN: usize = 192;
+pub const INVOCATION_WIRE_LEN: usize = 208;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -88,6 +63,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         14 => Invocation::IoQueue(single_variant(op, |b| Ok(IoQueueOp::Pop { completion_ptr: word(b, 0)? }))?),
         15 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
         16 => Invocation::Volume(decode_volume(op)?),
+        17 => Invocation::TaskGroup(decode_task_group(op)?),
         _ => return Err(BAD),
     })
 }
@@ -103,6 +79,7 @@ fn decode_local(op: &[u8]) -> Result<LocalOp, SysError> {
         5 => LocalOp::GetRealTime { s_ptr: word(b, 0)?, ns_ptr: word(b, 8)? },
         6 => LocalOp::Sleep { ns: word(b, 0)? },
         7 => LocalOp::GetRandom { buffer_ptr: word(b, 0)?, len: word(b, 8)? },
+        8 => LocalOp::CreateTaskGroup,
         _ => return Err(BAD),
     })
 }
@@ -156,6 +133,8 @@ fn decode_spawn(body: &[u8], has_descendant_rights: bool) -> Result<ProcManOp, S
         interpreter: HandleID(word(body, 152)?),
         startup_ptr: word(body, 160)?,
         startup_len: word(body, 168)?,
+        task_group: HandleID(word(body, 176)?),
+        caught: ProcSignalSet::from_bits_truncate(word(body, 184)? as u64),
     })
 }
 
@@ -424,5 +403,17 @@ fn decode_execute(op: &[u8]) -> Result<ProcOp, SysError> {
 
         startup_ptr: word(body, 120)?,
         startup_len: word(body, 128)?,
+    })
+}
+
+
+fn decode_task_group(op: &[u8]) -> Result<TaskGroupOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => TaskGroupOp::Signal { code: u32_at(b, 0)? },
+        1 => TaskGroupOp::Terminate { reason: u32_at(b, 0)? },
+        2 => TaskGroupOp::Assign { process: handle(b, 0)? },
+        3 => TaskGroupOp::GetInfo { info_ptr: word(b, 0)? },
+        _ => return Err(BAD),
     })
 }

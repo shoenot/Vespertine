@@ -120,6 +120,7 @@ pub enum InvocationError {
     TypeMismatch,
     StalePrecondition,
     TextBusy,
+    NotExecutable,
 }
 
 impl fmt::Display for InvocationError {
@@ -151,6 +152,7 @@ impl fmt::Display for InvocationError {
             Self::TypeMismatch => write!(f, "INVOCATION ERROR: Type mismatch."),
             Self::StalePrecondition => write!(f, "INVOCATION ERROR: Filesystem mutation precondition changed."),
             Self::TextBusy => write!(f, "INVOCATION ERROR: File is being executed."),
+            Self::NotExecutable => write!(f, "INVOCATION ERROR: File cannot be executed."),
         }
     }
 }

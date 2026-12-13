@@ -200,6 +200,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
         args: Vec::new(),
         env: Vec::new(),
         suspended: false,
+        task_group: None,
     })
 }
 

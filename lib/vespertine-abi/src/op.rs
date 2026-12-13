@@ -13,6 +13,7 @@ pub enum LocalOp {
     GetRealTime { s_ptr: usize, ns_ptr: usize },
     Sleep { ns: usize },
     GetRandom { buffer_ptr: usize, len: usize },
+    CreateTaskGroup,
 }
 
 #[repr(C)]
@@ -346,6 +347,8 @@ pub enum ProcManOp {
 
         startup_ptr: usize, // added for mlibc signal purposes. kernel can use it for whatever else
         startup_len: usize, // when it comes to native apps.
+        task_group: HandleID,
+        caught: ProcSignalSet,
     } = 4,
     List {
         request_id: u32,
@@ -428,4 +431,13 @@ pub enum VolumeOp {
     Mount { ceiling: AccessRights },
     ExportSubtree { namespace: HandleID, path_ptr: usize, path_len: usize, ceiling: AccessRights },
     GetDiskUsage { buffer_ptr: usize },
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum TaskGroupOp {
+    Signal { code: u32 },
+    Terminate { reason: u32 },
+    Assign { process: HandleID },
+    GetInfo { info_ptr: usize },
 }

@@ -5,8 +5,10 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 use std::process::Command;
 
-const DISK_BYTES: u64 = 512 * 1024 * 1024;
+const DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SECTOR_BYTES: u64 = 512;
+const PART_START: u64 = 2048;
+const PART_SECTORS: u64 = DISK_BYTES / SECTOR_BYTES - PART_START - 33; // 33 sector backup gpt
 
 fn read_at(file: &mut File, offset: u64, buf: &mut [u8]) -> Result<(), String> {
     file.seek(SeekFrom::Start(offset))
@@ -128,9 +130,10 @@ fn pull_from_copy(disk_img: &Path, copy: &Path, dest: &Path) -> Result<(), Strin
     dd.arg(format!("if={}", disk_img.display()))
         .arg(format!("of={}", copy.display()))
         .args([
-            "bs=512",
-            &format!("skip={PART_START}"),
-            &format!("count={PART_SECTORS}"),
+            "bs=4M",
+            "iflag=skip_bytes,count_bytes",
+            &format!("skip={}", PART_START * SECTOR_BYTES),
+            &format!("count={}", PART_SECTORS * SECTOR_BYTES),
             "status=none",
         ]);
     run_cmd(dd, "copying the ext2 partition")?;
@@ -174,10 +177,6 @@ fn pull_from_copy(disk_img: &Path, copy: &Path, dest: &Path) -> Result<(), Strin
     println!("[INFO] restored {relinked} hard links");
     Ok(())
 }
-
-const PART_START: u64 = 2048;
-// a 512 MiB disk, less the partition's start and the 33-sector backup GPT
-const PART_SECTORS: u64 = 1_046_495;
 
 const DEV_USER_ROOT: &str = "Users/Dev";
 const DEV_ROOT_OWNER: &str = "1000:1000";
@@ -287,12 +286,9 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
     let partition_img = disk_img.with_extension("partition.img");
     ensure_disk_layout(disk_img)?;
 
-    let mut dd_zero = Command::new("dd");
-    dd_zero
-        .args(["if=/dev/zero", "bs=512"])
-        .arg(format!("count={}", PART_SECTORS))
-        .arg(format!("of={}", partition_img.display()));
-    run_cmd(dd_zero, "Zeroing partition image")?;
+    File::create(&partition_img)
+        .and_then(|f| f.set_len(PART_SECTORS * SECTOR_BYTES))
+        .map_err(|e| format!("creating {}: {e}", partition_img.display()))?;
 
     let account_root = stage.join(DEV_USER_ROOT);
     let mke2fs_script = r#"
@@ -318,9 +314,11 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
         .arg(format!("if={}", partition_img.display()))
         .arg(format!("of={}", disk_img.display()))
         .args([
-            "bs=512",
-            &format!("seek={}", PART_START),
-            &format!("count={}", PART_SECTORS),
+            "bs=4M",
+            "iflag=count_bytes",
+            "oflag=seek_bytes",
+            &format!("seek={}", PART_START * SECTOR_BYTES),
+            &format!("count={}", PART_SECTORS * SECTOR_BYTES),
             "conv=notrunc",
         ]);
     let result = run_cmd(dd_splice, "splicing partition into disk image");

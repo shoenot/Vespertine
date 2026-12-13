@@ -3,7 +3,6 @@ use core::fmt::{
     self,
     Write,
 };
-use core::mem::MaybeUninit;
 use core::{
     ptr,
     str,
@@ -22,9 +21,10 @@ use vespertine_abi::{
 };
 
 use super::serial::{
-    SerialWriter,
+    SerialTx,
     init_serial,
     log_to_serial,
+    with_serial,
 };
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
@@ -51,7 +51,6 @@ fn load_font() -> Psf<'static> {
 }
 
 pub static LOGGER: IrqTicketLock<Logger> = IrqTicketLock::new(Logger {
-    serial_writer: MaybeUninit::uninit(),
     screen_enabled: true,
     current_row: 0,
     current_col: 0,
@@ -61,7 +60,6 @@ pub static LOGGER: IrqTicketLock<Logger> = IrqTicketLock::new(Logger {
 
 #[derive(Debug)]
 pub struct Logger {
-    pub serial_writer: MaybeUninit<SerialWriter>,
     pub screen_enabled: bool,
     pub current_row: u32,
     pub current_col: u32,
@@ -73,7 +71,6 @@ impl Logger {
     pub fn init(&mut self) {
         init_serial();
         log_to_serial("\x1B[2J\x1B[H");
-        self.serial_writer.write(SerialWriter {});
 
         if let Some(fb) = hal::boot::framebuffer() {
             let total_pixels = (fb.pitch / 4) * fb.height;
@@ -89,8 +86,6 @@ impl Logger {
             self.current_col = 0;
         }
     }
-
-    pub fn write_serial_only(&mut self, s: &str) -> fmt::Result { unsafe { self.serial_writer.assume_init_mut().write_str(s) } }
 
     pub fn write_screen(&mut self, s: &str) {
         let Some(fb) = boot::framebuffer() else { return };
@@ -145,20 +140,6 @@ impl Logger {
                 putpixel(xpix, ypix, COLOR_BG, fb);
             }
         }
-    }
-}
-
-impl Write for Logger {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        // always write to serial
-        unsafe {
-            self.serial_writer.assume_init_mut().write_str(s)?;
-        }
-
-        if self.screen_enabled {
-            self.write_screen(s);
-        }
-        Ok(())
     }
 }
 
@@ -217,6 +198,39 @@ impl KernelObject for ScreenWriter {
     }
 }
 
+/////////////
+/// KLOG  ///
+/////////////
+
+struct Record<'a> {
+    logger: &'a mut Logger,
+    tx: &'a mut SerialTx,
+    screen: bool,
+}
+
+impl Write for Record<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.tx.write_bytes(s.as_bytes());
+        if self.screen && self.logger.screen_enabled {
+            self.logger.write_screen(s);
+        }
+        Ok(())
+    }
+}
+
+fn write_record(args: fmt::Arguments, screen: bool) {
+    let mut logger = LOGGER.lock();
+    with_serial(|tx| {
+        let _ = Record { logger: &mut logger, tx, screen }.write_fmt(args);
+    });
+}
+
+#[doc(hidden)]
+pub fn _klog(args: fmt::Arguments) { write_record(args, true) }
+
+#[doc(hidden)]
+pub fn _klog_serial(args: fmt::Arguments) { write_record(args, false) }
+
 #[macro_export]
 macro_rules! klog {
     ($($arg:tt)*) => {
@@ -244,9 +258,6 @@ macro_rules! klogln {
     };
 }
 
-#[doc(hidden)]
-pub fn _klog(args: fmt::Arguments) { LOGGER.lock().write_fmt(args).unwrap(); }
-
 #[macro_export]
 macro_rules! klog_serial {
     ($($arg:tt)*) => ($crate::drivers::logger::_klog_serial(format_args!($($arg)*)));
@@ -256,16 +267,4 @@ macro_rules! klog_serial {
 macro_rules! klogln_serial {
     () => ($crate::klog_serial!("\n"));
     ($($arg:tt)*) => ($crate::klog_serial!("{}\n", format_args!($($arg)*)));
-}
-
-#[doc(hidden)]
-pub fn _klog_serial(args: fmt::Arguments) {
-    struct SerialOnlyFormatter<'a>(&'a mut Logger);
-    impl<'a> core::fmt::Write for SerialOnlyFormatter<'a> {
-        fn write_str(&mut self, s: &str) -> core::fmt::Result { self.0.write_serial_only(s) }
-    }
-
-    let mut logger = LOGGER.lock();
-    let mut formatter = SerialOnlyFormatter(&mut *logger);
-    core::fmt::write(&mut formatter, args).unwrap();
 }

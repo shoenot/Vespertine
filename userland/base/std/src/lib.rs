@@ -31,3 +31,4 @@ pub mod typed;
 pub mod volume;
 pub mod vreg;
 pub mod builtin;
+pub mod task_group;

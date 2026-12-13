@@ -53,6 +53,7 @@ impl From<InvocationError> for SysError {
             InvocationError::CrossDeviceLink => SysError::CrossDeviceLink,
             InvocationError::TypeMismatch => SysError::TypeMismatch,
             InvocationError::TextBusy => SysError::TextBusy,
+            InvocationError::NotExecutable => SysError::NotExecutable,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }

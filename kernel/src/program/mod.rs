@@ -17,16 +17,7 @@ use vespertine_abi::{
 use crate::klogln;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmm::{
-    CachePolicy,
-    MapBehavior,
-    USER_INTERPRETER_BASE,
-    USER_NULL_GUARD_END,
-    USER_SPACE_LIMIT,
-    VirtMemManager,
-    VmOptions,
-    VmPermissions,
-    VmaBacking,
-    VmaChargeKind,
+    CachePolicy, MapBehavior, USER_IMAGE_BASE, USER_INTERPRETER_BASE, USER_NULL_GUARD_END, USER_SPACE_LIMIT, VirtMemManager, VmOptions, VmPermissions, VmaBacking, VmaChargeKind
 };
 use crate::memory::vmo::{
     AnonymousVmo,
@@ -91,8 +82,8 @@ impl From<LoaderError> for InvocationError {
         match value {
             LoaderError::OutOfMemory => InvocationError::OutOfMemory,
             LoaderError::Terminating => InvocationError::Terminating,
-            LoaderError::MissingInterpreter | LoaderError::InvalidInterpreter => InvocationError::InvalidArgument,
-            _ => InvocationError::InvalidHandle,
+            LoaderError::FileReadError => InvocationError::Io,
+            _ => InvocationError::NotExecutable,
         }
     }
 }
@@ -148,7 +139,7 @@ async fn map_elf_segments(
 
     for ph in ph_iter {
         if ph.p_type == PT_PHDR {
-            phdr_addr = ph.p_vaddr as usize;
+            phdr_addr = load_base.checked_add(ph.p_vaddr as usize).ok_or(LoaderError::InvalidBuffer)?;
         }
         if ph.p_type != P_Type::PT_LOAD as u32 {
             continue;
@@ -237,7 +228,10 @@ async fn map_elf_segments(
         let ph_iter = header.prog_headers(file_bytes).ok_or(LoaderError::InvalidBuffer)?;
         for ph in ph_iter {
             if ph.p_type == P_Type::PT_LOAD as u32 && ph.p_offset == 0 {
-                phdr_addr = (ph.p_vaddr as usize).checked_add(header.e_phoff as usize).ok_or(LoaderError::InvalidBuffer)?;
+                phdr_addr = load_base
+                    .checked_add(ph.p_vaddr as usize)
+                    .and_then(|a| a.checked_add(header.e_phoff as usize))
+                    .ok_or(LoaderError::InvalidBuffer)?;
                 break;
             }
         }
@@ -249,12 +243,23 @@ async fn map_elf_segments(
 pub async fn load_elf(
     file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
 ) -> Result<ElfLoadResult, LoaderError> {
+    let result = load_elf_inner(file_obj, interpreter, vmm, ctx).await;
+    if let Err(error) = &result && !matches!(error, LoaderError::Terminating) {
+        klogln!(Warn, "loader", "{}", error);
+    }
+    result
+}
+
+pub async fn load_elf_inner(
+    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
+) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
     let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?.any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
 
-    let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, vmm, 0).await?;
+    let exec_base = if header.e_type == 3 { USER_IMAGE_BASE } else { 0 }; // ET_DYN: PIE
+    let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, vmm, exec_base).await?;
     let mut result = ElfLoadResult {
-        entry_point: header.e_entry as usize,
+        entry_point: exec_base + header.e_entry as usize,
         phdr_addr,
         phnum: header.e_phnum as usize,
         base_addr: 0,

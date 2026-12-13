@@ -21,8 +21,7 @@ use vespertine_abi::tag::{
     CAP_TERM_CONNECT,
 };
 use vespertine_abi::{
-    CapabilityGrant,
-    Signal,
+    CapabilityGrant, ProcSignal, Signal
 };
 use vrt::thread as rt_thread;
 use vstd::fb::Framebuffer;
@@ -42,11 +41,11 @@ use vstd::packet::{
     encode_reply,
 };
 use vstd::portal::{
-    create_portal,
-    offer_handle,
+    accept_handle, create_portal, offer_handle
 };
 use vstd::prelude::*;
 use vstd::proc::Waiter;
+use vstd::task_group::TaskGroup;
 use vstd::term::control::{
     CLEAR,
     GET_CURSOR,
@@ -240,12 +239,11 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                     });
 
                     if !check_flag(grid.termios.c_lflag, ICANON) {
-                        // raw mode: forward translated byte sequences directly without canonical editing
-                        if !translated.is_empty() {
+                        if let [byte] = translated[..] && let Some(signal) = isig_signal(&grid.termios, byte) {
+                            signal_job(job.as_ref(), signal, &log)?;
+                        } else if !translated.is_empty() {
                             grid.input.enqueue(&translated);
                         }
-                        // ISIG handling
-                        //  TODO:
                     } else {
                         // canonical mode: ignore multi-byte escape sequences
                         if translated.starts_with(b"\x1b") && translated.len() > 1 {
@@ -282,11 +280,9 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                                 }
 
                                 // ISIG handling
-                                if check_flag(lflag, ISIG) && processed_byte == grid.termios.c_cc[VINTR] {
+                                if let Some(signal) = isig_signal(&grid.termios, processed_byte) {
                                     grid.can_buffer.clear();
-                                    if let Err(e) = shell.send_interrupt() {
-                                        log.write_string(format!("Could not sent interrupt: {e}"))?;
-                                    }
+                                    signal_job(job.as_ref(), signal, &log)?;
                                     continue;
                                 }
 
@@ -414,11 +410,13 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
         if session_readable || session_closed {
             if let Some(previous) = job.take() {
-                // dusk writes one byte to release the keyboard and waits for an ack
-                // if dusk died, dropping the route also releases its keyboard pipe
                 grid.input = TerminalInput::default();
                 grid.can_buffer.clear();
                 drop(previous.writer);
+
+                if session_closed && let Some(group) = &previous.group {
+                    let _ = group.signal(ProcSignal::Hangup);
+                }
 
                 if session_readable && !session_closed {
                     let mut release = [0u8; 1];
@@ -440,29 +438,8 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
             }
         }
     }
+    signal_job(job.as_ref(), ProcSignal::Hangup, &log)?;
     Ok(())
-}
-
-struct JobInput {
-    session: Socket,
-    writer: Socket,
-}
-
-fn accept_job_input(accept: &Socket) -> Result<JobInput, Error> {
-    let mut record = [0u8; 8];
-    accept.read_exact(&mut record)?;
-
-    let session_id = u32::from_le_bytes(record[..4].try_into().unwrap());
-    let caller_id = u32::from_le_bytes(record[4..].try_into().unwrap());
-
-    let session = Socket::from_handle(HandleID(session_id as usize));
-    vsys::sys_close(HandleID(caller_id as usize))?;
-
-    let (reader, writer) = Socket::new_packet_pipe()?;
-    let offer = offer_handle(session.handle(), reader.handle(), AccessRights::READ)?;
-    session.write_all(&(offer as u64).to_le_bytes())?;
-
-    Ok(JobInput { session, writer })
 }
 
 impl TerminalGrid {
@@ -508,4 +485,65 @@ fn paint_output(grid: &mut TerminalGrid, parser: &mut vte::Parser, bytes: &[u8])
 
         parser.advance(grid, &[byte]);
     }
+}
+
+struct JobInput {
+    session: Socket,
+    writer: Socket,
+    group: Option<TaskGroup>,
+}
+
+fn accept_job_input(accept: &Socket) -> Result<JobInput, Error> {
+    let mut record = [0u8; 8];
+    accept.read_exact(&mut record)?;
+
+    let session_id = u32::from_le_bytes(record[..4].try_into().unwrap());
+    let caller_id = u32::from_le_bytes(record[4..].try_into().unwrap());
+
+    let session = Socket::from_handle(HandleID(session_id as usize));
+    vsys::sys_close(HandleID(caller_id as usize))?;
+
+    let (reader, writer) = Socket::new_packet_pipe()?;
+    let offer = offer_handle(session.handle(), reader.handle(), AccessRights::READ)?;
+    session.write_all(&(offer as u64).to_le_bytes())?;
+
+    let mut bytes = [0u8; 8];
+    session.read_exact(&mut bytes)?;
+    let group = match u64::from_le_bytes(bytes) as usize {
+        0 => None,
+        offer => Some(TaskGroup::from_handle(accept_handle(session.handle(), offer, AccessRights::WRITE)?)),
+    };
+
+    Ok(JobInput { session, writer, group })
+}
+
+fn interrupt_job(job: &Option<JobInput>, log: &SystemLog) -> Result<(), Error> {
+    if let Some(group) = job.as_ref().and_then(|job| job.group.as_ref())
+        && let Err(e) = group.interrupt()
+    {
+        log.write_string(format!("Could not send interrupt: {e}"))?;
+    }
+    Ok(())
+}
+
+fn isig_signal(termios: &Termios, byte: u8) -> Option<ProcSignal> {
+    if !check_flag(termios.c_lflag, ISIG) || byte == 0 {
+        return None;
+    }
+    if byte == termios.c_cc[VINTR] {
+        Some(ProcSignal::Interrupt)
+    } else if byte == termios.c_cc[VQUIT] {
+        Some(ProcSignal::Quit)
+    } else {
+        None
+    }
+}
+
+fn signal_job(job: Option<&JobInput>, signal: ProcSignal, log: &SystemLog) -> Result<(), Error> {
+    if let Some(group) = job.and_then(|job| job.group.as_ref())
+        && let Err(e) = group.signal(signal)
+    {
+        log.write_string(format!("Could not send {}: {e}", signal.name()))?;
+    }
+    Ok(())
 }

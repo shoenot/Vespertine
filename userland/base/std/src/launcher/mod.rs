@@ -12,7 +12,7 @@ use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
     CapabilityID,
-    HandleID,
+    HandleID, TaskGroupOp,
 };
 use vpacket::packet::record::{
     FieldType,
@@ -45,11 +45,12 @@ use crate::portal::{
     revoke_offer,
 };
 use crate::socket::Socket;
+use crate::task_group::TaskGroup;
 use crate::{
     Error,
     ErrorKind,
     Process,
-    env,
+    env, task_group,
 };
 
 const MAX_CAPABILITY_OFFERS: usize = 32;
@@ -107,6 +108,7 @@ pub struct ExecuteRequest {
     pub designated: Vec<DesignatedOffer>,
 
     pub capability_offers: Vec<CapabilityOffer>,
+    pub task_group_offer: Option<PortalOfferId>,
 }
 
 #[derive(Debug)]
@@ -144,7 +146,7 @@ pub const METADATA_RECORD: RecordDescriptor = RecordDescriptor {
 pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD + 1,
     name: "vespertine.launcher.Execute",
-    version: 6,
+    version: 7,
     fields: &[
         ("app_name", TEXT),
         ("arguments", FieldType::list(TEXT)),
@@ -165,6 +167,7 @@ pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
         ("designated_flags", FieldType::list(NUMBER)),
         ("capabilities", FieldType::list(NUMBER)),
         ("offers", FieldType::list(NUMBER)),
+        ("task_group_offer", NUMBER),
     ],
 };
 
@@ -209,7 +212,7 @@ impl ExecuteRequest {
         if self.designated.len() > MAX_DESIGNATED || self.designated.iter().any(|d| d.path.len() > MAX_DESIGNATED_PATH) {
             return Err(Error::invalid_argument("too many or too long designated paths".into()));
         }
-        if self.executable_offer == Some(0) || self.report_offer == Some(0) {
+        if self.executable_offer == Some(0) || self.report_offer == Some(0) || self.task_group_offer == Some(0) {
             return Err(Error::invalid_argument("invalid optional offer".into()));
         }
         for designated in &self.designated {
@@ -267,6 +270,7 @@ impl ExecuteRequest {
                 List(designated_flags),
                 List(ids),
                 List(offers),
+                Number(self.task_group_offer.unwrap_or(0) as u64),
             ],
         )?)
     }
@@ -293,6 +297,7 @@ impl ExecuteRequest {
             List(designated_flags),
             List(ids),
             List(offers),
+            Number(task_group),
         ] = fields.as_slice()
         else {
             return Err(Error::invalid_encoding("invalid execute fields".into()));
@@ -361,6 +366,7 @@ impl ExecuteRequest {
             cwd: PlaceOffer { offer: positive(*cwd_offer)?, rights: decode_rights(*cwd_rights)?, below: decode_rights(*cwd_below)? },
             designated,
             capability_offers,
+            task_group_offer: optional(*task_group)?,
         };
         request.validate()?;
         Ok(request)
@@ -410,6 +416,20 @@ impl Launcher {
         cwd: Place,
         designated: &[Designated],
         capabilities: &[CapabilityGrant],
+    ) -> Result<Process, Error> {
+        self.launch_in_group(program, arguments, stdio, root, cwd, designated, capabilities, None)
+    }
+
+    pub fn launch_in_group(
+        &mut self,
+        program: Program<'_>,
+        arguments: &[String],
+        stdio: Stdio,
+        root: Place,
+        cwd: Place,
+        designated: &[Designated],
+        capabilities: &[CapabilityGrant],
+        task_group: Option<&TaskGroup>,
     ) -> Result<Process, Error> {
         let mut pending_offers = Vec::new();
 
@@ -474,6 +494,15 @@ impl Launcher {
                 capability_offers.push(CapabilityOffer { capability: grant.capability, offer_id });
             }
 
+            let task_group_offer = match task_group {
+                Some(group) => {
+                    let offer = self.offer(group.handle(), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?;
+                    pending_offers.push(offer);
+                    Some(offer)
+                },
+                None => None,
+            };
+
             self.execute(ExecuteRequest {
                 app_name: program.name().into(),
                 arguments: arguments.to_vec(),
@@ -485,6 +514,7 @@ impl Launcher {
                 cwd: PlaceOffer { offer: cwd_offer, rights: cwd.rights, below: cwd.below },
                 designated: designated_offers,
                 capability_offers,
+                task_group_offer,
             })
         })();
 

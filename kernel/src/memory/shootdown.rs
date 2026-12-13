@@ -10,6 +10,7 @@ use crate::cpu::{
     current_core_id,
     current_core_mut,
 };
+use crate::interrupts::IrqGuard;
 
 pub struct TlbShootdownInfo {
     pub addr: AtomicUsize,
@@ -76,6 +77,8 @@ pub fn service_pending_shootdown() {
 }
 
 pub fn shootdown(addr: usize, size: usize) {
+    // lock must NEVER be held across a reschedule
+    let _irq = IrqGuard::new();
     let this_core_id = current_core_id();
     let _lock = SHOOTDOWN_LOCK.lock();
 

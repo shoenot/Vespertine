@@ -3,6 +3,7 @@ mod pcb;
 mod process;
 pub mod procman;
 pub mod thread_object;
+pub mod task_group;
 
 use alloc::sync::Arc;
 use core::sync::atomic::Ordering;

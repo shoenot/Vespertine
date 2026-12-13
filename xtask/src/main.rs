@@ -9,10 +9,13 @@ mod mlibc;
 mod native;
 mod packages;
 mod ports;
+mod runtimes;
 use boot::{build_iso, build_kernel, build_kernel_asm, run_qemu};
 use disk::{pull_partition, push_files, refresh_disk, reset_disk};
 
 use clap::{Parser, Subcommand};
+
+pub const TOOLCHAIN_DIR: &str = "projects/vespertine/toolchain";
 
 const TARGET_NAME: &str = "x86_64-unknown-none";
 #[derive(Parser)]
@@ -30,6 +33,8 @@ enum Commands {
     Ports { names: Vec<String> },
     /// bootstrap libvespertine and mlibc
     Mlibc,
+    /// libc++ 
+    Runtimes,
     /// refresh the kernel/dawn iso and the disk repository
     Update,
     /// replace ext2 with a freshly seeded base system
@@ -92,6 +97,7 @@ fn run() -> Result<(), String> {
         Commands::Build => build(&root),
         Commands::Ports { names } => ports::build_ports(&root, &names),
         Commands::Mlibc => mlibc::build_mlibc(&root),
+        Commands::Runtimes => runtimes::package_runtimes(&root),
         Commands::Update => {
             build(&root)?;
             build_iso(&root, &iso)?;

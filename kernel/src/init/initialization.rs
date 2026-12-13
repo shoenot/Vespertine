@@ -7,13 +7,7 @@ use vespertine_abi::tag::{
     *,
 };
 use vespertine_abi::{
-    AccessRights as R,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    SYSTEM_USER,
-    SpawnCredentials,
+    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials
 };
 use vespertine_common::once::KernelOnceCell;
 
@@ -131,6 +125,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             interpreter: HandleID::NONE,
             startup_ptr: 0,
             startup_len: 0,
+            task_group: HandleID::NONE,
+            caught: ProcSignalSet::EMPTY,
         };
 
         let dawn_handle = HandleID(

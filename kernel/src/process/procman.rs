@@ -30,7 +30,7 @@ use vespertine_abi::{
     SPAWN_ARGS_MAX,
     SPAWN_GRANTS_MAX,
     SpawnCredentials,
-    SysError,
+    SysError, TASK_GROUP_SLOT,
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -49,8 +49,10 @@ use vpacket::packet::{
 };
 
 use crate::executor::Executor;
+use crate::executor::waiter::wake_all;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmo::AnonymousVmo;
+use crate::object::HandleEntry;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
@@ -67,6 +69,7 @@ use crate::object::namespace::resolver::adapter::{
     ProcessNamespace,
 };
 use crate::object::obj::KernelObject;
+use crate::process::task_group::TaskGroup;
 use crate::process::{
     ProcessControlBlock,
     current_process,
@@ -187,6 +190,8 @@ impl KernelObject for ProcessManager {
                 interpreter,
                 startup_ptr,
                 startup_len,
+                task_group,
+                caught,
             }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
                 let parent_proc = current_process().ok_or(InvocationError::OutOfMemory)?;
@@ -232,6 +237,21 @@ impl KernelObject for ProcessManager {
                     )?
                 };
 
+                // join the group given, or start a new one led by the child
+                let (task_group, group_entry) = {
+                    let handles = parent_proc.handles.read();
+                    if task_group == HandleID::NONE {
+                        let group = TaskGroup::new();
+                        let entry = HandleEntry::direct(group.clone(), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE);
+                        (group, entry)
+                    } else {
+                        let entry = handles.resolve_entry(task_group, AccessRights::MUTATE)?;
+                        let group =
+                            entry.object.as_any().downcast_ref::<TaskGroup>().ok_or(InvocationError::TypeMismatch)?.arc()?;
+                        (group, entry.attenuated(entry.rights, entry.descendant_rights)?)
+                    }
+                };
+
                 let mut new_proc_table = HandleTable::new();
 
                 // root handle at 0
@@ -255,11 +275,20 @@ impl KernelObject for ProcessManager {
                     new_proc_table.insert_at(HandleID(6), diagnostics, AccessRights::WRITE);
                 }
 
-                let child_capabilities =
-                    resolve_grants(&parent_proc.handles.read(), &mut new_proc_table, &bufs.grants, has_descendant_grants)?;
+                // task group at  7
+                new_proc_table.insert_entry_at(TASK_GROUP_SLOT, group_entry);
 
-                // create the process
-                let new_proc = ProcessControlBlock::new_unregistered(new_proc_table, bufs.name.clone(), child_credentials, child_pool)?;
+                let child_capabilities = resolve_grants(&parent_proc.handles.read(), &mut new_proc_table, &bufs.grants, has_descendant_grants)?;
+
+                let new_proc = ProcessControlBlock::new_unregistered(
+                    new_proc_table,
+                    bufs.name.clone(),
+                    child_credentials,
+                    child_pool,
+                    task_group.clone(),
+                )?;
+                new_proc.lifecycle.lock().spawner = Arc::downgrade(parent_proc);
+                let notifications_handle = new_proc.claim_initial_notifications(caught);
 
                 // load_elf uses the parent's executable_handle since we are in the parent's context
                 let load_result = load_elf(&executable, interpreter, &new_proc.vmm, ctx).await?;
@@ -300,7 +329,8 @@ impl KernelObject for ProcessManager {
 
                     startup_ptr: null(),
                     startup_len: bufs.startup.len(),
-                    notifications_handle: HandleID::NONE,
+                    notifications_handle,
+                    task_group_handle: TASK_GROUP_SLOT,
                 };
 
                 // inject the payload
@@ -323,8 +353,10 @@ impl KernelObject for ProcessManager {
                 };
 
                 // spawn thread, passing the struct pointer as an arg
+                task_group.admit(&new_proc)?;
                 let start_ip = load_result.interpreter_entry.unwrap_or(load_result.entry_point);
-                let thread = create_user_tcb(start_ip, safe_stack_top, pkg_vaddr, ThreadPriority::MEDIUM, new_proc.clone())?;
+                let thread = create_user_tcb(start_ip, safe_stack_top, pkg_vaddr, ThreadPriority::MEDIUM, new_proc.clone())
+                    .inspect_err(|_| wake_all(task_group.leave(new_proc.proc_id)))?;
 
                 new_proc.handles.write().insert_at(
                     HandleID(1),

@@ -1,6 +1,6 @@
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -57,6 +57,7 @@ use crate::process::pcb::{
     Process,
     ProcessControlBlock,
 };
+use crate::process::task_group::TaskGroup;
 use crate::process::thread_object::ThreadObject;
 use crate::sched::Thread;
 use crate::sched::dispatch::{
@@ -88,6 +89,8 @@ pub struct LifecycleState {
     pub(super) initial_thread: Option<*mut Thread>,
     pub(super) notification_claim: Option<NotificationClaim>,
     pub(super) exec_in_progress: bool,
+    pub(super) task_group: Arc<TaskGroup>,
+    pub(super) spawner: Weak<ProcessControlBlock>,
 }
 
 unsafe impl Send for LifecycleState {}
@@ -378,12 +381,7 @@ impl KernelObject for ProcessControlBlock {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 let sender = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let signal = ProcSignal::from_raw(code).ok_or(InvocationError::InvalidArgument)?;
-                match signal {
-                    ProcSignal::Kill => {
-                        self.request_terminate(ProcTermination::signal(signal, sender.proc_id));
-                    },
-                    ProcSignal::Interrupt | ProcSignal::Terminate => self.deliver_signal(signal, sender.proc_id),
-                }
+                self.send_signal(signal, sender.proc_id);
                 Ok(0)
             },
             Invocation::Proc(ProcOp::ClaimNotifications { signals }) => {

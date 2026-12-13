@@ -9,7 +9,7 @@ const VESPERTINE_PORTS_DIR: &str = "projects/vespertine/ports";
 const SOURCES: &str = "sources";
 
 struct Toolchain {
-    base: PathBuf,
+    bin: PathBuf,
     clang: PathBuf,
     cc: PathBuf,
     sysroot: PathBuf,
@@ -17,14 +17,12 @@ struct Toolchain {
 
 impl Toolchain {
     fn env(&self, command: &mut Command) {
+        let mut paths = vec![self.bin.clone()];
+        paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         command
+            .env("PATH", std::env::join_paths(paths).expect("PATH entries contain no separator"))
             .env("VESPERTINE_CLANG_CONFIG", &self.clang)
-            .env("VESPERTINE_BASE_CONFIG", &self.base)
             .env("VESPERTINE_CC", &self.cc)
-            .env(
-                "VESPERTINE_SYSTEM_LIBS",
-                self.sysroot.join("System/Libraries"),
-            )
             .env("PKG_CONFIG_LIBDIR", self.sysroot.join("System/Libraries/pkgconfig"))
             .env("PKG_CONFIG_SYSROOT_DIR", &self.sysroot)
             .env_remove("PKG_CONFIG_PATH");
@@ -35,15 +33,13 @@ fn configure_clang(ports: &Path, toolchain: &Path, sysroot: &Path) -> Result<(),
     create_dir(toolchain)?;
     let sysroot = sysroot.to_str().ok_or("sysroot path must be UTF-8")?;
     let sysroot = sysroot.replace('\\', "\\\\").replace('"', "\\\"");
-    for name in ["x86_64-vespertine-base.cfg", "x86_64-vespertine.cfg"] {
-        let template = ports.join(name);
-        let config = fs::read_to_string(&template)
-            .map_err(|e| format!("reading {}: {e}", template.display()))?;
-        let config = config.replace("<CFGDIR>/../assets/disk", &sysroot);
-        let output = toolchain.join(name);
-        if fs::read_to_string(&output).ok().as_deref() != Some(config.as_str()) {
-            fs::write(&output, config).map_err(|e| format!("writing {}: {e}", output.display()))?;
-        }
+    let template = ports.join("x86_64-vespertine.cfg");
+    let config = fs::read_to_string(&template)
+        .map_err(|e| format!("reading {}: {e}", template.display()))?;
+    let config = config.replace("<CFGDIR>/../assets/disk", &sysroot);
+    let output = toolchain.join("x86_64-vespertine.cfg");
+    if fs::read_to_string(&output).ok().as_deref() != Some(config.as_str()) {
+        fs::write(&output, config).map_err(|e| format!("writing {}: {e}", output.display()))?;
     }
     Ok(())
 }
@@ -113,7 +109,8 @@ pub(crate) fn build_ports(root: &Path, names: &[String]) -> Result<(), String> {
     let toolchain = work.join("toolchain");
     configure_clang(&ports, &toolchain, &sysroot)?;
     let tools = Toolchain {
-        base: toolchain.join("x86_64-vespertine-base.cfg"),
+        bin: checkout("VESPERTINE_TOOLCHAIN_DIR", crate::TOOLCHAIN_DIR, "prefix/bin/clang")?
+            .join("prefix/bin"),
         clang: toolchain.join("x86_64-vespertine.cfg"),
         cc: ports.join("vespertine-cc"),
         sysroot,

@@ -31,9 +31,8 @@ pub enum SysError {
     CrossDeviceLink = 38,
     TypeMismatch = 39,
     TextBusy = 40,
-
-    // System Errors
     UnknownSyscall = 41,
+    NotExecutable = 42,
 
     ThreadSpawnFail = 50,
 }
@@ -67,8 +66,8 @@ impl Display for SysError {
             SysError::CrossDeviceLink => write!(f, "SYSCALL ERROR: Operation crosses filesystem boundaries"),
             SysError::TypeMismatch => write!(f, "SYSCALL ERROR: Type mismatch"),
             SysError::TextBusy => write!(f, "SYSCALL ERROR: File is being executed"),
-
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
+            SysError::NotExecutable => write!(f, "SYSCALL ERROR: Not executable"),
 
             SysError::ThreadSpawnFail => write!(f, "SYSCALL ERROR: Thread spawn failed"),
         }
@@ -104,6 +103,7 @@ impl SysError {
             39 => SysError::TypeMismatch,
             40 => SysError::TextBusy,
             41 => SysError::UnknownSyscall,
+            42 => SysError::NotExecutable,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,
         }

@@ -1,30 +1,7 @@
 use core::arch::asm;
 
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    DirectoryOp,
-    FileOp,
-    FileStat,
-    HandleID,
-    Invocation,
-    LocalOp,
-    MemPoolOp,
-    NotificationOp,
-    ProcManOp,
-    ProcOp,
-    ProcSignal,
-    ProcSignalSet,
-    Signal,
-    SocketOp,
-    SpawnCredentials,
-    SysError,
-    UserID,
-    VmoOp,
-    VolumeOp,
-    WaitItem,
-    WaitOp,
+    AccessRights, CapabilityGrant, CapabilityID, DirectoryOp, FileOp, FileStat, HandleID, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
 
 use crate::SyscallResult;
@@ -368,6 +345,18 @@ pub fn sys_abort(self_handle: HandleID, code: u32) -> SyscallResult<()> {
     Ok(())
 }
 
+pub fn sys_create_task_group() -> SyscallResult<HandleID> {
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateTaskGroup)).map(HandleID)
+}
+
+pub fn sys_task_group_signal(group: HandleID, signal: ProcSignal) -> SyscallResult<usize> {
+    sys_invoke(group, &Invocation::TaskGroup(TaskGroupOp::Signal { code: signal as u32 }))
+}
+
+pub fn sys_task_group_assign(group: HandleID, process: HandleID) -> SyscallResult<usize> {
+    sys_invoke(group, &Invocation::TaskGroup(TaskGroupOp::Assign { process }))
+}
+
 pub struct SysSpawnArgs<'a> {
     pub name: &'a str,
     pub exec_handle: HandleID,
@@ -389,6 +378,8 @@ pub struct SysSpawnArgs<'a> {
     pub has_descendant_grants: bool,
     pub pool: HandleID,
     pub startup: &'a [u8],
+    pub task_group: HandleID,
+    pub caught: ProcSignalSet,
 }
 
 pub fn sys_spawn(self_handle: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> {
@@ -423,6 +414,8 @@ pub fn sys_spawn(self_handle: HandleID, args: SysSpawnArgs) -> SyscallResult<usi
         pool: args.pool,
         startup_ptr: args.startup.as_ptr() as usize,
         startup_len: args.startup.len(),
+        task_group: args.task_group,
+        caught: args.caught,
     };
     sys_invoke(self_handle, &Invocation::ProcessManager(op))
 }

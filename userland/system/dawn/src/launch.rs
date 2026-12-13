@@ -91,6 +91,7 @@ pub struct Inputs {
     pub offered: Vec<Slot>,
     pub args: Vec<String>,
     pub designated: Vec<Designation>,
+    pub task_group: Option<Owned>,
 }
 
 pub struct Designation {
@@ -303,6 +304,7 @@ impl Launcher {
             args: inputs.args,
             env,
             suspended: true,
+            task_group: inputs.task_group,
         })
     }
 
@@ -321,6 +323,7 @@ impl Launcher {
             offered: Vec::new(),
             args: Vec::new(),
             designated: Vec::new(),
+            task_group: None,
         };
         let process = construct(self.caps.procman, self.realize(prepared, inputs)?)?;
         if let Err(error) = process.resume() {
@@ -463,6 +466,7 @@ impl Launcher {
             args: Vec::new(),
             env: Vec::new(),
             suspended: false,
+            task_group: None,
         };
         let helper = construct(self.caps.procman, spec)?;
         drop(child);
