@@ -1,13 +1,15 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeOp,
+    AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
 };
 
 use crate::executor::async_mutex::AsyncMutex;
+use crate::object::InvocationResult;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -35,7 +37,7 @@ pub struct MountedFilesystem {
 
 #[async_trait]
 pub trait VolumeBackend: Debug + Send + Sync {
-    async fn open_root(&self) -> Result<MountedFilesystem, InvocationError>;
+    async fn open_root(&self) -> InvocationResult<MountedFilesystem>;
 }
 
 #[derive(Debug)]
@@ -51,7 +53,7 @@ impl Volume {
         Arc::new(Self { backend, identity: Arc::new(()), max_ceiling, mounted: AsyncMutex::new(None) })
     }
 
-    async fn issuer(&self) -> Result<Arc<dyn RootIssuer>, InvocationError> {
+    async fn issuer(&self) -> InvocationResult<Arc<dyn RootIssuer>> {
         let mut mounted = self.mounted.lock().await;
         if mounted.is_none() {
             *mounted = Some(self.backend.open_root().await?);
@@ -59,7 +61,7 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> Result<usize, InvocationError> {
+    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> InvocationResult<usize> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
@@ -74,7 +76,7 @@ impl Volume {
         Ok(handle.0)
     }
 
-    pub async fn fs_stats(&self) -> Result<FsStats, InvocationError> {
+    pub async fn fs_stats(&self) -> InvocationResult<FsStats> {
         let root = {
             let mounted = self.mounted.lock().await;
             mounted.as_ref().ok_or(InvocationError::WouldBlock)?.root.clone()
@@ -87,7 +89,7 @@ impl Volume {
 impl KernelObject for Volume {
     fn type_name(&self) -> &'static str { "Volume" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
         match invocation {
             Invocation::Volume(VolumeOp::Mount { ceiling }) => {
@@ -136,3 +138,32 @@ struct AttachedVolume {
 pub struct VolumeInventory {
     entries: Vec<AttachedVolume>,
 }
+
+
+#[async_trait]
+impl KernelObject for VolumeInventory {
+    fn type_name(&self) -> &'static str { "VolumeInventory" }
+    
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        match invocation {
+            Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                let entry = self.entries.iter().find(|entry| entry.attachment == attachment)
+                    .ok_or(InvocationError::NotFound)?;
+
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let handle = process.handles.write().insert(entry.volume.clone(), AccessRights::READ | AccessRights::CREATE);
+                Ok(handle.0)
+            },
+            Invocation::VolumeInventory(VolumeInventoryOp::Count) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                Ok(self.entries.len())
+            },
+            Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
+                Ok(0)
+            },
+            _ => Err(InvocationError::UnsupportedOperation),
+        }
+    }
+}
+
