@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
+use vpacket::volume::{VolumeInfo, VOLUME_INFO_SIZE};
 use vespertine_abi::{
     AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
 };
@@ -126,11 +127,7 @@ impl KernelObject for Volume {
 
 #[derive(Debug)]
 struct AttachedVolume {
-    attachment: usize,
-    unique_guid: PartitionGuid,
-    type_guid: PartitionGuid,
-    start_sector: u64,
-    total_sectors: u64,
+    info: VolumeInfo,
     volume: Arc<Volume>,
 }
 
@@ -139,6 +136,14 @@ pub struct VolumeInventory {
     entries: Vec<AttachedVolume>,
 }
 
+impl VolumeInventory {
+    pub(crate) fn new(volumes: impl IntoIterator<Item = (VolumeInfo, Arc<Volume>)>) -> Arc<Self> {
+        let entries = volumes.into_iter()
+            .map(|(info, volume)| AttachedVolume { info, volume })
+            .collect();
+        Arc::new(Self { entries })
+    }
+}
 
 #[async_trait]
 impl KernelObject for VolumeInventory {
@@ -160,7 +165,24 @@ impl KernelObject for VolumeInventory {
                 Ok(self.entries.len())
             },
             Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
-                Ok(0)
+                calling_rights.err_if_no(AccessRights::READ)?;
+                if len < VOLUME_INFO_SIZE {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                let entry = self.entries.get(index).ok_or(InvocationError::NotFound)?;
+                let info = VolumeInfo {
+                    attachment: entry.attachment as u64,
+                    unique_guid: entry.unique_guid,
+                    type_guid: entry.type_guid,
+                    start_sector: entry.start_sector,
+                    total_sectors: entry.total_sectors,
+                };
+                let bytes = info.encode().map_err(|_| InvocationError::InvalidArgument)?;
+                if bytes.len() != VOLUME_INFO_SIZE {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                unsafe { ctx.write_buffer(buffer_ptr, &bytes)? };
+                Ok(bytes.len())
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

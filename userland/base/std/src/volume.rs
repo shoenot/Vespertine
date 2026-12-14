@@ -64,3 +64,41 @@ impl SubtreeGrant {
 impl Drop for SubtreeGrant {
     fn drop(&mut self) { let _ = sys_close(self.0); }
 }
+
+pub use vpacket::volume::VolumeInfo;
+use vpacket::volume::VOLUME_INFO_SIZE;
+use vespertine_abi::VolumeInventoryOp;
+
+#[derive(Clone, Copy)]
+pub struct VolumeInventory {
+    handle: HandleID,
+}
+
+impl VolumeInventory {
+    pub fn borrow_handle(handle: HandleID) -> Self { Self { handle } }
+
+    fn invoke(&self, op: VolumeInventoryOp) -> Result<usize, Error> {
+        Ok(sys_invoke(self.handle, &Invocation::VolumeInventory(op))?)
+    }
+
+    pub fn count(&self) -> Result<usize, Error> {
+        self.invoke(VolumeInventoryOp::Count)
+    }
+
+    pub fn describe(&self, index: usize) -> Result<VolumeInfo, Error> {
+        let mut bytes = [0; VOLUME_INFO_SIZE];
+        let written = self.invoke(VolumeInventoryOp::Describe {
+            index,
+            buffer_ptr: bytes.as_mut_ptr() as usize,
+            len: bytes.len(),
+        })?;
+        if written != bytes.len() {
+            return Err(Error::invalid_encoding("invalid Describe reply length".into()));
+        }
+        Ok(VolumeInfo::decode(&bytes)?)
+    }
+
+    pub fn acquire(&self, attachment: u64) -> Result<HandleID, Error> {
+        Ok(HandleID(self.invoke(VolumeInventoryOp::Acquire { attachment: attachment as usize })?))
+    }
+}
