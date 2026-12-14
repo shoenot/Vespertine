@@ -14,10 +14,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use vsys::{
-    SysError,
-    sys_close,
-    sys_invoke,
-    sys_send_signal,
+    SysError, SysSpawnArgs, sys_close, sys_invoke, sys_send_signal, sys_spawn
 };
 
 use crate::fs::{
@@ -334,39 +331,33 @@ impl Exec {
             args_buf.push(0);
         }
         let env_buf = encode_env(&self.environment)?;
-        let op = ProcManOp::Spawn {
-            name_ptr: self.name.as_ptr() as usize,
-            name_len: self.name.len(),
+        let id = sys_spawn(manager, SysSpawnArgs {
+            name: &self.name,
             exec_handle: self.exec_handle,
+            interpreter: self.interpreter,
             root_handle: self.root,
             root_rights: self.namespace_rights.as_access_rights(),
             root_descendant_rights: self.root_descendant_rights,
+            cwd_handle: self.cwd,
+            cwd_rights: self.cwd_rights,
+            cwd_descendant_rights: self.cwd_descendant_rights,
             source: self.source,
             sink: self.sink,
             report: self.report,
             credentials: self.credentials,
-            cwd_handle: self.cwd,
-            cwd_rights: self.cwd_rights,
-            cwd_descendant_rights: self.cwd_descendant_rights,
-            capabilities_ptr: self.capabilities.as_ptr() as usize,
-            capabilities_len: self.capabilities.len(),
-            args_buffer_ptr: args_buf.as_ptr() as usize,
-            args_buffer_len: args_buf.len(),
-            env_buffer_ptr: env_buf.as_ptr() as usize,
-            env_buffer_len: env_buf.len(),
+            capabilities: &self.capabilities,
+            args: &args_buf,
+            env: &env_buf,
             start_suspended: self.start_suspended,
             has_descendant_grants: true,
             pool: self.pool,
-            interpreter: self.interpreter,
-            startup_ptr: 0,
-            startup_len: 0,
+            startup: &[],
             task_group: self.task_group,
             caught: ProcSignalSet::EMPTY,
-        };
-
-        let id = sys_invoke(manager, &Invocation::ProcessManager(op))
-            .map_err(Error::from)
-            .map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
+            exec_path: "",
+        })
+        .map_err(Error::from)
+        .map_err(|error| error.context(format_args!("cannot spawn '{}'", self.name)))?;
 
         Ok(Process { handle: HandleID(id) })
     }

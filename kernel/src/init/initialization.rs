@@ -7,7 +7,7 @@ use vespertine_abi::tag::{
     *,
 };
 use vespertine_abi::{
-    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials
+    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
 };
 use vespertine_common::once::KernelOnceCell;
 use vpacket::volume::VolumeInfo;
@@ -102,35 +102,40 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let root_handle = HandleID(0);
         let root_rights = R::TRAVERSE | R::LIST;
 
-        let spawn_op = ProcManOp::Spawn {
-            name_len: name.len(),
-            name_ptr: name.as_ptr() as usize,
-            exec_handle,
+        let request = SpawnRequest {
             root_handle,
             root_rights,
             root_descendant_rights: R::new(),
-            cwd_handle: HandleID(5),
             cwd_rights: root_rights,
             cwd_descendant_rights: R::new(),
-            source: kbd_source_handle,
-            sink: screen_handle,
-            report: screen_handle,
-            credentials: SpawnCredentials::User { user: SYSTEM_USER },
-            capabilities_ptr: capabilities.as_ptr() as usize,
-            capabilities_len: capabilities.len(),
-            args_buffer_ptr: 0,
-            args_buffer_len: 0,
-            env_buffer_ptr: 0,
-            env_buffer_len: 0,
             start_suspended: true,
             has_descendant_grants: true,
+            credentials: SpawnCredentials::User { user: SYSTEM_USER },
             pool: init_pool,
-            interpreter: HandleID::NONE,
-            startup_ptr: record.as_ptr() as usize,
-            startup_len: record.len(),
             task_group: HandleID::NONE,
-            caught: ProcSignalSet::EMPTY,
+            image: ImageRequest {
+                name_ptr: name.as_ptr() as usize,
+                name_len: name.len(),
+                exec_handle,
+                interpreter: HandleID::NONE,
+                cwd_handle: HandleID(5),
+                source: kbd_source_handle,
+                sink: screen_handle,
+                report: screen_handle,
+                capabilities_ptr: capabilities.as_ptr() as usize,
+                capabilities_len: capabilities.len(),
+                args_buffer_ptr: 0,
+                args_buffer_len: 0,
+                env_buffer_ptr: 0,
+                env_buffer_len: 0,
+                startup_ptr: record.as_ptr() as usize,
+                startup_len: record.len(),
+                caught: ProcSignalSet::EMPTY,
+                exec_path_ptr: 0,
+                exec_path_len: 0,
+            },
         };
+        let spawn_op = ProcManOp::spawn(&request);
 
         let dawn_handle = HandleID(
             kernel_invoke(pm_handle, Invocation::ProcessManager(spawn_op), InvokeContext::kernel())

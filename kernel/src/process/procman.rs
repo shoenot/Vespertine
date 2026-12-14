@@ -13,24 +13,7 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights,
-    CapabilityGrant,
-    CapabilityID,
-    HandleID,
-    Invocation,
-    NAMESPACE_BINDING_DIRECTORY,
-    NAMESPACE_BINDING_HEADER_LEN,
-    NAMESPACE_BINDING_OBJECT,
-    NAMESPACE_BINDING_SLOT,
-    NAMESPACE_BINDING_TREE,
-    NAMESPACE_BINDINGS_MAX_BYTES,
-    PROC_NAME_LEN_MAX,
-    ProcInfo,
-    ProcessInitPackage,
-    SPAWN_ARGS_MAX,
-    SPAWN_GRANTS_MAX,
-    SpawnCredentials,
-    SysError, TASK_GROUP_SLOT,
+    AccessRights, CapabilityGrant, CapabilityID, EXEC_PATH_MAX, HandleID, ImageRequest, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SPAWN_ARGS_MAX, SPAWN_GRANTS_MAX, SPAWN_REQUEST_LEN, SpawnCredentials, SpawnRequest, SysError, TASK_GROUP_SLOT, decode_spawn_request
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -158,41 +141,39 @@ unsafe fn copy_spawn_buffer(ctx: InvokeContext<'_>, addr: usize, len: usize) -> 
     Ok(bytes)
 }
 
+pub(crate) unsafe fn copy_request(ctx: InvokeContext<'_>, ptr: usize, len: usize, expected: usize) -> Result<Vec<u8>, InvocationError> {
+    if len != expected {
+        return Err(InvocationError::InvalidArgument);
+    }
+    unsafe { copy_spawn_buffer(ctx, ptr, len) }
+}
+
 #[async_trait]
 impl KernelObject for ProcessManager {
     fn type_name(&self) -> &'static str { "Process Manager" }
 
     async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::ProcessManager(ProcManOp::Spawn {
-                name_ptr,
-                name_len,
-                exec_handle,
-                root_handle,
-                root_rights,
-                root_descendant_rights,
-                cwd_handle,
-                cwd_rights,
-                cwd_descendant_rights,
-                source,
-                sink,
-                report,
-                credentials,
-                capabilities_ptr,
-                capabilities_len,
-                args_buffer_ptr,
-                args_buffer_len,
-                env_buffer_ptr,
-                env_buffer_len,
-                start_suspended,
-                has_descendant_grants,
-                pool,
-                interpreter,
-                startup_ptr,
-                startup_len,
-                task_group,
-                caught,
-            }) => {
+            Invocation::ProcessManager(ProcManOp::Spawn { request_ptr, request_len }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                let request = unsafe { copy_request(ctx, request_ptr, request_len, SPAWN_REQUEST_LEN)? };
+                let request = decode_spawn_request(&request).map_err(|_| InvocationError::InvalidArgument)?;
+                let SpawnRequest {
+                    root_handle,
+                    root_rights,
+                    root_descendant_rights,
+                    cwd_rights,
+                    cwd_descendant_rights,
+                    start_suspended,
+                    has_descendant_grants,
+                    credentials,
+                    pool,
+                    task_group,
+                    image,
+                } = request;
+
+                let ImageRequest { exec_handle, interpreter, cwd_handle, source, sink, report, capabilities_len, caught, .. } = image;
+
                 calling_rights.err_if_no(AccessRights::CREATE)?;
                 let parent_proc = current_process().ok_or(InvocationError::OutOfMemory)?;
 
@@ -226,16 +207,7 @@ impl KernelObject for ProcessManager {
 
                 ProcessNamespace::validate_spawn(&new_proc_root, &new_proc_cwd).await?;
 
-                let bufs = unsafe {
-                    StartupBuffers::copy_in(
-                        ctx,
-                        (name_ptr, name_len),
-                        (capabilities_ptr, capabilities_len),
-                        (args_buffer_ptr, args_buffer_len),
-                        (env_buffer_ptr, env_buffer_len),
-                        (startup_ptr, startup_len),
-                    )?
-                };
+                let bufs = unsafe { StartupBuffers::copy_in(ctx, &image)? };
 
                 // join the group given, or start a new one led by the child
                 let (task_group, group_entry) = {
@@ -294,7 +266,7 @@ impl KernelObject for ProcessManager {
                 let load_result = load_elf(&executable, interpreter, &new_proc.vmm, ctx).await?;
 
                 // stack building: a guard page, then the stack, with the startup payload at its top
-                let stack_size = ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.startup);
+                let stack_size = ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
                 let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, new_proc.default_pool.state());
 
                 // an overflow faults in the guard page instead of running into whatever is mapped below
@@ -343,6 +315,7 @@ impl KernelObject for ProcessManager {
                         &bufs.args,
                         bufs.argc,
                         &bufs.env,
+                        &bufs.exec_path,
                         &bufs.startup,
                         initpkg,
                         load_result.entry_point,
@@ -483,15 +456,24 @@ pub(crate) struct StartupBuffers {
     pub argc: usize,
     pub env: Vec<u8>,
     pub startup: Vec<u8>,
+    pub exec_path: Vec<u8>,
 }
 
 impl StartupBuffers {
-    pub(crate) unsafe fn copy_in(
-        ctx: InvokeContext<'_>, name: (usize, usize), grants: (usize, usize), args: (usize, usize), env: (usize, usize),
-        startup: (usize, usize),
-    ) -> Result<Self, InvocationError> {
+    pub(crate) unsafe fn copy_in(ctx: InvokeContext<'_>, image: &ImageRequest) -> Result<Self, InvocationError> {
+        let name = (image.name_ptr, image.name_len);
+        let grants = (image.capabilities_ptr, image.capabilities_len);
+        let args = (image.args_buffer_ptr, image.args_buffer_len);
+        let env = (image.env_buffer_ptr, image.env_buffer_len);
+        let startup = (image.startup_ptr, image.startup_len);
+        let exec_path = (image.exec_path_ptr, image.exec_path_len);
+
         let grant_bytes = grants.1.checked_mul(CAPABILITY_GRANT_LEN).ok_or(InvocationError::InvalidArgument)?;
-        if grants.1 > SPAWN_GRANTS_MAX || startup.1 > STARTUP_MAX || args.1.checked_add(env.1).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX) {
+        if grants.1 > SPAWN_GRANTS_MAX
+            || startup.1 > STARTUP_MAX
+            || exec_path.1 > EXEC_PATH_MAX
+            || args.1.checked_add(env.1).is_none_or(|bytes| bytes > SPAWN_ARGS_MAX)
+        {
             return Err(InvocationError::InvalidArgument);
         }
         if name.1 == 0 || name.1 > PROC_NAME_LEN_MAX {
@@ -507,6 +489,14 @@ impl StartupBuffers {
         let args = copy(args)?;
         let env = copy(env)?;
         let startup = copy(startup)?;
+        let mut exec_path = copy(exec_path)?;
+        if exec_path.contains(&0) {
+            return Err(InvocationError::InvalidArgument);
+        }
+        if !exec_path.is_empty() {
+            exec_path.try_reserve_exact(1).map_err(|_| InvocationError::OutOfMemory)?;
+            exec_path.push(0);
+        }
 
         for buffer in [args.as_slice(), env.as_slice()] {
             if !buffer.is_empty() && buffer.last() != Some(&0) {
@@ -519,7 +509,7 @@ impl StartupBuffers {
             return Err(InvocationError::InvalidArgument);
         }
 
-        Ok(Self { name, grants: grants_buf, grant_count: grants.1, args, argc, env, startup })
+        Ok(Self { name, grants: grants_buf, grant_count: grants.1, args, argc, env, startup, exec_path })
     }
 }
 
@@ -539,3 +529,5 @@ pub(crate) fn resolve_grants(
     }
     Ok(out)
 }
+
+

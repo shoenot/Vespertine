@@ -263,30 +263,16 @@ pub enum ProcOp {
         code: u32,
     },
     Execute {
-        name_ptr: usize,
-        name_len: usize,
-
-        exec_handle: HandleID,
-        interpreter: HandleID,
-        cwd_handle: HandleID,
-        source: HandleID,
-        sink: HandleID,
-        report: HandleID,
-
-        capabilities_ptr: usize,
-        capabilities_len: usize,
-
-        args_buffer_ptr: usize,
-        args_buffer_len: usize,
-
-        env_buffer_ptr: usize,
-        env_buffer_len: usize,
-
-        caught: ProcSignalSet,
-
-        startup_ptr: usize, // added for mlibc signal purposes. kernel can use it for whatever else
-        startup_len: usize, // when it comes to native apps.
+        request_ptr: usize,
+        request_len: usize,
     },
+}
+
+impl ProcOp {
+    // request must stay alive until invocation returns
+    pub fn execute(request: &ImageRequest) -> Self {
+        ProcOp::Execute { request_ptr: request as *const ImageRequest as usize, request_len: IMAGE_REQUEST_LEN }
+    }
 }
 
 #[repr(C)]
@@ -297,59 +283,9 @@ pub enum ThreadOp {
     GetID,
 }
 
-pub const PROC_NAME_LEN_MAX: usize = 128;
-pub const SPAWN_ARGS_MAX: usize = 2 * 1024 * 1024;
-pub const SPAWN_GRANTS_MAX: usize = 1024;
-pub const NAMESPACE_BINDINGS_MAX_BYTES: usize = 16 * 1024;
-pub const NAMESPACE_BINDING_HEADER_LEN: usize = 12;
-pub const NAMESPACE_BINDING_OBJECT: u8 = 0;
-pub const NAMESPACE_BINDING_TREE: u8 = 2;
-pub const NAMESPACE_BINDING_SLOT: u8 = 3;
-/// An empty synthetic directory, so a path exists without granting anything. Bindings may
-/// sit beneath it. The handle must be 0 and the rights empty.
-pub const NAMESPACE_BINDING_DIRECTORY: u8 = 4;
-
 #[repr(C, u32)]
 #[derive(Debug)]
 pub enum ProcManOp {
-    /// Creates a process from an executable handle. Arguments are supplied as NUL-terminated strings in a single buffer.
-    /// start_suspended defers enqueueing the initial thread until Resume.
-    Spawn {
-        name_ptr: usize,
-        name_len: usize,
-
-        exec_handle: HandleID,
-        root_handle: HandleID,
-        root_rights: AccessRights,
-        root_descendant_rights: AccessRights,
-        cwd_handle: HandleID,
-        cwd_rights: AccessRights,
-        cwd_descendant_rights: AccessRights,
-        source: HandleID,
-        sink: HandleID,
-        report: HandleID,
-        credentials: SpawnCredentials,
-
-        capabilities_ptr: usize,
-        capabilities_len: usize,
-
-        args_buffer_ptr: usize,
-        args_buffer_len: usize,
-
-        env_buffer_ptr: usize,
-        env_buffer_len: usize,
-
-        start_suspended: bool,
-        /// Interpret byte 9 of each capability record as descendant rights.
-        has_descendant_grants: bool,
-        pool: HandleID,
-        interpreter: HandleID,
-
-        startup_ptr: usize, // added for mlibc signal purposes. kernel can use it for whatever else
-        startup_len: usize, // when it comes to native apps.
-        task_group: HandleID,
-        caught: ProcSignalSet,
-    } = 4,
     List {
         request_id: u32,
         offset: usize,
@@ -363,6 +299,17 @@ pub enum ProcManOp {
         bindings_ptr: usize,
         bindings_len: usize,
     } = 3,
+    Spawn {
+        request_ptr: usize,
+        request_len: usize,
+    } = 4,
+}
+
+impl ProcManOp {
+    // request must stay alive until invocation returns
+    pub fn spawn(request: &SpawnRequest) -> Self {
+        ProcManOp::Spawn { request_ptr: request as *const SpawnRequest as usize, request_len: SPAWN_REQUEST_LEN }
+    }
 }
 
 #[repr(C)]

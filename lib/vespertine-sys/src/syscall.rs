@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, DirectoryOp, FileOp, FileStat, HandleID, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
+    AccessRights, CapabilityGrant, CapabilityID, DirectoryOp, FileOp, FileStat, HandleID, ImageRequest, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
 
 use crate::SyscallResult;
@@ -380,44 +380,7 @@ pub struct SysSpawnArgs<'a> {
     pub startup: &'a [u8],
     pub task_group: HandleID,
     pub caught: ProcSignalSet,
-}
-
-pub fn sys_spawn(self_handle: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> {
-    let op = ProcManOp::Spawn {
-        name_ptr: args.name.as_ptr() as usize,
-        name_len: args.name.len(),
-
-        exec_handle: args.exec_handle,
-        root_handle: args.root_handle,
-        root_rights: args.root_rights,
-        root_descendant_rights: args.root_descendant_rights,
-        cwd_handle: args.cwd_handle,
-        cwd_rights: args.cwd_rights,
-        cwd_descendant_rights: args.cwd_descendant_rights,
-        interpreter: args.interpreter,
-        source: args.source,
-        sink: args.sink,
-        report: args.report,
-        credentials: args.credentials,
-
-        capabilities_ptr: args.capabilities.as_ptr() as usize,
-        capabilities_len: args.capabilities.len(),
-
-        args_buffer_ptr: args.args.as_ptr() as usize,
-        args_buffer_len: args.args.len(),
-
-        env_buffer_ptr: args.env.as_ptr() as usize,
-        env_buffer_len: args.env.len(),
-
-        start_suspended: args.start_suspended,
-        has_descendant_grants: args.has_descendant_grants,
-        pool: args.pool,
-        startup_ptr: args.startup.as_ptr() as usize,
-        startup_len: args.startup.len(),
-        task_group: args.task_group,
-        caught: args.caught,
-    };
-    sys_invoke(self_handle, &Invocation::ProcessManager(op))
+    pub exec_path: &'a str,
 }
 
 pub struct SysExecuteArgs<'a> {
@@ -433,34 +396,69 @@ pub struct SysExecuteArgs<'a> {
     pub env: &'a [u8],
     pub caught: ProcSignalSet,
     pub startup: &'a [u8],
+    pub exec_path: &'a str,
+}
+
+pub fn sys_spawn(manager: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> {
+    let request = SpawnRequest {
+        root_handle: args.root_handle,
+        root_rights: args.root_rights,
+        root_descendant_rights: args.root_descendant_rights,
+        cwd_rights: args.cwd_rights,
+        cwd_descendant_rights: args.cwd_descendant_rights,
+        start_suspended: args.start_suspended,
+        has_descendant_grants: args.has_descendant_grants,
+        credentials: args.credentials,
+        pool: args.pool,
+        task_group: args.task_group,
+        image: ImageRequest {
+            name_ptr: args.name.as_ptr() as usize,
+            name_len: args.name.len(),
+            exec_handle: args.exec_handle,
+            interpreter: args.interpreter,
+            cwd_handle: args.cwd_handle,
+            source: args.source,
+            sink: args.sink,
+            report: args.report,
+            capabilities_ptr: args.capabilities.as_ptr() as usize,
+            capabilities_len: args.capabilities.len(),
+            args_buffer_ptr: args.args.as_ptr() as usize,
+            args_buffer_len: args.args.len(),
+            env_buffer_ptr: args.env.as_ptr() as usize,
+            env_buffer_len: args.env.len(),
+            startup_ptr: args.startup.as_ptr() as usize,
+            startup_len: args.startup.len(),
+            caught: args.caught,
+            exec_path_ptr: args.exec_path.as_ptr() as usize,
+            exec_path_len: args.exec_path.len(),
+        },
+    };
+    sys_invoke(manager, &Invocation::ProcessManager(ProcManOp::spawn(&request)))
 }
 
 pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
-    let op = ProcOp::Execute {
+    let request = ImageRequest {
         name_ptr: args.name.as_ptr() as usize,
         name_len: args.name.len(),
-
         exec_handle: args.exec_handle,
         interpreter: args.interpreter,
         cwd_handle: args.cwd,
         source: args.source,
         sink: args.sink,
         report: args.report,
-
         capabilities_ptr: args.capabilities.as_ptr() as usize,
         capabilities_len: args.capabilities.len(),
-
         args_buffer_ptr: args.args.as_ptr() as usize,
         args_buffer_len: args.args.len(),
-
         env_buffer_ptr: args.env.as_ptr() as usize,
         env_buffer_len: args.env.len(),
-
-        caught: args.caught,
         startup_ptr: args.startup.as_ptr() as usize,
         startup_len: args.startup.len(),
+        caught: args.caught,
+        exec_path_ptr: args.exec_path.as_ptr() as usize,
+        exec_path_len: args.exec_path.len(),
     };
-    match sys_invoke(self_handle, &Invocation::Proc(op)) {
+    match sys_invoke(self_handle, &Invocation::Proc(ProcOp::execute(&request))) {
         Ok(_) => unreachable!("A successful Execute never returns"),
         Err(e) => e,
     }

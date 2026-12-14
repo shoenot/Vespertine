@@ -15,6 +15,9 @@ core.vespertine.gloam
 os.vespertine.system
 ports.managarm.mlibc
 ports.llvm.libcxx
+ports.llvm.clang
+ports.llvm.lld
+ports.ninja-build.ninja
 ports.0xAether.cowsay
 ports.aligrudi.neatvi
 ports.antirez.kilo

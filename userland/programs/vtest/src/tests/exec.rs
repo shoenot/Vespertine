@@ -31,13 +31,7 @@ use vstd::{
     env,
 };
 use vsys::{
-    SysError,
-    sys_close,
-    sys_futex_wait,
-    sys_futex_wake,
-    sys_invoke,
-    sys_terminate,
-    sys_yield,
+    SysError, SysExecuteArgs, sys_close, sys_execute, sys_futex_wait, sys_futex_wake, sys_invoke, sys_terminate, sys_yield
 };
 
 const VTEST: &str = "/Programs/vtest.app/bin/vtest";
@@ -58,33 +52,26 @@ fn check(condition: bool, message: &str) -> Result<(), Error> { if condition { O
 
 // swap the body for sys_execute once it exists
 fn execute(exec_handle: HandleID, args: &[&str], grants: &[CapabilityGrant], startup: &[u8]) -> Result<(), SysError> {
-    let name = args[0];
     let mut args_buf = Vec::new();
     for arg in args {
         args_buf.extend_from_slice(arg.as_bytes());
         args_buf.push(0);
     }
-
-    let op = ProcOp::Execute {
-        name_ptr: name.as_ptr() as usize,
-        name_len: name.len(),
+    Err(sys_execute(env::self_handle(), SysExecuteArgs {
+        name: args[0],
         exec_handle,
         interpreter: HandleID::NONE,
-        cwd_handle: env::cwd(),
+        cwd: env::cwd(),
         source: env::source(),
         sink: env::sink(),
         report: env::report(),
-        capabilities_ptr: grants.as_ptr() as usize,
-        capabilities_len: grants.len(),
-        args_buffer_ptr: args_buf.as_ptr() as usize,
-        args_buffer_len: args_buf.len(),
-        env_buffer_ptr: 0,
-        env_buffer_len: 0,
+        capabilities: grants,
+        args: &args_buf,
+        env: &[],
         caught: ProcSignalSet::EMPTY,
-        startup_ptr: startup.as_ptr() as usize,
-        startup_len: startup.len(),
-    };
-    sys_invoke(env::self_handle(), &Invocation::Proc(op)).map(|_| ())
+        startup,
+        exec_path: "",
+    }))
 }
 
 fn granted(capability: CapabilityID) -> Result<HandleID, Error> {

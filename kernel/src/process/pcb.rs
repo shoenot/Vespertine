@@ -21,15 +21,7 @@ use hal::interrupts::{
 };
 use hal::mmu::load_cr3;
 use vespertine_abi::{
-    AccessRights,
-    HandleID,
-    ProcInfo,
-    ProcOp,
-    ProcSignal,
-    ProcSignalSet,
-    ProcState,
-    ProcTermReason,
-    ProcessInitPackage, TASK_GROUP_SLOT,
+    AccessRights, HandleID, IMAGE_REQUEST_LEN, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage, TASK_GROUP_SLOT, decode_image_request
 };
 
 use crate::cpu::current_core_mut;
@@ -64,8 +56,7 @@ use crate::process::notifications::{
     NotificationReceiver,
 };
 use crate::process::procman::{
-    StartupBuffers,
-    resolve_grants,
+    StartupBuffers, copy_request, resolve_grants
 };
 use crate::process::task_group::TaskGroup;
 use crate::process::{
@@ -625,7 +616,7 @@ impl ProcessControlBlock {
         });
         let notifications_handle = claim.as_ref().map_or(HandleID::NONE, |claim| claim.owner_handle);
 
-        let stack_size = ProcessEnvironment::stack_size(&grants, &bufs.args, bufs.argc, &bufs.env, &bufs.startup);
+        let stack_size = ProcessEnvironment::stack_size(&grants, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
         let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, self.default_pool.state());
         let stack = slot
             .write()
@@ -669,6 +660,7 @@ impl ProcessControlBlock {
             &bufs.args,
             bufs.argc,
             &bufs.env,
+            &bufs.exec_path,
             &bufs.startup,
             initpkg,
             load.entry_point,
@@ -737,44 +729,25 @@ impl ProcessControlBlock {
     }
 
     pub(super) async fn execute(&self, ctx: InvokeContext<'_>, op: ProcOp) -> Result<usize, InvocationError> {
-        let ProcOp::Execute {
-            name_ptr,
-            name_len,
-            exec_handle,
-            interpreter,
-            cwd_handle,
-            source,
-            sink,
-            report,
-            capabilities_ptr,
-            capabilities_len,
-            args_buffer_ptr,
-            args_buffer_len,
-            env_buffer_ptr,
-            env_buffer_len,
-            caught,
-            startup_ptr,
-            startup_len,
-        } = op
-        else {
+        let ProcOp::Execute { request_ptr, request_len } = op else {
             return Err(InvocationError::InvalidArgument);
         };
 
         // copy and resolve everything; a failure here changes nothing
-        let bufs = unsafe {
-            StartupBuffers::copy_in(
-                ctx,
-                (name_ptr, name_len),
-                (capabilities_ptr, capabilities_len),
-                (args_buffer_ptr, args_buffer_len),
-                (env_buffer_ptr, env_buffer_len),
-                (startup_ptr, startup_len),
-            )?
-        };
-        let handles = self.resolve_exec_handles(exec_handle, interpreter, cwd_handle, source, sink, report)?;
+        let request = unsafe { copy_request(ctx, request_ptr, request_len, IMAGE_REQUEST_LEN)? };
+        let request = decode_image_request(&request).map_err(|_| InvocationError::InvalidArgument)?;
+        let bufs = unsafe { StartupBuffers::copy_in(ctx, &request)? };
+        let handles = self.resolve_exec_handles(
+            request.exec_handle,
+            request.interpreter,
+            request.cwd_handle,
+            request.source,
+            request.sink,
+            request.report,
+        )?;
 
         let claim = self.begin_exec()?;
-        let image = self.build_image(ctx, &bufs, handles, caught).await?;
+        let image = self.build_image(ctx, &bufs, handles, request.caught).await?;
 
         let me = unsafe { (*current_core_mut().scheduler.get_current_thread()).thread_id };
         ctx.wait(OthersGone { process: self, me, waiter: AsyncWaiter::new() }).await?;

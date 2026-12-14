@@ -1,8 +1,8 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
 };
 
-pub const INVOCATION_WIRE_LEN: usize = 208;
+pub const INVOCATION_WIRE_LEN: usize = 64;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -98,44 +98,6 @@ fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
             payload_len: word(body, 32)?,
         },
         _ => return Err(BAD),
-    })
-}
-
-fn decode_spawn(body: &[u8], has_descendant_rights: bool) -> Result<ProcManOp, SysError> {
-    let credentials = match u32_at(body, 80)? {
-        0 => SpawnCredentials::Inherit,
-        1 => SpawnCredentials::User { user: userid(body, 84)? },
-        _ => return Err(BAD),
-    };
-
-    Ok(ProcManOp::Spawn {
-        name_ptr: word(body, 0)?,
-        name_len: word(body, 8)?,
-        exec_handle: HandleID(word(body, 16)?),
-        root_handle: HandleID(word(body, 24)?),
-        root_rights: rights(body, 32)?,
-        root_descendant_rights: if has_descendant_rights { rights(body, 33)? } else { AccessRights::new() },
-        cwd_handle: HandleID(word(body, 40)?),
-        cwd_rights: rights(body, 48)?,
-        cwd_descendant_rights: if has_descendant_rights { rights(body, 49)? } else { AccessRights::new() },
-        source: HandleID(word(body, 56)?),
-        sink: HandleID(word(body, 64)?),
-        report: HandleID(word(body, 72)?),
-        credentials,
-        capabilities_ptr: word(body, 88)?,
-        capabilities_len: word(body, 96)?,
-        args_buffer_ptr: word(body, 104)?,
-        args_buffer_len: word(body, 112)?,
-        env_buffer_ptr: word(body, 120)?,
-        env_buffer_len: word(body, 128)?,
-        start_suspended: bool_at(body, 136)?,
-        has_descendant_grants: has_descendant_rights && bool_at(body, 137)?,
-        pool: HandleID(word(body, 144)?),
-        interpreter: HandleID(word(body, 152)?),
-        startup_ptr: word(body, 160)?,
-        startup_len: word(body, 168)?,
-        task_group: HandleID(word(body, 176)?),
-        caught: ProcSignalSet::from_bits_truncate(word(body, 184)? as u64),
     })
 }
 
@@ -303,7 +265,7 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         9 => ProcOp::ClaimNotifications { signals: ProcSignalSet::from_bits_truncate(word(b, 0)? as u64) },
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
         11 => ProcOp::Abort { code: u32_at(b, 0)? },
-        12 => decode_execute(op)?,
+        12 => ProcOp::Execute { request_ptr: word(b, 0)?, request_len: word(b, 8)? },
         _ => return Err(BAD),
     })
 }
@@ -311,11 +273,10 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
 fn decode_procman(op: &[u8]) -> Result<ProcManOp, SysError> {
     let b = op.get(8..).ok_or(BAD)?;
     match u32_at(op, 0)? {
-        0 => decode_spawn(b, false),
-        4 => decode_spawn(b, true),
         1 => Ok(ProcManOp::List { request_id: u32_at(b, 0)?, offset: word(b, 8)?, sink: handle(b, 16)? }),
         2 => Ok(ProcManOp::Open { pid: word(b, 0)?, rights: rights(b, 8)? }),
         3 => Ok(ProcManOp::CreateNamespace { bindings_ptr: word(b, 0)?, bindings_len: word(b, 8)? }),
+        4 => Ok(ProcManOp::Spawn { request_ptr: word(b, 0)?, request_len: word(b, 8)? }),
         _ => Err(BAD),
     }
 }
@@ -378,36 +339,6 @@ fn decode_notification(op: &[u8]) -> Result<NotificationOp, SysError> {
     })
 }
 
-fn decode_execute(op: &[u8]) -> Result<ProcOp, SysError> {
-    let body = op.get(8..).ok_or(BAD)?;
-    Ok(ProcOp::Execute {
-        name_ptr: word(body, 0)?,
-        name_len: word(body, 8)?,
-
-        exec_handle: HandleID(word(body, 16)?),
-        interpreter: HandleID(word(body, 24)?),
-        cwd_handle: HandleID(word(body, 32)?),
-        source: HandleID(word(body, 40)?),
-        sink: HandleID(word(body, 48)?),
-        report: HandleID(word(body, 56)?),
-
-        capabilities_ptr: word(body, 64)?,
-        capabilities_len: word(body, 72)?,
-
-        args_buffer_ptr: word(body, 80)?,
-        args_buffer_len: word(body, 88)?,
-
-        env_buffer_ptr: word(body, 96)?,
-        env_buffer_len: word(body, 104)?,
-
-        caught: ProcSignalSet::from_bits_truncate(word(body, 112)? as u64),
-
-        startup_ptr: word(body, 120)?,
-        startup_len: word(body, 128)?,
-    })
-}
-
-
 fn decode_task_group(op: &[u8]) -> Result<TaskGroupOp, SysError> {
     let b = op.get(8..).ok_or(BAD)?;
     Ok(match u32_at(op, 0)? {
@@ -430,3 +361,64 @@ fn decode_volume_inventory(op: &[u8]) -> Result<VolumeInventoryOp, SysError> {
     })
 }
 
+pub fn decode_image_request(b: &[u8]) -> Result<ImageRequest, SysError> {
+    if b.len() != IMAGE_REQUEST_LEN {
+        return Err(BAD);
+    }
+    macro_rules! at {
+        ($field:ident) => {
+            core::mem::offset_of!(ImageRequest, $field)
+        };
+    }
+    Ok(ImageRequest {
+        name_ptr: word(b, at!(name_ptr))?,
+        name_len: word(b, at!(name_len))?,
+        exec_handle: handle(b, at!(exec_handle))?,
+        interpreter: handle(b, at!(interpreter))?,
+        cwd_handle: handle(b, at!(cwd_handle))?,
+        source: handle(b, at!(source))?,
+        sink: handle(b, at!(sink))?,
+        report: handle(b, at!(report))?,
+        capabilities_ptr: word(b, at!(capabilities_ptr))?,
+        capabilities_len: word(b, at!(capabilities_len))?,
+        args_buffer_ptr: word(b, at!(args_buffer_ptr))?,
+        args_buffer_len: word(b, at!(args_buffer_len))?,
+        env_buffer_ptr: word(b, at!(env_buffer_ptr))?,
+        env_buffer_len: word(b, at!(env_buffer_len))?,
+        startup_ptr: word(b, at!(startup_ptr))?,
+        startup_len: word(b, at!(startup_len))?,
+        caught: ProcSignalSet::from_bits_truncate(word(b, at!(caught))? as u64),
+        exec_path_ptr: word(b, at!(exec_path_ptr))?,
+        exec_path_len: word(b, at!(exec_path_len))?,
+    })
+}
+
+pub fn decode_spawn_request(b: &[u8]) -> Result<SpawnRequest, SysError> {
+    if b.len() != SPAWN_REQUEST_LEN {
+        return Err(BAD);
+    }
+    macro_rules! at {
+        ($field:ident) => {
+            core::mem::offset_of!(SpawnRequest, $field)
+        };
+    }
+    let credentials = match u32_at(b, at!(credentials))? {
+        0 => SpawnCredentials::Inherit,
+        // the User payload follows the u32 tag
+        1 => SpawnCredentials::User { user: userid(b, at!(credentials) + 4)? },
+        _ => return Err(BAD),
+    };
+    Ok(SpawnRequest {
+        root_handle: handle(b, at!(root_handle))?,
+        root_rights: rights(b, at!(root_rights))?,
+        root_descendant_rights: rights(b, at!(root_descendant_rights))?,
+        cwd_rights: rights(b, at!(cwd_rights))?,
+        cwd_descendant_rights: rights(b, at!(cwd_descendant_rights))?,
+        start_suspended: bool_at(b, at!(start_suspended))?,
+        has_descendant_grants: bool_at(b, at!(has_descendant_grants))?,
+        credentials,
+        pool: handle(b, at!(pool))?,
+        task_group: handle(b, at!(task_group))?,
+        image: decode_image_request(&b[at!(image)..])?,
+    })
+}

@@ -14,7 +14,9 @@ use vespertine_common::slab::PAGE_SIZE_4K;
 use crate::memory::vmo::AnonymousVmo;
 use crate::object::invoke::InvocationError;
 
-const AUX_ENTRY_COUNT: usize = 8;
+const AUX_ENTRY_COUNT: usize = 9;
+const AT_IGNORE: usize = 1;
+const AT_EXECFN: usize = 31;
 
 const USABLE_STACK: usize = 8 * 1024 * 1024; // 8mb stack
 
@@ -60,10 +62,17 @@ fn bytes_of<T>(values: &[T]) -> &[u8] {
 }
 
 impl ProcessEnvironment {
-    pub fn stack_size(capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize, env_buffer: &[u8], startup: &[u8]) -> usize {
+    pub fn stack_size(
+        capabilities: &[CapabilityGrant],
+        args_buffer: &[u8],
+        argc: usize,
+        env_buffer: &[u8],
+        exec_path: &[u8],
+        startup: &[u8],
+    ) -> usize {
         let layout = Layout::new(
             core::mem::size_of_val(capabilities),
-            args_buffer.len() + env_buffer.len(),
+            args_buffer.len() + env_buffer.len() + exec_path.len(),
             startup.len(),
             argc,
             count_strings(env_buffer),
@@ -72,12 +81,29 @@ impl ProcessEnvironment {
     }
 
     pub fn inject(
-        stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
-        env_buffer: &[u8], startup: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize, phnum: usize,
+        stack_vmo: &AnonymousVmo,
+        stack_vaddr: usize,
+        stack_size: usize,
+        capabilities: &[CapabilityGrant],
+        args_buffer: &[u8],
+        argc: usize,
+        env_buffer: &[u8],
+        exec_path: &[u8],
+        startup: &[u8],
+        mut initpkg: ProcessInitPackage,
+        entry_point: usize,
+        phdr_addr: usize,
+        phnum: usize,
         base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
         let envc = count_strings(env_buffer);
-        let layout = Layout::new(core::mem::size_of_val(capabilities), args_buffer.len() + env_buffer.len(), startup.len(), argc, envc);
+        let layout = Layout::new(
+            core::mem::size_of_val(capabilities),
+            args_buffer.len() + env_buffer.len() + exec_path.len(),
+            startup.len(),
+            argc,
+            envc,
+        );
         if layout.size > stack_size {
             return Err(InvocationError::OutOfMemory);
         }
@@ -93,10 +119,10 @@ impl ProcessEnvironment {
 
         put(&mut payload, layout.strings, args_buffer);
         put(&mut payload, layout.strings + args_buffer.len(), env_buffer);
+        let exec_path_at = layout.strings + args_buffer.len() + env_buffer.len();
+        put(&mut payload, exec_path_at, exec_path);
         put(&mut payload, layout.capabilities, bytes_of(capabilities));
-        put(&mut payload, layout.startup, startup);
-
-        let mut at = 0;
+        put(&mut payload, layout.startup, startup);        let mut at = 0;
         let mut word = |payload: &mut [u8], value: usize| {
             put_word(payload, at, value);
             at += size_of::<usize>();
@@ -113,6 +139,7 @@ impl ProcessEnvironment {
         }
 
         let pkg_vaddr = base_vaddr + layout.pkg;
+        let execfn = if exec_path.is_empty() { (AT_IGNORE, 0) } else { (AT_EXECFN, base_vaddr + exec_path_at) };
         let auxv = [
             (3, phdr_addr),    // AT_PHDR
             (4, 56),           // AT_PHENT
@@ -120,6 +147,7 @@ impl ProcessEnvironment {
             (6, PAGE_SIZE_4K), // AT_PAGESZ
             (7, base_addr),    // AT_BASE
             (9, entry_point),  // AT_ENTRY
+            execfn,
             (AT_VESPERTINE_INITPKG, pkg_vaddr),
             (0, 0), // AT_NULL
         ];

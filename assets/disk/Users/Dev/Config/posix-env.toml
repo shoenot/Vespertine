@@ -2,6 +2,7 @@
 TERM = "gloam"
 EDITOR = "nano"
 PATH = "/System/POSIX/bin:/bin"
+TMPDIR = "/Users/Dev/Temp"
 
 [applications."ports.gnu.nano"]
 XDG_CONFIG_HOME = "/Users/Dev/Config"

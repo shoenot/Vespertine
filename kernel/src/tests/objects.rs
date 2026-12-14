@@ -5,6 +5,8 @@ use vespertine_abi::{
     HandleID,
     Invocation,
     ProcSignalSet,
+    SpawnRequest,
+    ImageRequest,
 };
 
 use crate::klogln;
@@ -261,35 +263,41 @@ async fn test_failed_spawn_releases_child() {
 
     let pool = kernel_register_obj(Arc::new(MemPool::new(None, None)), AccessRights::WRITE);
 
-    let op = ProcManOp::Spawn {
-        name_ptr: name.as_ptr() as usize,
-        name_len: name.len(),
-        exec_handle: exec,
-        pool,
+    let request = SpawnRequest {
         // the kernel's bootstrap view and its cwd, as Dawn gets them
         root_handle: HandleID(0),
         root_rights: AccessRights::TRAVERSE | AccessRights::LIST,
         root_descendant_rights: AccessRights::new(),
-        cwd_handle: HandleID(5),
         cwd_rights: AccessRights::TRAVERSE | AccessRights::LIST,
         cwd_descendant_rights: AccessRights::new(),
-        source: HandleID(usize::MAX),
-        sink: HandleID(usize::MAX),
-        credentials: SpawnCredentials::Inherit,
-        capabilities_ptr: grants.as_ptr() as usize,
-        capabilities_len: grants.len(),
-        args_buffer_ptr: args.as_ptr() as usize,
-        args_buffer_len: args.len(),
-        env_buffer_ptr: 0,
-        env_buffer_len: 0,
         start_suspended: true,
         has_descendant_grants: false,
-        interpreter: HandleID::NONE,
-        startup_ptr: 0,
-        startup_len: 0,
+        credentials: SpawnCredentials::Inherit,
+        pool,
         task_group: HandleID::NONE,
-        caught: ProcSignalSet::EMPTY,
+        image: ImageRequest {
+            name_ptr: name.as_ptr() as usize,
+            name_len: name.len(),
+            exec_handle: exec,
+            interpreter: HandleID::NONE,
+            cwd_handle: HandleID(5),
+            source: HandleID(usize::MAX),
+            sink: HandleID(usize::MAX),
+            report: HandleID(usize::MAX),
+            capabilities_ptr: grants.as_ptr() as usize,
+            capabilities_len: grants.len(),
+            args_buffer_ptr: args.as_ptr() as usize,
+            args_buffer_len: args.len(),
+            env_buffer_ptr: 0,
+            env_buffer_len: 0,
+            startup_ptr: 0,
+            startup_len: 0,
+            caught: ProcSignalSet::EMPTY,
+            exec_path_ptr: 0,
+            exec_path_len: 0,
+        },
     };
+    let op = ProcManOp::spawn(&request);
 
     assert_eq!(
         kernel_invoke(pm, Invocation::ProcessManager(op), InvokeContext::kernel()).await,

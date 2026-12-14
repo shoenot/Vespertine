@@ -18,7 +18,7 @@ use vstd::exec::{
 use vstd::fs::open_directory_from;
 use vstd::launcher::cwd_rights;
 use vstd::prelude::*;
-use vsys::sys_invoke;
+use vsys::{SysSpawnArgs, sys_invoke, sys_spawn};
 
 use crate::handle::Owned;
 use crate::issue::Identity;
@@ -146,10 +146,10 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
     let args = encode_args(&spec.name, &spec.args).map_err(context)?;
     let env = encode_env(&spec.env).map_err(context)?;
 
-    let op = ProcManOp::Spawn {
-        name_ptr: spec.name.as_ptr() as usize,
-        name_len: spec.name.len(),
+    let handle = sys_spawn(manager, SysSpawnArgs {
+        name: &spec.name,
         exec_handle: executable.id(),
+        interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
         root_handle: root.0,
         root_rights: root.1,
         root_descendant_rights: root.2,
@@ -160,23 +160,18 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         sink: spec.stdio.sink.as_ref().map_or(HandleID::NONE, Owned::id),
         report: spec.stdio.report.as_ref().map_or(HandleID::NONE, Owned::id),
         credentials: spec.identity.credentials(),
-        capabilities_ptr: capabilities.as_ptr() as usize,
-        capabilities_len: capabilities.len(),
-        args_buffer_ptr: args.as_ptr() as usize,
-        args_buffer_len: args.len(),
-        env_buffer_ptr: env.as_ptr() as usize,
-        env_buffer_len: env.len(),
+        capabilities: &capabilities,
+        args: &args,
+        env: &env,
         start_suspended: spec.suspended,
         has_descendant_grants: true,
         pool: spec.pool.id(),
-        interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
-        startup_ptr: 0,
-        startup_len: 0,
+        startup: &[],
         task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
         caught: ProcSignalSet::EMPTY,
-    };
-
-    let handle = sys_invoke(manager, &Invocation::ProcessManager(op)).map_err(|error| context(Error::from(error)))?;
+        exec_path: "",
+    })
+    .map_err(|error| context(Error::from(error)))?;
     Ok(Process::from_handle(HandleID(handle)))
 }
 
