@@ -1,0 +1,19 @@
+ninja
+rule gen
+  command = echo $out > $out
+rule join
+  command = cat $in > $out
+rule slow
+  command = sleep 1 && echo done > $out
+rule fail
+  command = false
+
+build a.txt: gen
+build b.txt: gen
+build all.txt: join a.txt b.txt
+build s1: slow
+build s2: slow
+build s3: slow
+build bad: fail
+
+default all.txt s1 s2 s3

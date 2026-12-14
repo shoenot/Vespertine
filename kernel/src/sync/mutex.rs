@@ -60,7 +60,7 @@ impl<T> Mutex<T> {
             // check if someone unlocked it while we were grabbing locks
             if !self.is_locked.load(Ordering::Relaxed) {
                 drop(wq);
-                enable_interrupts();
+                if int_state { enable_interrupts() };
                 continue;
             }
 

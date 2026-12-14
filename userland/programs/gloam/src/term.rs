@@ -138,7 +138,41 @@ impl Perform for TerminalGrid {
                 }
             },
             'J' => {
-                self.clear_screen();
+                // erase in display (ed)
+                let mode = params.iter().next().map(|p| p[0]).unwrap_or(0);
+                let (x, y) = (self.cursor_x, self.cursor_y);
+                let col = x.min(self.width_chars - 1); 
+                match mode {
+                    0 => {
+                        // cursor to end of screen
+                        for c in col..self.width_chars {
+                            self.clear_cell(c, y);
+                        }
+                        for row in y + 1..self.height_chars {
+                            for c in 0..self.width_chars {
+                                self.clear_cell(c, row);
+                            }
+                        }
+                    },
+                    1 => {
+                        // start of screen to cursor
+                        for row in 0..y {
+                            for c in 0..self.width_chars {
+                                self.clear_cell(c, row);
+                            }
+                        }
+                        for c in 0..=col {
+                            self.clear_cell(c, y);
+                        }
+                    },
+                    2 => {
+                        // whole screen, ED doesn't move the cursor
+                        self.clear_screen();
+                        self.cursor_x = x;
+                        self.cursor_y = y;
+                    },
+                    _ => {}, 
+                }
             },
             'N' => {
                 if self.cursor_x > 0 {
@@ -223,6 +257,8 @@ impl Perform for TerminalGrid {
             'K' => {
                 // erase in line (el)
                 let mode = params.iter().next().map(|p| p[0]).unwrap_or(0);
+                let (x, y) = (self.cursor_x, self.cursor_y);
+                let max = x.min(self.width_chars - 1); 
                 match mode {
                     0 => {
                         // cursor to end of line
@@ -232,7 +268,7 @@ impl Perform for TerminalGrid {
                     },
                     1 => {
                         // start of line to cursor
-                        for col in 0..=self.cursor_x {
+                        for col in 0..=max {
                             self.clear_cell(col, self.cursor_y);
                         }
                     },
