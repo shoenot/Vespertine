@@ -1,5 +1,8 @@
+use core::mem::ManuallyDrop;
+
 use alloc::string::String;
 use alloc::vec::Vec;
+use alloc::format;
 
 use vespertine_abi::{
     AccessRights,
@@ -15,7 +18,7 @@ use vstd::exec::{
     NamespaceBinding,
     NamespaceSource,
 };
-use vstd::fs::open_directory_from;
+use vstd::fs::{open_directory_from, resolve_from};
 use vstd::launcher::cwd_rights;
 use vstd::prelude::*;
 use vsys::{SysSpawnArgs, sys_invoke, sys_spawn};
@@ -28,6 +31,7 @@ const ROOT_RIGHTS: AccessRights = AccessRights::TRAVERSE.union(AccessRights::LIS
 #[derive(Debug)]
 pub struct ChildSpec {
     pub name: String,
+    pub exec_path: Option<AbsPath>,
     pub image: Image,
     pub identity: Identity,
     pub pool: Owned,
@@ -132,6 +136,9 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         Image::Static(image) => (image, None),
         Image::Dynamic { image, interpreter } => (image, Some(interpreter)),
     };
+    if let Some(path) = &spec.exec_path {
+        verify_exec_path(root.0, path, executable).map_err(context)?;
+    }
 
     let capabilities: Vec<CapabilityGrant> = spec
         .slots
@@ -169,7 +176,7 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         startup: &[],
         task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
         caught: ProcSignalSet::EMPTY,
-        exec_path: "",
+        exec_path: spec.exec_path.as_ref().map_or("", AbsPath::as_str),
     })
     .map_err(|error| context(Error::from(error)))?;
     Ok(Process::from_handle(HandleID(handle)))
@@ -224,4 +231,21 @@ fn encode_env(env: &[(String, String)]) -> Result<Vec<u8>, Error> {
         bytes.push(0);
     }
     Ok(bytes)
+}
+
+
+fn verify_exec_path(root: HandleID, path: &AbsPath, executable: &Owned) -> Result<(), Error> {
+    let resolved = Owned::new(resolve_from(
+        &Path::new(path.as_str()),
+        root,
+        HandleID::NONE,
+        AccessRights::READ,
+    )?);
+
+    let expected = ManuallyDrop::new(File::from_handle(executable.id())).stat()?;
+    let actual = ManuallyDrop::new(File::from_handle(resolved.id())).stat()?;
+    if expected.device != actual.device || expected.inode != actual.inode {
+        return Err(Error::access_denied(format!("executable path '{}' resolves to a different file", path.as_str())));
+    }
+    Ok(())
 }

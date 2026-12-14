@@ -250,6 +250,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
 
     Ok(ChildSpec {
         name: provider.name.into(),
+        exec_path: None,
         image: Image::Static(executable),
         identity: issue::system(),
         pool: create_pool(caps.memory, provider.memory)?,

@@ -197,7 +197,7 @@ fn stage_disk(root: &Path, stage: &Path) -> Result<(), String> {
     fs::create_dir_all(stage.join("System/Logs"))
         .map_err(|err| format!("creating system logs directory: {err}"))?;
     let account_root = stage.join(DEV_USER_ROOT);
-    for name in ["Home", "Config"] {
+    for name in ["Home", "Config", "Temp"] {
         let path = account_root.join(name);
         fs::create_dir_all(&path)
             .map_err(|err| format!("creating staged directory {}: {err}", path.display()))?;
@@ -291,10 +291,12 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
         .map_err(|e| format!("creating {}: {e}", partition_img.display()))?;
 
     let account_root = stage.join(DEV_USER_ROOT);
+    fs::create_dir_all(account_root.join("Temp"))
+        .map_err(|err| format!("creating account temporary directory: {err}"))?;
     let mke2fs_script = r#"
         chown -R 0:0 "$1"
         chmod 0755 "$1/Users"
-        chmod 0700 "$3" "$3/Home" "$3/Config"
+        chmod 0700 "$3" "$3/Home" "$3/Config" "$3/Temp"
         chown -hR -P "$4" "$3"
         mke2fs -q -F -t ext2 -b 4096 -d "$1" "$2"
     "#;

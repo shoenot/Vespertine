@@ -72,6 +72,8 @@ const REPORT_PACKET_LIMIT: usize = 64 * 1024;
 const INTERPRETER: &str = "/System/Libraries/ld.so";
 const LIBRARIES: &str = "/System/Libraries";
 const LIBRARY_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
+const BUNDLE_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
+const TEMP_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::WRITE).union(R::CREATE).union(R::REMOVE);
 
 const POSIXER: &str = "/Volumes/Root/System/Core/posixer";
 const POSIXER_MEMORY: usize = 8 * 1024 * 1024;
@@ -189,7 +191,7 @@ impl Launcher {
     pub fn realize(&self, prepared: Prepared, inputs: Inputs) -> Result<ChildSpec, Error> {
         let Prepared { program, plan } = prepared;
         let label = String::from(program.label());
-        let (name, image) = match program {
+        let (name, image, bundle) = match program {
             Program::App { app, image } => {
                 let image = match image {
                     Some(image) => image,
@@ -198,10 +200,12 @@ impl Launcher {
                         Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?)
                     },
                 };
-                (app.binary, image)
+                (app.binary, image, Some(app.bundle))
             },
-            Program::File { name, image } => (name, image),
+            Program::File { name, image } => (name, image, None),
         };
+        let bundle = bundle.filter(|_| plan.root.is_none());
+        let exec_path = bundle.as_deref().map(|path| AbsPath::new(format!("{path}/bin/{name}"))).transpose()?;
         let image = self.image(image)?;
         let dynamic = matches!(image, Image::Dynamic { .. });
         let env = self.environment(&label, dynamic)?;
@@ -209,7 +213,10 @@ impl Launcher {
         let mut slots = inputs.offered;
         // directory trees bound in the child's view, for placing the working directory
         let mut trees: Vec<(String, R)> = Vec::new();
-        let account_bound = plan.binds.iter().any(|bind| matches!(bind, PlannedBind::Account { .. }));
+        let account_rights = plan.binds.iter().find_map(|bind| match bind {
+            PlannedBind::Account { rights } => Some(*rights),
+            _ => None,
+        });
 
         for bind in &plan.binds {
             match bind {
@@ -229,7 +236,7 @@ impl Launcher {
                 },
                 PlannedBind::System { rights } => {
                     let mut keep = Vec::new();
-                    if account_bound {
+                    if account_rights.is_some() {
                         keep.push(self.account.root.as_str());
                     }
                     if dynamic {
@@ -249,6 +256,12 @@ impl Launcher {
             }
         }
 
+        if let Some(bundle) = bundle.as_deref() {
+            self.bind_bundle(bundle, &mut bindings, &mut trees)?;
+        }
+        if let Some(rights) = account_rights {
+            self.bind_temp(rights, &mut bindings, &mut trees)?;
+        }
         if dynamic && plan.root.is_none() {
             match trees.iter().find(|(tree, _)| within(LIBRARIES, tree)) {
                 Some((_, rights)) if rights.contains(LIBRARY_RIGHTS) => {},
@@ -296,6 +309,7 @@ impl Launcher {
 
         Ok(ChildSpec {
             name,
+            exec_path,
             image,
             identity: self.account.identity,
             pool: boot::create_pool(self.caps.memory, APP_MEMORY)?,
@@ -450,6 +464,7 @@ impl Launcher {
         let image = Owned::new(resolve_from(&Path::new(POSIXER), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
         let spec = ChildSpec {
             name: "posixer".into(),
+            exec_path: None,
             image: Image::Static(image),
             identity: self.account.identity,
             pool: boot::create_pool(self.caps.memory, POSIXER_MEMORY)?,
@@ -477,6 +492,52 @@ impl Launcher {
             let _ = helper.send_kill();
         }
         result.map_err(|error| error.context("reading the POSIX environment"))
+    }
+
+    fn bind_bundle(&self, bundle: &str, bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
+        let at = AbsPath::new(bundle)?;
+
+        // an existing tree at its original location may already
+        // provide access to the application's bundle
+        if let Some((tree, rights)) = trees.iter().find(|(tree, _)| within(bundle, tree)) {
+            if !rights.contains(R::TRAVERSE | R::READ) {
+                return Err(Error::access_denied(format!("cannot access bundle '{bundle}' through '{tree}'")));
+            }
+            return Ok(());
+        }
+
+        // Namespace bindings cannot nest.
+        if let Some(clash) = bindings.iter().find(|binding| {
+            let path = binding.at.as_str();
+            within(bundle, path) || within(path, bundle)
+        }) {
+            return Err(Error::invalid_argument(format!("bundle '{bundle}' overlaps binding '{}'", clash.at.as_str())));
+        }
+
+        let source = issue::export(self.volumes.root().handle.id(), &self.view, bundle, BUNDLE_RIGHTS)?;
+        bindings.push(Binding { at, source });
+        trees.push((bundle.into(), BUNDLE_RIGHTS));
+        Ok(())
+    }
+
+
+    fn bind_temp(&self, account_rights: R, bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
+        let rights = account_rights & TEMP_RIGHTS;
+        if !rights.contains(R::TRAVERSE) { return Ok(()) };
+
+        let at = AbsPath::new("/tmp")?;
+        if let Some(clash) = bindings.iter().find(|binding| {
+            let path = binding.at.as_str();
+            within("/tmp", path) || within(path, "/tmp")
+        }) {
+            return Err(Error::invalid_argument(format!("temporary directory overlaps binding '{}'", clash.at.as_str())));
+        }
+
+        let path = format!("{}/Temp", self.account.root);
+        let source = issue::export(self.volumes.root().handle.id(), &self.view, &path, rights)?;
+        bindings.push(Binding { at, source });
+        trees.push(("/tmp".into(), rights));
+        Ok(())
     }
 }
 
