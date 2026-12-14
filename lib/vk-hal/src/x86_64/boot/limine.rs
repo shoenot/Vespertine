@@ -126,14 +126,6 @@ pub fn framebuffer() -> Option<BootFramebuffer> {
     })
 }
 
-pub fn initrd() -> Option<&'static [u8]> {
-    let response = MODULE_REQUEST.response()?;
-    let [module] = response.modules() else {
-        return None;
-    };
-    Some(module.data())
-}
-
 fn convert_memory_kind(kind: u64) -> BootMemoryKind {
     match kind {
         limine::memmap::MEMMAP_USABLE => BootMemoryKind::Usable,
@@ -150,4 +142,19 @@ pub fn for_each_memory_region(mut f: impl FnMut(BootMemoryRegion)) {
     for entry in memmap_response.entries() {
         f(BootMemoryRegion { base: entry.base, length: entry.length, kind: convert_memory_kind(entry.type_) });
     }
+}
+
+fn boot_modules() -> Option<(&'static [u8], &'static [u8])> {
+    let response = MODULE_REQUEST.response()?;
+    let [dawn, config] = response.modules() else { return None };
+    Some((dawn.data(), config.data()))
+}
+
+pub fn initrd() -> Option<&'static [u8]> {
+    boot_modules().map(|(dawn, _)| dawn)
+}
+
+pub fn volume_boot_record() -> Option<&'static [u8]> {
+    let (_, record) = boot_modules()?;
+    (record.len() == 20 && record.starts_with(b"VBR1")).then_some(record)
 }

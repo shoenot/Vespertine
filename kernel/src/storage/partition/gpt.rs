@@ -1,5 +1,6 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use vespertine_abi::PartitionGuid;
 
 use crate::drivers::virtio::blk::BlockTransferFuture;
 use crate::memory::{
@@ -21,6 +22,18 @@ pub struct GptGuid {
     pub c: u16,
     pub d: [u8; 2],
     pub e: [u8; 6],
+}
+
+impl From<GptGuid> for PartitionGuid {
+    fn from(guid: GptGuid) -> Self {
+        let mut bytes = [0; 16];
+        bytes[0..4].copy_from_slice(&guid.a.to_le_bytes());
+        bytes[4..6].copy_from_slice(&guid.b.to_le_bytes());
+        bytes[6..8].copy_from_slice(&guid.c.to_le_bytes());
+        bytes[8..10].copy_from_slice(&guid.d);
+        bytes[10..16].copy_from_slice(&guid.e);
+        Self(bytes)
+    }
 }
 
 #[derive(Debug)]
@@ -57,28 +70,28 @@ pub struct GptEntry {
 #[derive(Debug)]
 pub struct GptPartition {
     pub raw_device: Arc<dyn AsyncBlockDevice>,
+    pub type_guid: PartitionGuid,
+    pub unique_guid: PartitionGuid,
     pub start_sector: u64,
     pub total_sectors: u64,
 }
 
+impl GptPartition {
+    fn absolute_sector(&self, sector: u64, count: u32) -> Result<u64, ()> {
+        let end = sector.checked_add(u64::from(count)).ok_or(())?;
+        if end > self.total_sectors { return Err(()) };
+        self.start_sector.checked_add(sector).ok_or(())
+    }
+}
+
 impl AsyncBlockDevice for GptPartition {
     fn read_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()> {
-        if sector + sectors_count as u64 > self.total_sectors {
-            return Err(());
-        }
-
-        let absolute_sector = self.start_sector + sector;
-        // forward to the hardware driver
+        let absolute_sector = self.absolute_sector(sector, sectors_count)?;
         self.raw_device.read_sectors(absolute_sector, sectors_count, buf_phys)
     }
 
     fn write_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()> {
-        if sector + sectors_count as u64 > self.total_sectors {
-            return Err(());
-        }
-
-        let absolute_sector = self.start_sector + sector;
-        // forward to the hardware driver
+        let absolute_sector = self.absolute_sector(sector, sectors_count)?;
         self.raw_device.write_sectors(absolute_sector, sectors_count, buf_phys)
     }
 
@@ -107,12 +120,11 @@ impl GptTable {
         let entry_lba = header.entry_table_lba;
         let num_entries = header.num_entries as usize;
         let entry_size = header.entry_size as usize;
+
+        if num_entries > 128 || entry_size != 128 { return Err(()) };
+
         let total_table_bytes = num_entries * entry_size;
         let table_sectors = (total_table_bytes + 511) / 512; // round up to sector units
-
-        if num_entries > 128 || entry_size != 128 {
-            return Err(());
-        }
 
         let table_bytes_needed = total_table_bytes + 4095;
         let table_order = calculate_order(table_bytes_needed);
@@ -129,20 +141,29 @@ impl GptTable {
         table_future.await?;
 
         for i in 0..num_entries {
-            unsafe {
-                let entry_offset = i * entry_size;
-                let entry_ptr = (table_buf_virt as *const u8).add(entry_offset) as *const GptEntry;
+            let entry_offset = i * entry_size;
+            let entry_ptr = unsafe { (table_buf_virt as *const u8).add(entry_offset) as *const GptEntry };
+            let entry = unsafe { entry_ptr.read_unaligned() };
+            let type_guid = PartitionGuid::from(entry.part_type_guid);
+            if type_guid.0 == [0; 16] { continue };
 
-                if (*entry_ptr).part_type_guid.a == 0 && (*entry_ptr).part_type_guid.b == 0 {
-                    continue; //slot empty
-                }
-
-                let starting_lba = (*entry_ptr).starting_lba;
-                let ending_lba = (*entry_ptr).ending_lba;
-                let total_sectors = (ending_lba - starting_lba) + 1;
-
-                partitions.push(GptPartition { raw_device: Arc::clone(&raw_device), start_sector: starting_lba, total_sectors });
+            let start = entry.starting_lba;
+            let end = entry.ending_lba;
+            if start < header.first_lba || end > header.last_lba {
+                return Err(());
             }
+
+            let total_sectors = end.checked_sub(start)
+                .and_then(|length| length.checked_add(1))
+                .ok_or(())?;
+
+            partitions.push(GptPartition {
+                raw_device: raw_device.clone(),
+                type_guid,
+                unique_guid: PartitionGuid::from(entry.uniq_part_guid),
+                start_sector: start,
+                total_sectors,
+            });
         }
 
         ALLOCATOR.free_order(table_buf_phys as usize, table_order);

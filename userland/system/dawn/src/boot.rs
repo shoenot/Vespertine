@@ -45,25 +45,86 @@ use crate::construct::{
 };
 use crate::handle::Owned;
 use crate::issue;
+use vespertine_abi::PartitionGuid;
+use vstd::volume::{VolumeInfo, VolumeInventory};
 
-const DISK: R =
-    R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
+const DISK: R = R::TRAVERSE
+    .union(R::LIST)
+    .union(R::READ)
+    .union(R::EXECUTE)
+    .union(R::WRITE)
+    .union(R::CREATE)
+    .union(R::REMOVE)
+    .union(R::MUTATE);
+
 const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
 const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
 const READY_TIMEOUT_NS: usize = 10_000_000_000;
 const MIB: usize = 1024 * 1024;
 
+
+pub struct Attached {
+    pub info: VolumeInfo,
+    pub handle: Owned,
+}
+
+pub struct BootVolumes {
+    entries: Vec<Attached>,
+    root_index: usize,
+}
+
+impl BootVolumes {
+    pub fn discover(inventory: VolumeInventory) -> Result<Self, Error> {
+        let record = env::startup_bytes();
+        if record.len() != 20 || &record[..4] != b"VBR1" {
+            return Err(Error::io("missing or invalid volume boot record".into()));
+        }
+        let wanted = PartitionGuid(record[4..].try_into().unwrap());
+
+        let count = inventory.count()?;
+        let mut entries = Vec::with_capacity(count);
+        let mut root_index = None;
+
+        for index in 0..count {
+            let info = inventory.describe(index)?;
+            println!(
+                "[INFO] [dawn] volume {} guid={} start={} sectors={}",
+                info.attachment, info.unique_guid,
+                info.start_sector, info.total_sectors,
+            );
+
+            if info.unique_guid == wanted {
+                if root_index.is_some() {
+                    return Err(Error::io(format!("duplicate root GUID {wanted}")));
+                }
+                root_index = Some(index);
+            }
+
+            let handle = Owned::new(inventory.acquire(info.attachment)?);
+            entries.push(Attached { info, handle });
+        }
+
+        let root_index = root_index
+            .ok_or_else(|| Error::io(format!("configured root GUID {wanted} is absent")))?;
+
+        Ok(Self { entries, root_index })
+    }
+
+    pub fn root(&self) -> &Attached {
+        &self.entries[self.root_index]
+    }
+}
+
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
 #[derive(Clone, Copy)]
 pub struct BootCaps {
-    pub volume: HandleID,
+    pub inventory: HandleID,
     pub memory: HandleID,
     pub procman: HandleID,
     pub services_tree: HandleID,
     pub devices_tree: HandleID,
     pub service_publish: HandleID,
     pub device_publish: HandleID,
-    pub sysinfo: HandleID,
     pub serial: HandleID,
     pub framebuffer: HandleID,
     pub null: HandleID,
@@ -77,14 +138,13 @@ fn required(tag: CapabilityID) -> Result<HandleID, Error> {
 impl BootCaps {
     pub fn take() -> Result<Self, Error> {
         Ok(Self {
-            volume: required(CAP_BOOT_VOLUME)?,
+            inventory: required(CAP_BOOT_VOLUME_INVENTORY)?,
             memory: required(CAP_BOOT_MEMORY_MANAGER)?,
             procman: required(CAP_PROCMAN)?,
             services_tree: required(CAP_BOOT_SERVICES_TREE)?,
             devices_tree: required(CAP_BOOT_DEVICES_TREE)?,
             service_publish: required(CAP_SERVICE_PUBLISH)?,
             device_publish: required(CAP_DEVICE_PUBLISH)?,
-            sysinfo: required(CAP_SYSINFO)?,
             serial: required(CAP_SERIAL_WRITE)?,
             framebuffer: required(CAP_BOOT_FRAMEBUFFER)?,
             null: required(CAP_NULL)?,
@@ -95,8 +155,10 @@ impl BootCaps {
 
 /// dawn's own view: the persistent volume plus the live publication trees
 /// dawn resolves through this handle explicitly: its startup root is the empty bootstrap view
-pub fn management_view(caps: &BootCaps) -> Result<Namespace, Error> {
-    let disk = Volume::borrow_handle(caps.volume).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
+pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Error> {
+    let disk = Volume::borrow_handle(root)
+        .mount(DISK)
+        .map_err(|error| error.context("mounting the system volume"))?;
     Namespace::create_with_manager(
         caps.procman,
         &[
@@ -121,8 +183,8 @@ pub fn management_view(caps: &BootCaps) -> Result<Namespace, Error> {
 }
 
 /// publish the kernel objects that need no provider
-pub fn publish_kernel_objects(caps: &BootCaps) -> Result<(), Error> {
-    link_object(caps.service_publish, "System", caps.sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
+pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), Error> {
+    link_object(caps.service_publish, "System", sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
     link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
     link_object(caps.device_publish, "Random", caps.random).map_err(|error| error.context("publishing /Devices/Random"))?;
@@ -264,3 +326,5 @@ pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Resu
         .map_err(|error| error.context(format_args!("binding device '{name}'")))?;
     Ok(Binding { at: AbsPath::new(at)?, source: BindingSource::Object { handle: Owned::new(handle), rights } })
 }
+
+

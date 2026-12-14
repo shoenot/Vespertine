@@ -53,9 +53,17 @@ enum Commands {
     },
     /// build bootable iso image
     Iso {
-        /// include kernel diagnostics in the ISO
         #[arg(long)]
         diagnostics: bool,
+
+        #[arg(long, default_value = "target/disk.img")]
+        disk: PathBuf,
+
+        #[arg(long, default_value_t = 1)]
+        root_slot: u32,
+
+        #[arg(long, default_value = "target/build/kernel-x86_64.iso")]
+        output: PathBuf,
     },
     Run {
         /// launch QEMU with gdb stub and interrupt logging
@@ -100,18 +108,18 @@ fn run() -> Result<(), String> {
         Commands::Runtimes => runtimes::package_runtimes(&root),
         Commands::Update => {
             build(&root)?;
-            build_iso(&root, &iso)?;
-            refresh_disk(&root, &stage, &disk)
-        }
+            refresh_disk(&root, &stage, &disk)?;
+            build_iso(&root, &iso, &disk, 1)
+        },
         Commands::Reset => reset_disk(&root, &stage, &disk),
         Commands::Pull { dest } => pull_partition(&disk, &root.join(dest)),
         Commands::Push { source, guest } => push_files(&stage, &disk, &source, &guest),
-        Commands::Iso { diagnostics } => {
+        Commands::Iso { diagnostics, disk, root_slot, output } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
             native::compile(&root, &["dawn".into()])?;
-            build_iso(&root, &iso)
-        }
+            build_iso(&root, &root.join(output), &root.join(disk), root_slot)
+        },
         Commands::Run {
             debug,
             smp,

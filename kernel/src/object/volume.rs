@@ -1,13 +1,16 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
+use vpacket::volume::{VolumeInfo, VOLUME_INFO_SIZE};
 use vespertine_abi::{
-    AccessRights, FsStats, HandleID, Invocation, VolumeOp,
+    AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
 };
 
 use crate::executor::async_mutex::AsyncMutex;
+use crate::object::InvocationResult;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -19,6 +22,7 @@ use crate::object::namespace::resolver::adapter::{
     ProcessNamespace,
 };
 use crate::object::obj::KernelObject;
+use crate::object::system::System;
 use crate::process::current_process;
 use crate::storage::fs::backing::{
     DirRef, Identity, Rights, RootIssuer,
@@ -35,7 +39,7 @@ pub struct MountedFilesystem {
 
 #[async_trait]
 pub trait VolumeBackend: Debug + Send + Sync {
-    async fn open_root(&self) -> Result<MountedFilesystem, InvocationError>;
+    async fn open_root(&self) -> InvocationResult<MountedFilesystem>;
 }
 
 #[derive(Debug)]
@@ -51,7 +55,7 @@ impl Volume {
         Arc::new(Self { backend, identity: Arc::new(()), max_ceiling, mounted: AsyncMutex::new(None) })
     }
 
-    async fn issuer(&self) -> Result<Arc<dyn RootIssuer>, InvocationError> {
+    async fn issuer(&self) -> InvocationResult<Arc<dyn RootIssuer>> {
         let mut mounted = self.mounted.lock().await;
         if mounted.is_none() {
             *mounted = Some(self.backend.open_root().await?);
@@ -59,7 +63,7 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> Result<usize, InvocationError> {
+    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> InvocationResult<usize> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
@@ -74,7 +78,7 @@ impl Volume {
         Ok(handle.0)
     }
 
-    pub async fn fs_stats(&self) -> Result<FsStats, InvocationError> {
+    pub async fn fs_stats(&self) -> InvocationResult<FsStats> {
         let root = {
             let mounted = self.mounted.lock().await;
             mounted.as_ref().ok_or(InvocationError::WouldBlock)?.root.clone()
@@ -87,7 +91,7 @@ impl Volume {
 impl KernelObject for Volume {
     fn type_name(&self) -> &'static str { "Volume" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
         match invocation {
             Invocation::Volume(VolumeOp::Mount { ceiling }) => {
@@ -121,3 +125,75 @@ impl KernelObject for Volume {
         }
     }
 }
+
+#[derive(Debug)]
+struct AttachedVolume {
+    info: VolumeInfo,
+    volume: Arc<Volume>,
+}
+
+#[derive(Debug)]
+pub struct VolumeInventory {
+    entries: Vec<AttachedVolume>,
+}
+
+impl VolumeInventory {
+    pub(crate) fn new(volumes: impl IntoIterator<Item = (VolumeInfo, Arc<Volume>)>) -> Arc<Self> {
+        let entries = volumes.into_iter()
+            .map(|(info, volume)| AttachedVolume { info, volume })
+            .collect();
+        Arc::new(Self { entries })
+    }
+
+    fn attached(&self, attachment: usize) -> InvocationResult<&AttachedVolume> {
+        self.entries.iter().find(|entry| entry.info.attachment == attachment as u64)
+            .ok_or(InvocationError::NotFound)
+    }
+}
+
+#[async_trait]
+impl KernelObject for VolumeInventory {
+    fn type_name(&self) -> &'static str { "VolumeInventory" }
+    
+    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        match invocation {
+            Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                let entry = self.entries.iter().find(|entry| entry.info.attachment == attachment as u64)
+                    .ok_or(InvocationError::NotFound)?;
+
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let handle = process.handles.write().insert(entry.volume.clone(), AccessRights::READ | AccessRights::CREATE);
+                Ok(handle.0)
+            },
+            Invocation::VolumeInventory(VolumeInventoryOp::Count) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                Ok(self.entries.len())
+            },
+            Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
+                calling_rights.err_if_no(AccessRights::READ)?;
+                if len < VOLUME_INFO_SIZE {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                let entry = self.entries.get(index).ok_or(InvocationError::NotFound)?;
+                let bytes = entry.info.encode().map_err(|_| InvocationError::InvalidArgument)?;
+                if bytes.len() != VOLUME_INFO_SIZE {
+                    return Err(InvocationError::InvalidArgument);
+                }
+                unsafe { ctx.write_buffer(buffer_ptr, &bytes)? };
+                Ok(bytes.len())
+            },
+            Invocation::VolumeInventory(VolumeInventoryOp::CreateSystemInfo { attachment }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                let entry = self.attached(attachment)?;
+                let system = Arc::new(System::new(entry.volume.clone()));
+
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let handle = process.handles.write().insert(system, AccessRights::READ);
+                Ok(handle.0)
+            },
+            _ => Err(InvocationError::UnsupportedOperation),
+        }
+    }
+}
+

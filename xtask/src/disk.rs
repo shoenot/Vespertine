@@ -343,3 +343,38 @@ fn ensure_install_roots(stage: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(crate) fn root_boot_record(disk_img: &Path, root_slot: u32) -> Result<[u8; 20], String> {
+    let mut disk = File::open(disk_img)
+        .map_err(|e| format!("opening {}: {e}", disk_img.display()))?;
+
+    let mut header = [0u8; 512];
+    read_at(&mut disk, 512, &mut header)?;
+    if &header[..8] != b"EFI PART" {
+        return Err(format!("{} has no primary GPT", disk_img.display()));
+    }
+
+    let table_lba = u64::from_le_bytes(header[72..80].try_into().unwrap());
+    let count = u32::from_le_bytes(header[80..84].try_into().unwrap());
+    let size = u32::from_le_bytes(header[84..88].try_into().unwrap());
+
+    if root_slot == 0 || root_slot > count || size != 128 {
+        return Err(format!("invalid root slot {root_slot} or GPT entry size {size}"));
+    }
+
+    let entry_offset = u64::from(root_slot - 1) * u64::from(size);
+    let offset = table_lba.checked_mul(512)
+        .and_then(|table| table.checked_add(entry_offset))
+        .ok_or_else(|| String::from("GPT entry offset overflow"))?;
+
+    let mut entry = [0u8; 128];
+    read_at(&mut disk, offset, &mut entry)?;
+    if entry[..16] == [0; 16] || entry[16..32] == [0; 16] {
+        return Err(format!("GPT slot {root_slot} has no root partition GUID"));
+    }
+
+    let mut record = [0u8; 20];
+    record[..4].copy_from_slice(b"VBR1");
+    record[4..].copy_from_slice(&entry[16..32]);
+    Ok(record)
+}

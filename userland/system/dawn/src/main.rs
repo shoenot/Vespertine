@@ -35,8 +35,13 @@ const PARK_NS: usize = 3_600_000_000_000;
 #[vapp::main]
 fn main() -> Result<(), Error> {
     let caps = BootCaps::take()?;
-    let view = boot::management_view(&caps)?;
-    boot::publish_kernel_objects(&caps)?;
+    let inventory = vstd::volume::VolumeInventory::borrow_handle(caps.inventory);
+    let volumes = boot::BootVolumes::discover(inventory)?;
+
+    let root = volumes.root();
+    let view = boot::management_view(&caps, root.handle.id())?;
+    let sysinfo = crate::handle::Owned::new(inventory.create_system_info(root.info.attachment)?);
+    boot::publish_kernel_objects(&caps, sysinfo.id())?;
 
     let mut running = Vec::with_capacity(PROVIDERS.len() + 1);
     for provider in PROVIDERS {
@@ -46,7 +51,7 @@ fn main() -> Result<(), Error> {
 
     let log = Arc::new(boot::connect_log(&view)?);
     let account = issue::default_account(&view).map_err(|error| error.context("issuing the desktop account"))?;
-    let launcher = Arc::new(Launcher { caps, view, account });
+    let launcher = Arc::new(Launcher { caps, view, account, volumes });
 
     let (portal, accept) = create_portal(CAP_LAUNCHER_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     link_object(caps.service_publish, "Launcher", portal.handle()).map_err(|error| error.context("publishing /Services/Launcher"))?;

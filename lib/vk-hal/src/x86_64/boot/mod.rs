@@ -52,3 +52,7 @@ pub(crate) fn for_each_ap(mut f: impl FnMut(ApplicationProcessor)) { limine::for
 pub(crate) fn start_ap(processor: ApplicationProcessor, entry: ApplicationProcessorEntry, cpu_local: CpuLocalPtr) {
     limine::start_ap(processor, entry, cpu_local);
 }
+
+pub fn volume_boot_record() -> Option<&'static [u8]> {
+    limine::volume_boot_record()
+}

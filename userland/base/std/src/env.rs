@@ -66,6 +66,15 @@ pub fn cwd_descendant_rights() -> AccessRights { pkg().cwd_descendant_rights }
 
 pub fn task_group() -> HandleID { pkg().task_group_handle }
 
+pub fn startup_bytes() -> &'static [u8] {
+    let p = pkg();
+    if p.startup_len == 0 || p.startup_ptr.is_null() {
+        return &[];
+    }
+
+    unsafe { core::slice::from_raw_parts(p.startup_ptr, p.startup_len) }
+}
+
 pub fn capability(capability: CapabilityID) -> Option<CapabilityGrant> {
     capabilities().iter().copied().find(|g| g.capability == capability)
 }

@@ -10,6 +10,7 @@ use vespertine_abi::{
     AccessRights as R, CapabilityGrant, CapabilityID, HandleID, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials
 };
 use vespertine_common::once::KernelOnceCell;
+use vpacket::volume::VolumeInfo;
 
 use crate::cpu::current_core_mut;
 use crate::drivers::keyboard::kbd_processor_thread;
@@ -35,7 +36,7 @@ use crate::object::vfs::{
     kernel_invoke,
     kernel_register_obj,
 };
-use crate::object::volume::Volume;
+use crate::object::volume::{Volume, VolumeInventory};
 use crate::process::procman::ProcessManager;
 use crate::process::{
     INIT_PID,
@@ -85,12 +86,14 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         capabilities.push(boot_grant(CAP_SERIAL_WRITE, HandleEntry::direct(create_serial_sink(), R::WRITE)));
         #[cfg(feature = "diagnostics")]
         {
-            let volume = capabilities.iter().find(|grant| grant.capability == CAP_BOOT_VOLUME).expect("boot volume grant").id;
+            let volume = capabilities.iter().find(|grant| grant.capability == CAP_BOOT_VOLUME_INVENTORY).expect("boot volume grant").id;
             tests::run_post_vfs_tests(pm_handle, volume).await;
         }
 
         let image = hal::boot::initrd().expect("[FATAL] Expected one boot module containing Dawn");
         assert!(image.starts_with(b"\x7fELF"), "[FATAL] Dawn initrd does not contain an ELF");
+
+        let record = hal::boot::volume_boot_record().expect("[FATAL] Missing or invalid volume boot record");
 
         let exec_handle = kernel_register_obj(Arc::new(FileObj::new(image.as_ptr(), image.len())), R::READ | R::EXECUTE);
         let screen_handle = kernel_register_obj(Arc::new(ScreenWriter {}), R::WRITE);
@@ -123,8 +126,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             has_descendant_grants: true,
             pool: init_pool,
             interpreter: HandleID::NONE,
-            startup_ptr: 0,
-            startup_len: 0,
+            startup_ptr: record.as_ptr() as usize,
+            startup_len: record.len(),
             task_group: HandleID::NONE,
             caught: ProcSignalSet::EMPTY,
         };
@@ -161,12 +164,21 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
     // discover system partition
     let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
     let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
-    let partition = gpt.partitions.into_iter().next().expect("[FATAL] No system partition");
+    let inventory = VolumeInventory::new(
+        gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
+            let info = VolumeInfo {
+                attachment: index as u64 + 1,
+                unique_guid: partition.unique_guid,
+                type_guid: partition.type_guid,
+                start_sector: partition.start_sector,
+                total_sectors: partition.total_sectors,
+            };
 
-    let backend = Arc::new(Ext2Backend::new(partition));
-    let volume = Volume::new(backend, R::all());
-
-    let system = Arc::new(System::new(volume.clone()));
+            let backend = Arc::new(Ext2Backend::new(partition));
+            let volume = Volume::new(backend, R::all());
+            (info, volume)
+        }),
+    );
     let services = Arc::new(Directory::new());
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;
@@ -178,7 +190,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
         BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE)).await.expect("boot devices tree");
 
     alloc::vec![
-        boot_grant(CAP_BOOT_VOLUME, HandleEntry::direct(volume, R::READ | R::CREATE)),
+        boot_grant(CAP_BOOT_VOLUME_INVENTORY, HandleEntry::direct(inventory, R::READ | R::CREATE)),
         boot_grant(CAP_BOOT_MEMORY_MANAGER, HandleEntry::direct(Arc::new(MemoryManager {}), R::all())),
         boot_grant(CAP_BOOT_FRAMEBUFFER, HandleEntry::direct(Arc::new(init_framebuffer()), R::all())),
         boot_grant(CAP_BOOT_SERVICES_TREE, services_tree.into_entry()),
@@ -186,7 +198,6 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
         boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE)),
         boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE)),
         boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE)),
-        boot_grant(CAP_SYSINFO, HandleEntry::direct(system, R::READ)),
         boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE)),
         boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE)),
     ]

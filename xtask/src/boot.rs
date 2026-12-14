@@ -54,7 +54,7 @@ pub(crate) fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), St
     run_cmd(cmd, "building kernel")
 }
 
-pub(crate) fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
+pub(crate) fn build_iso(root: &Path, iso_path: &Path, disk: &Path, root_slot: u32) -> Result<(), String> {
     ensure_limine(root)?;
 
     let iso_root = iso_path.with_extension("root");
@@ -66,6 +66,9 @@ pub(crate) fn build_iso(root: &Path, iso_path: &Path) -> Result<(), String> {
     copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
     let dawn_elf = root.join("target").join(TARGET_NAME).join("release/dawn");
     copy_file(&dawn_elf, &iso_root.join("boot/vespertine.initrd"))?;
+    let record = crate::disk::root_boot_record(disk, root_slot)?;
+    std::fs::write(iso_root.join("boot/boot-volumes.bin"), record)
+        .map_err(|e| format!("writing volume boot record: {e}"))?;
     copy_file(
         &root.join("assets/limine.conf"),
         &iso_root.join("boot/limine/limine.conf"),

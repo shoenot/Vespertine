@@ -36,7 +36,7 @@ use vstd::{
 
 use crate::boot::{
     self,
-    BootCaps,
+    BootCaps, BootVolumes,
 };
 use crate::construct::{
     AbsPath,
@@ -63,7 +63,7 @@ use crate::plan::{
     config_error,
 };
 
-const APP_MEMORY: usize = 128 * 1024 * 1024;
+const APP_MEMORY: usize = 2 * 1024 * 1024 * 1024;
 
 const UNBUNDLED_POLICY: &str = "/System/Policy/Unbundled.toml";
 
@@ -80,6 +80,7 @@ pub struct Launcher {
     pub caps: BootCaps,
     pub view: Namespace,
     pub account: Account,
+    pub volumes: BootVolumes,
 }
 
 pub struct Inputs {
@@ -222,7 +223,7 @@ impl Launcher {
                     trees.push((path.clone(), *rights));
                 },
                 PlannedBind::Home { rights } => {
-                    let source = issue::export_home(self.caps.volume, &self.view, &self.account, *rights)?;
+                    let source = issue::export_home(self.volumes.root().handle.id(), &self.view, &self.account, *rights)?;
                     bindings.push(Binding { at: AbsPath::new(&self.account.home)?, source });
                     trees.push((self.account.home.clone(), *rights));
                 },
@@ -237,7 +238,7 @@ impl Launcher {
                     self.bind_system(*rights, &keep, &mut bindings, &mut trees)?;
                 },
                 PlannedBind::Account { rights } => {
-                    let source = issue::export(self.caps.volume, &self.view, &self.account.root, *rights)?;
+                    let source = issue::export(self.volumes.root().handle.id(), &self.view, &self.account.root, *rights)?;
                     bindings.push(Binding { at: AbsPath::new(&self.account.root)?, source });
                     trees.push((self.account.root.clone(), *rights));
                 },
@@ -257,7 +258,7 @@ impl Launcher {
                     )));
                 },
                 None => {
-                    let source = issue::export(self.caps.volume, &self.view, LIBRARIES, LIBRARY_RIGHTS)?;
+                    let source = issue::export(self.volumes.root().handle.id(), &self.view, LIBRARIES, LIBRARY_RIGHTS)?;
                     bindings.push(Binding { at: AbsPath::new(LIBRARIES)?, source });
                     trees.push((LIBRARIES.into(), LIBRARY_RIGHTS));
                 },
@@ -339,7 +340,7 @@ impl Launcher {
     fn bind_system(&self, rights: R, keep: &[&str], bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
         self.expand_volume("", keep, rights, bindings, trees)?;
 
-        let alias = issue::export(self.caps.volume, &self.view, "/", rights)?;
+        let alias = issue::export(self.volumes.root().handle.id(), &self.view, "/", rights)?;
         bindings.push(Binding { at: AbsPath::new("/Volumes/Root")?, source: alias });
         trees.push(("/Volumes/Root".into(), rights));
 
@@ -386,7 +387,7 @@ impl Launcher {
                 self.expand_volume(&path, keep, rights, bindings, trees)?;
                 continue;
             }
-            match issue::export(self.caps.volume, &self.view, &path, rights) {
+            match issue::export(self.volumes.root().handle.id(), &self.view, &path, rights) {
                 Ok(source) => {
                     bindings.push(Binding { at: AbsPath::new(&path)?, source });
                     trees.push((path, rights));
@@ -439,7 +440,7 @@ impl Launcher {
     fn posix_environment(&self, app_id: &str) -> Result<Vec<(String, String)>, Error> {
         let config = format!("{}/Config", self.account.root);
         let rights = R::TRAVERSE | R::LIST | R::READ;
-        let source = match issue::export(self.caps.volume, &self.view, &config, rights) {
+        let source = match issue::export(self.volumes.root().handle.id(), &self.view, &config, rights) {
             Ok(source) => source,
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
