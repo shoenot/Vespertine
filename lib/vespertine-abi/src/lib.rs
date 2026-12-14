@@ -46,6 +46,9 @@ pub use wire::*;
 mod system;
 pub use system::*;
 
+mod volume;
+pub use volume::*;
+
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HandleID(pub usize);

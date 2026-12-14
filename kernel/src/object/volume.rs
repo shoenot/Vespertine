@@ -4,7 +4,7 @@ use core::fmt::Debug;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, FsStats, HandleID, Invocation, VolumeOp,
+    AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeOp,
 };
 
 use crate::executor::async_mutex::AsyncMutex;
@@ -120,4 +120,19 @@ impl KernelObject for Volume {
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }
+}
+
+#[derive(Debug)]
+struct AttachedVolume {
+    attachment: usize,
+    unique_guid: PartitionGuid,
+    type_guid: PartitionGuid,
+    start_sector: u64,
+    total_sectors: u64,
+    volume: Arc<Volume>,
+}
+
+#[derive(Debug)]
+pub struct VolumeInventory {
+    entries: Vec<AttachedVolume>,
 }

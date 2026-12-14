@@ -441,3 +441,11 @@ pub enum TaskGroupOp {
     Assign { process: HandleID },
     GetInfo { info_ptr: usize },
 }
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum VolumeInventoryOp {
+    Count, 
+    Describe { index: usize, buffer_ptr: usize, len: usize },
+    Acquire { attachment: usize },
+}

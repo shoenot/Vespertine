@@ -1,5 +1,5 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeOp, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 208;
@@ -64,6 +64,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         15 => Invocation::SetEvent { signals: decode_signal(bytes, 8)? },
         16 => Invocation::Volume(decode_volume(op)?),
         17 => Invocation::TaskGroup(decode_task_group(op)?),
+        17 => Invocation::VolumeInventory(decode_volume_inventory(op)?),
         _ => return Err(BAD),
     })
 }
@@ -417,3 +418,14 @@ fn decode_task_group(op: &[u8]) -> Result<TaskGroupOp, SysError> {
         _ => return Err(BAD),
     })
 }
+
+fn decode_volume_inventory(op: &[u8]) -> Result<VolumeInventoryOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        1 => VolumeInventoryOp::Count,
+        2 => VolumeInventoryOp::Describe { index: word(b, 0)?, buffer_ptr: word(b, 8)?, len: word(b, 16)? },
+        3 => VolumeInventoryOp::Acquire { attachment: word(b, 0)? },
+        _ => return Err(BAD),
+    })
+}
+
