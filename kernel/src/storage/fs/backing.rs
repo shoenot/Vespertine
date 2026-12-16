@@ -8,7 +8,7 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    ACCEPT_ANY, AccessRights, DirEntryType, FileStat, FsStats, ObjectType, UserID, accept_bit,
+    ACCEPT_ANY, AccessRights, Delegation, DirEntryType, FileStat, FsStats, ObjectType, UserID, accept_bit,
 };
 
 use crate::object::invoke::InvocationError;
@@ -118,7 +118,7 @@ impl Entry {
 
 pub enum OpenValue {
     Directory { id: Identity, dir: DirRef },
-    Object { id: Identity, description: KObj },
+    Object { id: Identity, description: KObj, delegation: Delegation },
 }
 
 pub struct BackingOpened {

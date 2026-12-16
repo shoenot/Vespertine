@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{Arc, Weak};
@@ -90,7 +91,7 @@ pub struct LifecycleState {
     pub(super) notification_claim: Option<NotificationClaim>,
     pub(super) exec_in_progress: bool,
     pub(super) task_group: Arc<TaskGroup>,
-    pub(super) spawner: Weak<ProcessControlBlock>,
+    pub(super) exit_recipient: Weak<ProcessControlBlock>,
 }
 
 unsafe impl Send for LifecycleState {}
@@ -176,8 +177,8 @@ impl<'a> WaitManyFuture<'a> {
                 }
                 let entry = table.resolve_entry(handle, required)?;
                 if signal.contains(Signal::PEER_CLOSED) &&
-                    !entry.rights.contains(AccessRights::READ) &&
-                    !entry.rights.contains(AccessRights::WRITE)
+                    !entry.authority.rights.contains(AccessRights::READ) &&
+                    !entry.authority.rights.contains(AccessRights::WRITE)
                 {
                     return Err(InvocationError::AccessDenied);
                 }
@@ -242,11 +243,18 @@ impl KernelObject for ProcessControlBlock {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::Proc(ProcOp::Resume) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.resume_initial_thread();
+                Ok(0)
+            },
+            Invocation::Proc(ProcOp::ResumeAsChild) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
+                self.start_initial_thread(Some(caller))?;
                 Ok(0)
             },
             Invocation::Proc(ProcOp::Terminate { reason }) => {
@@ -355,7 +363,9 @@ impl KernelObject for ProcessControlBlock {
             Invocation::Proc(ProcOp::InsertHandle { source_handle, rights, descendant_rights }) => {
                 calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let entry = caller.handles.read().resolve_entry(source_handle, rights)?.attenuated(rights, descendant_rights)?;
+                let entry = caller.handles.read()
+                    .resolve_entry(source_handle, rights)?
+                    .transferred(rights, descendant_rights)?;
                 Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {

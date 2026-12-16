@@ -43,7 +43,7 @@ fn config_error(error: ConfigError) -> Error {
 
 pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx trust-unsafe\n\
-        approves every installed bundle's manifest as its launch policy. development only";
+        approves installed manifests except unrestricted launchers. development only";
     let matches = Command::new("trust-unsafe").options(OPTIONS).parse(args).map_err(Error::from)?;
 
     if matches.flag("help") {
@@ -66,9 +66,12 @@ pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(
     let mut rows = out.records(TRUSTED)?;
     for bundle in &bundles {
         match trust(bundle) {
-            Ok((app, policy, written)) => {
+            Ok(Some((app, policy, written))) => {
                 let result = if written { "written" } else { "unchanged" };
                 rows.row(&[Field::Text(&app), Field::Text(bundle), Field::Text(&policy), Field::Text(result)], || None)?;
+            },
+            Ok(None) => {
+                rows.row(&[Field::Text(""), Field::Text(bundle), Field::Text(""), Field::Text("manual policy")], || None)?;
             },
             Err(error) => {
                 failed += 1;
@@ -84,11 +87,11 @@ pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(
     Ok(())
 }
 
-fn trust(bundle: &str) -> Result<(String, String, bool), Error> {
+fn trust(bundle: &str) -> Result<Option<(String, String, bool)>, Error> {
     let manifest_path = format!("{bundle}/manifest.toml");
     let manifest =
         File::open(&Path::new(&manifest_path))?.read_to_string().map_err(|e| e.context(format_args!("cannot read '{manifest_path}'")))?;
-    let policy = unsafe_policy(&manifest, &manifest_path).map_err(config_error)?;
+    let Some(policy) = unsafe_policy(&manifest, &manifest_path).map_err(config_error)? else { return Ok(None) };
 
     let path = format!("{POLICY_APPS}/{}.toml", policy.app);
     let current = match File::open(&Path::new(&path)) {
@@ -97,11 +100,11 @@ fn trust(bundle: &str) -> Result<(String, String, bool), Error> {
         Err(error) => return Err(error),
     };
     if current.as_deref() == Some(policy.text.as_str()) {
-        return Ok((policy.app, path, false));
+        return Ok(Some((policy.app, path, false)));
     }
 
     replace(&path, policy.text.as_bytes())?;
-    Ok((policy.app, path, true))
+    Ok(Some((policy.app, path, true)))
 }
 
 fn replace(path: &str, bytes: &[u8]) -> Result<(), Error> {

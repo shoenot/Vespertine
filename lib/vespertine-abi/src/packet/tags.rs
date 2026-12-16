@@ -16,4 +16,6 @@ pub const TYPE_LIST: u32 = 3;
 pub const TYPE_DATETIME: u32 = 4;
 pub const TYPE_FILESIZE: u32 = 5;
 pub const TYPE_USER: u32 = 6;
+/// Length-prefixed binary value, distinct from a raw KIND_BYTES packet.
+pub const TYPE_BYTES: u32 = 7;
 pub const TYPE_FIRST_RECORD: u32 = 256;

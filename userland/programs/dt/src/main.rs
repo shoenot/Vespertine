@@ -55,7 +55,7 @@ fn main() {
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let argv = env::args();
-    let args = argv.get(1..).unwrap_or_default();
+    let args = argv.as_slice();
 
     let (command, options) = match args.split_first() {
         None => ("now", &[][..]),

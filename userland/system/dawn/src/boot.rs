@@ -5,6 +5,7 @@ use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
     CapabilityID,
+    Delegation,
     DirectoryOp,
     Invocation,
     MemManOp,
@@ -163,16 +164,19 @@ pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Err
         caps.procman,
         &[
             NamespaceBinding {
+                delegation: Delegation::Inheritable,
                 destination: "/Volumes/Root",
                 source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
                 ceiling: DISK.directory_operations(),
             },
             NamespaceBinding {
+                delegation: Delegation::Inheritable,
                 destination: "/Services",
                 source: NamespaceSource::Tree { handle: caps.services_tree, descendant_ceiling: R::READ | R::WRITE | R::CREATE },
                 ceiling: R::TRAVERSE | R::LIST,
             },
             NamespaceBinding {
+                delegation: Delegation::Inheritable,
                 destination: "/Devices",
                 source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::READ | R::WRITE },
                 ceiling: R::TRAVERSE | R::LIST,
@@ -214,7 +218,7 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 pub struct Running {
-    pub name: &'static str,
+    pub name: alloc::string::String,
     pub process: Process,
 }
 
@@ -228,13 +232,13 @@ pub fn start(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<R
     let process = construct(caps.procman, spec).map_err(context)?;
 
     await_ready(&event, &process).map_err(context)?;
-    Ok(Running { name: provider.name, process })
+    Ok(Running { name: provider.name.into(), process })
 }
 
 fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: Owned) -> Result<ChildSpec, Error> {
     let mut bindings = Vec::with_capacity(provider.trees.len() + provider.services.len() + provider.devices.len());
     for &(path, ceiling) in provider.trees {
-        bindings.push(Binding { at: AbsPath::new(path)?, source: export_tree(view, path, ceiling)? });
+        bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(path)?, source: export_tree(view, path, ceiling)? });
     }
     for &name in provider.services {
         bindings.push(service_binding(view, name)?);
@@ -256,12 +260,15 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
         pool: create_pool(caps.memory, provider.memory)?,
         view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
         slots: alloc::vec![
-            Slot { tag: CAP_SERVICE_PUBLISH, handle: publisher, rights: R::CREATE, descendant_rights: R::new() },
-            Slot { tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
+            Slot { delegation: Delegation::Inheritable, tag: CAP_SERVICE_PUBLISH, handle: publisher, rights: R::CREATE, descendant_rights: R::new() },
+            Slot { delegation: Delegation::Inheritable, tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
         ],
         stdio: Stdio { source: None, sink: Owned::duplicate(env::sink(), R::WRITE)?, report: Owned::duplicate(env::report(), R::WRITE)? },
+        invocation_name: provider.name.into(),
         args: Vec::new(),
-        env: Vec::new(),
+        image_env: Vec::new(),
+        startup: Vec::new(),
+        caught: vespertine_abi::ProcSignalSet::EMPTY,
         suspended: false,
         task_group: None,
     })
@@ -318,14 +325,14 @@ pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
     let path = format!("/Services/{name}");
     let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, R::READ)
         .map_err(|error| error.context(format_args!("binding service '{name}'")))?;
-    Ok(Binding { at: AbsPath::new(&path)?, source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ } })
+    Ok(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&path)?, source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ } })
 }
 
 pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Result<Binding, Error> {
     let path = format!("/Devices/{name}");
     let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, rights)
         .map_err(|error| error.context(format_args!("binding device '{name}'")))?;
-    Ok(Binding { at: AbsPath::new(at)?, source: BindingSource::Object { handle: Owned::new(handle), rights } })
+    Ok(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(at)?, source: BindingSource::Object { handle: Owned::new(handle), rights } })
 }
 
 

@@ -293,9 +293,12 @@ fn update_disk_image(stage: &Path, disk_img: &Path) -> Result<(), String> {
     let account_root = stage.join(DEV_USER_ROOT);
     fs::create_dir_all(account_root.join("Temp"))
         .map_err(|err| format!("creating account temporary directory: {err}"))?;
+    fs::create_dir_all(stage.join("Temp"))
+        .map_err(|err| format!("creating shared temporary directory: {err}"))?;
     let mke2fs_script = r#"
         chown -R 0:0 "$1"
         chmod 0755 "$1/Users"
+        chmod 0777 "$1/Temp"
         chmod 0700 "$3" "$3/Home" "$3/Config" "$3/Temp"
         chown -hR -P "$4" "$3"
         mke2fs -q -F -t ext2 -b 4096 -d "$1" "$2"

@@ -1,4 +1,8 @@
 app = "core.vespertine.dusk"
+launcher_image = "/Programs/dusk.app/bin/dusk"
+
+[[bind]]
+capability = "launch-unrestricted"
 
 [[bind]]
 system = true

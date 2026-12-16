@@ -1,3 +1,7 @@
+pub mod adapter;
+mod mutation;
+mod projection;
+
 use alloc::collections::btree_map::{
     BTreeMap,
     Entry,
@@ -8,13 +12,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::{
-    ACCEPT_DIRECTORY,
-    AccessRights as R,
-    ObjectType,
+    ACCEPT_DIRECTORY, AccessRights as R, Delegation, ObjectType,
 };
 
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError as Error;
+use crate::object::namespace::resolver::projection::Views;
 use crate::object::vfs::FileDescription;
 use crate::object::{
     InvocationResult as Result,
@@ -47,11 +50,12 @@ struct Edge {
     binding: Option<Arc<BindingId>>,
     node: Arc<Node>,
     ceiling: Authority,
+    delegation: Delegation,
 }
 
 #[derive(Debug)]
 enum Node {
-    Synthetic(Children),
+    Synthetic { children: Children, keep_empty: bool, views: projection::Views<Node> },
     Backing { id: Identity, dir: DirRef },
     Object { id: Identity, kind: ObjectType, description: Option<KObj> },
     File { id: Identity, file: Arc<dyn KernelFile> },
@@ -61,7 +65,7 @@ enum Node {
 impl Node {
     fn object_type(&self) -> ObjectType {
         match self {
-            Self::Synthetic(_) | Self::Backing { .. } => ObjectType::Directory,
+            Self::Synthetic { .. } | Self::Backing { .. } => ObjectType::Directory,
             Self::Object { kind, .. } => *kind,
             Self::File { .. } | Self::Slot { .. } => ObjectType::File,
         }
@@ -69,7 +73,7 @@ impl Node {
 
     fn identity(&self) -> Option<&Identity> {
         match self {
-            Self::Synthetic(_) | Self::Slot { .. } => None,
+            Self::Synthetic { .. } | Self::Slot { .. } => None,
             Self::Backing { id, .. } | Self::Object { id, .. } | Self::File { id, .. } => Some(id),
         }
     }
@@ -78,7 +82,7 @@ impl Node {
 impl Edge {
     fn child_node(node: Node) -> Self {
         let below = if node.object_type() == ObjectType::Directory { ALL } else { NONE };
-        Self { node: Arc::new(node), ceiling: Authority::new(ALL, below), volume: None, binding: None }
+        Self { node: Arc::new(node), ceiling: Authority::new(ALL, below), delegation: Delegation::Inheritable, volume: None, binding: None }
     }
 
     fn from_lookup(entry: BackingEntry) -> Self {
@@ -94,6 +98,7 @@ impl Edge {
             binding: self.binding.clone(),
             node: entry.node,
             ceiling: entry.ceiling.limited_by(self.ceiling),
+            delegation: self.delegation.min(entry.delegation),
         }
     }
 }
@@ -141,7 +146,10 @@ impl AbsolutePathBuf {
 }
 
 #[derive(Debug, Default)]
-struct BuildDir(BTreeMap<String, BuildEntry>);
+struct BuildDir {
+    entries: BTreeMap<String, BuildEntry>,
+    keep_empty: bool,
+}
 
 #[derive(Debug)]
 enum BuildEntry {
@@ -167,7 +175,7 @@ impl BuildDir {
         let mut parent = self;
         let mut parts = path.split('/').peekable();
         while let Some(name) = parts.next() {
-            let slot = parent.0.entry(String::from(name));
+            let slot = parent.entries.entry(String::from(name));
             if parts.peek().is_none() {
                 return match slot {
                     Entry::Vacant(slot) => {
@@ -189,7 +197,7 @@ impl BuildDir {
     fn insert_directory(&mut self, path: &str) -> Result<()> {
         let mut parent = self;
         for name in path.split('/') {
-            parent = match parent.0.entry(String::from(name)).or_insert_with(|| BuildEntry::Parent(BuildDir::default())) {
+            parent = match parent.entries.entry(String::from(name)).or_insert_with(|| BuildEntry::Parent(BuildDir::default())) {
                 BuildEntry::Parent(child) => child,
                 BuildEntry::Bound(_) => return Err(Error::InvalidArgument),
             };
@@ -197,26 +205,31 @@ impl BuildDir {
         Ok(())
     }
 
+
     fn freeze(self) -> Edge {
-        let children = self
-            .0
-            .into_iter()
+        let children = self.entries.into_iter()
             .map(|(name, entry)| {
                 let child = match entry {
                     BuildEntry::Parent(dir) => dir.freeze(),
                     BuildEntry::Bound(edge) => edge,
                 };
                 (name, child)
-            })
-            .collect();
+            }).collect();
 
-        Edge { volume: None, binding: None, node: Arc::new(Node::Synthetic(children)), ceiling: Authority::new(SYNTHETIC_OPS, ALL) }
+        Edge {
+            volume: None,
+            binding: None,
+            node: Node::synthetic(children, self.keep_empty),
+            ceiling: Authority::new(SYNTHETIC_OPS, ALL),
+            delegation: Delegation::Inheritable,
+        }
     }
 }
 
 #[derive(Debug)]
 struct Namespace {
     root: Edge,
+    views: Views<Namespace>,
 }
 
 impl Namespace {
@@ -225,7 +238,7 @@ impl Namespace {
         for binding in bindings {
             root.insert(binding)?
         }
-        Ok(Arc::new(Self { root: root.freeze() }))
+        Ok(Self::from_root(root.freeze()))
     }
 }
 
@@ -252,10 +265,25 @@ impl Location {
         if child.volume.is_none() {
             child.volume = self.edge().volume.clone();
         }
+
         let inherited = self.edge().ceiling.below;
-        let direct = if matches!(child.node.as_ref(), Node::Synthetic(_)) && child.binding.is_none() { ALL } else { inherited };
-        child.ceiling = child.ceiling.limited_by(Authority::new(direct, inherited));
-        self.route.push(Frame { name: String::from(name), edge: child });
+
+        let direct = if matches!(child.node.as_ref(), Node::Synthetic { .. }) && child.binding.is_none() {
+            ALL
+        } else {
+            inherited
+        };
+
+        child.delegation = child.delegation.min(self.edge().delegation);
+
+        child.ceiling = child.ceiling.limited_by(
+            Authority::new(direct, inherited),
+        );
+
+        self.route.push(Frame {
+            name: String::from(name),
+            edge: child,
+        });
     }
 
     fn same_binding(&self, other: &Location) -> bool {
@@ -311,7 +339,13 @@ impl Opened {
     fn export_object(&self, rights: R) -> Result<ObjectGrant> {
         let Self::Object { location, rights: held, .. } = self else { return Err(Error::TypeMismatch) };
         held.err_if_no(rights)?;
-        Ok(ObjectGrant(Edge { volume: None, binding: None, node: location.edge().node.clone(), ceiling: Authority::new(rights, NONE) }))
+        Ok(ObjectGrant(Edge {
+            volume: None,
+            binding: None,
+            node: location.edge().node.clone(),
+            ceiling: Authority::new(rights, NONE),
+            delegation: location.edge().delegation,
+        }))
     }
 }
 
@@ -361,6 +395,7 @@ impl ReadAttempt {
     }
 }
 
+#[macro_export]
 macro_rules! read_consistently {
     ($attempt:ident, $body:block) => {{
         let mut retries = 0;
@@ -378,8 +413,7 @@ macro_rules! read_consistently {
         }
     }};
 }
-pub(crate) mod adapter;
-mod mutation;
+
 #[cfg(feature = "diagnostics")]
 pub(crate) mod tests;
 
@@ -407,7 +441,7 @@ impl Cursor {
 
     fn push(&mut self, name: &str, edge: Edge) {
         let below = self.current().below;
-        let direct = if matches!(edge.node.as_ref(), Node::Synthetic(_)) && edge.binding.is_none() { self.current().here } else { below };
+        let direct = if matches!(edge.node.as_ref(), Node::Synthetic { .. }) && edge.binding.is_none() { self.current().here } else { below };
         let rights = edge.ceiling.limited_by(Authority::new(direct, below));
         self.location.child(name, edge);
         self.effective.push(rights);
@@ -426,7 +460,7 @@ impl Cursor {
             _ => {
                 let name = Name::new(part)?;
                 let edge = match self.location.edge().node.as_ref() {
-                    Node::Synthetic(children) => {
+                    Node::Synthetic { children, .. } => {
                         let edge = children.get(part).cloned().ok_or(Error::PathNotFound)?;
                         match edge.node.as_ref() {
                             Node::Slot { dir, parent } => {
@@ -460,7 +494,7 @@ impl Cursor {
                     let opened = dir.open_child(Name::new(part)?, self.current(), request).await?;
                     return finish_child(self.location, part, opened);
                 }
-                if let Node::Synthetic(children) = self.location.edge().node.as_ref() &&
+                if let Node::Synthetic { children, .. } = self.location.edge().node.as_ref() &&
                     let Some(slot) = children.get(part) &&
                     let Node::Slot { dir, parent } = slot.node.as_ref()
                 {
@@ -482,20 +516,24 @@ impl Cursor {
     }
 }
 
-fn opened_node(value: OpenValue) -> Node {
+fn opened_edge(value: OpenValue) -> Edge {
     match value {
-        OpenValue::Directory { id, dir } => Node::Backing { id, dir },
-        OpenValue::Object { id, description } => Node::Object { id, kind: description.object_type(), description: Some(description) },
+        OpenValue::Directory { id, dir } => Edge::child_node(Node::Backing { id, dir }),
+        OpenValue::Object { id, description, delegation } => {
+            let mut edge = Edge::child_node(Node::Object { id, kind: description.object_type(), description: Some(description) });
+            edge.delegation = delegation;
+            edge
+        },
     }
 }
 
 fn finish_child(mut location: Location, name: &str, opened: BackingOpened) -> Result<Opened> {
-    location.child(name, Edge::child_node(opened_node(opened.value)));
+    location.child(name, opened_edge(opened.value));
     finish(location, opened.rights)
 }
 
 fn finish_slot(mut location: Location, name: &str, slot: &Edge, opened: BackingOpened) -> Result<Opened> {
-    location.child(name, slot.through(Edge::child_node(opened_node(opened.value))));
+    location.child(name, slot.through(opened_edge(opened.value)));
     finish(location, opened.rights.limited_by(slot.ceiling))
 }
 
@@ -531,7 +569,7 @@ impl NamespaceCap {
         for frame in location.route.iter().skip(1) {
             cursor.authorize(attempt, directory_request(R::TRAVERSE, NONE)).await?;
             let valid = match cursor.location.edge().node.as_ref() {
-                Node::Synthetic(children) => match children.get(&frame.name) {
+                Node::Synthetic { children, .. } => match children.get(&frame.name) {
                     Some(edge) => match edge.node.as_ref() {
                         Node::Slot { dir, parent } => {
                             attempt.observe(dir).await?;
@@ -600,6 +638,7 @@ impl DirectoryCap {
             volume: self.location.edge().volume.clone(),
             binding: None,
             ceiling: held,
+            delegation: self.location.edge().delegation,
         }))
     }
 }

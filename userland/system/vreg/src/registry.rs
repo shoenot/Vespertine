@@ -272,4 +272,12 @@ impl AppRegistry {
             updated_ts,
         })
     }
+
+    pub fn resolve_application(&self, id: &str, entry: Option<&str>) -> Result<ResolvedApplication, Error> {
+        let mut target = self.resolve_app(id)?;
+        if let Some(entry) = entry {
+            target.entrypoint = entry.into();
+        }
+        self.resolve_target_metadata(target)
+    }
 }

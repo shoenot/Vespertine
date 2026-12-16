@@ -1,4 +1,5 @@
 app = "core.vespertine.gloam"
+launcher_image = "/Programs/gloam.app/bin/gloam"
 
 [entrypoints.main]
 binary = "gloam"
@@ -7,7 +8,10 @@ binary = "gloam"
 service = "Log"
 
 [[bind]]
-service = "Launcher"
+service = "VRegistry"
+
+[[bind]]
+capability = "launch-unrestricted"
 
 [[bind]]
 capability = "framebuffer"

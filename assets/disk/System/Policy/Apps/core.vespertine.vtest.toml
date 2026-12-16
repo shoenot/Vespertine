@@ -1,11 +1,15 @@
 app = "core.vespertine.vtest"
 
-[entrypoints.main]
-binary = "vtest"
+[[bind]]
+capability = "launch"
 
 [[bind]]
-capability = "procman-create"
+system = true
+rights = ["traverse", "list", "read", "execute"]
 
-[root]
-inherit = true
-rights = ["traverse", "list", "read", "write", "create", "remove"]
+[[bind]]
+account = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

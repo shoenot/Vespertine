@@ -4,21 +4,24 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
-use vespertine_abi::AccessRights as R;
 use vespertine_abi::app::launcher::*;
+use vespertine_abi::tag::{
+    CAP_LAUNCHER_CONNECT,
+    is_attachment,
+};
+use vespertine_abi::{
+    AccessRights as R,
+    Delegation,
+};
 use vrt::thread as rt_thread;
 use vstd::Process;
 use vstd::launcher::{
-    AppMetadataResponse,
     DesignatedOffer,
     ExecuteRequest,
-    MAX_APP_NAME,
-    METADATA_RECORD,
     PlaceOffer,
     cwd_rights,
 };
 use vstd::log::SystemLog;
-use vstd::packet::types::string::decode_text;
 use vstd::packet::{
     ReplyWriter,
     Request,
@@ -29,11 +32,13 @@ use vstd::packet::{
 use vstd::portal::{
     accept_handle,
     accept_handle_with_descendants,
+    create_portal,
     offer_handle,
     revoke_offer,
 };
 use vstd::prelude::*;
 use vstd::socket::Socket;
+use vsys::sys_duplicate;
 
 use crate::construct::{
     AbsPath,
@@ -48,17 +53,64 @@ use crate::launch::{
     Launcher,
     Program,
 };
+use crate::plan::LaunchPlan;
 
-/// take one connection off the portal's accept socket and serve it on its own thread
-pub fn accept(portal: &Socket, launcher: Arc<Launcher>, log: Arc<SystemLog>) -> Result<(), Error> {
-    let mut bytes = [0u8; 8];
-    portal.read_exact(&mut bytes)?;
-    let word = |at: usize| HandleID(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize);
-    let (socket, caller) = (Socket::from_handle(word(0)), Process::from_handle(word(4)));
+pub enum LaunchAuthority {
+    Unrestricted,
+    Restricted(Arc<LaunchPlan>),
+}
+
+impl LaunchAuthority {
+    fn ceiling(&self) -> Option<&LaunchPlan> {
+        match self {
+            Self::Unrestricted => None,
+            Self::Restricted(plan) => Some(plan),
+        }
+    }
+}
+
+struct Endpoint {
+    launcher: Arc<Launcher>,
+    authority: LaunchAuthority,
+}
+
+pub fn endpoint(launcher: Arc<Launcher>, authority: LaunchAuthority) -> Result<Slot, Error> {
+    let (portal, accept) = create_portal(CAP_LAUNCHER_CONNECT, R::READ | R::WRITE)?;
+    let handle = Owned::new(sys_duplicate(portal.handle(), R::READ, R::new())?);
+    let delegation = if authority.ceiling().is_some() { Delegation::Inheritable } else { Delegation::Local };
+    let endpoint = Arc::new(Endpoint { launcher, authority });
 
     rt_thread::spawn(move || {
+        let mut bytes = [0; 8];
+        loop {
+            match accept.read_exact_or_eof(&mut bytes) {
+                Ok(true) => {
+                    if let Err(error) = serve(bytes, endpoint.clone()) {
+                        let _ = endpoint.launcher.log.write_string(format!("dawn: launcher session: {error:?}"));
+                    }
+                },
+                Ok(false) => break,
+                Err(error) => {
+                    let _ = endpoint.launcher.log.write_string(format!("dawn: launcher accept: {error:?}"));
+                    break;
+                },
+            }
+        }
+    })
+    .map_err(Error::from)?
+    .detach();
+
+    Ok(Slot { tag: CAP_LAUNCHER_CONNECT, handle, rights: R::READ, descendant_rights: R::new(), delegation })
+}
+
+fn serve(bytes: [u8; 8], endpoint: Arc<Endpoint>) -> Result<(), Error> {
+    let launcher = endpoint.launcher.clone();
+    let log = launcher.log.clone();
+    let word = |at: usize| HandleID(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize);
+    let socket = Socket::from_handle(word(0));
+    let caller = Process::from_handle(word(4));
+    rt_thread::spawn(move || {
         let serve = || -> Result<(), Error> {
-            // everyone who can reach the launcher runs as the desktop account. anyone else is refused.
             if caller.info()?.user != launcher.account.identity.user() {
                 return Err(Error::access_denied("launcher caller is outside the desktop account".into()));
             }
@@ -66,10 +118,11 @@ pub fn accept(portal: &Socket, launcher: Arc<Launcher>, log: Arc<SystemLog>) -> 
             let mut replies = ReplyWriter::new(&socket);
             let mut packets = ServicePacketReader::service();
             while let Some(frame) = packets.read_packet(&socket)? {
-                handle(&launcher, &socket, &mut replies, decode_request(frame.as_ref())?, &log)?;
+                handle(&endpoint, &socket, &mut replies, decode_request(frame.as_ref())?, &log)?;
             }
             Ok(())
         };
+
         if let Err(error) = serve() {
             let _ = log.write_string(format!("dawn: launcher session ended: {error:?}"));
         }
@@ -79,7 +132,7 @@ pub fn accept(portal: &Socket, launcher: Arc<Launcher>, log: Arc<SystemLog>) -> 
 }
 
 fn handle(
-    launcher: &Launcher,
+    endpoint: &Endpoint,
     socket: &Socket,
     replies: &mut ReplyWriter<'_, Socket>,
     request: Request<'_>,
@@ -87,8 +140,7 @@ fn handle(
 ) -> Result<(), Error> {
     let Request { id, operation, arguments } = request;
     let result = match operation {
-        LAUNCHER_APP_METADATA_REQUEST => metadata(launcher, replies, id, arguments),
-        LAUNCHER_EXECUTE_REQUEST => launch(launcher, socket, replies, id, arguments, log),
+        LAUNCHER_EXECUTE_REQUEST => launch(endpoint, socket, replies, id, arguments, log),
         _ => Err(Error::invalid_argument("unknown launcher operation".into())),
     };
 
@@ -96,7 +148,9 @@ fn handle(
     let _ = log.write_string(format!("dawn: launcher request {operation:#x} failed: {error:?}"));
     let status = match error.kind {
         ErrorKind::NotFound => LAUNCHER_STATUS_NOT_FOUND,
-        ErrorKind::InvalidArgument | ErrorKind::InvalidEncoding | ErrorKind::AccessDenied => LAUNCHER_STATUS_INVALID_REQUEST,
+        ErrorKind::AccessDenied => LAUNCHER_STATUS_DENIED,
+        ErrorKind::NotExecutable => LAUNCHER_STATUS_NOT_EXECUTABLE,
+        ErrorKind::InvalidArgument | ErrorKind::InvalidEncoding => LAUNCHER_STATUS_INVALID_REQUEST,
         _ => LAUNCHER_STATUS_LAUNCH_FAILED,
     };
     let message = error.to_string();
@@ -104,18 +158,24 @@ fn handle(
     replies.failure(id, NonZeroU32::new(status).expect("failure statuses are nonzero"), message)
 }
 
-fn execute(launcher: &Launcher, socket: &Socket, request: ExecuteRequest, log: &SystemLog) -> Result<Process, Error> {
+fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &SystemLog) -> Result<Option<Process>, Error> {
+    let launcher = &endpoint.launcher;
+    let caller = endpoint.authority.ceiling();
     let session = socket.handle();
     let prepared = match request.executable_offer {
         Some(offer) => {
             let image = Owned::new(accept_handle(session, offer, R::READ | R::EXECUTE)?);
-            launcher.prepare_file(&request.app_name, image)?
+            let Some(prepared) = launcher.prepare_file(&request.app_name, image, caller, request.bundle_only)? else {
+                return Ok(None);
+            };
+            prepared
         },
-        None => launcher.prepare(&request.app_name)?,
+        None => launcher.prepare_application(&request.app_name, request.entrypoint.as_deref(), caller)?,
     };
 
-    let source = Owned::new(accept_handle(session, request.source_offer, R::READ)?);
-    let sink = Owned::new(accept_handle(session, request.sink_offer, R::WRITE)?);
+    let channel = |offer, rights| (offer != 0).then(|| accept_handle(session, offer, rights).map(Owned::new)).transpose();
+    let source = channel(request.source_offer, R::READ)?;
+    let sink = channel(request.sink_offer, R::WRITE)?;
     let report = request.report_offer.map(|offer| accept_handle(session, offer, R::WRITE).map(Owned::new)).transpose()?;
     let accept_place = |place: &PlaceOffer, rights: R, below: R| -> Result<Granted, Error> {
         let handle = Owned::new(accept_handle_with_descendants(session, place.offer, rights, below)?);
@@ -123,9 +183,10 @@ fn execute(launcher: &Launcher, socket: &Socket, request: ExecuteRequest, log: &
     };
     let (root, cwd) = match prepared.plan.root {
         Some(ceiling) => {
-            let root = accept_place(&request.root, request.root.rights, ceiling & request.root.below)?;
+            let root = accept_place(&request.root, request.root.rights & ceiling, ceiling & request.root.below)?;
             let below = ceiling & request.cwd.below;
-            (Some(root), Some(accept_place(&request.cwd, request.cwd.rights & cwd_rights(below), below)?))
+            let cwd = accept_place(&request.cwd, request.cwd.rights & ceiling & cwd_rights(below), below)?;
+            (Some(root), Some(cwd))
         },
         None => {
             let below = prepared.plan.cwd & request.cwd.below;
@@ -163,40 +224,67 @@ fn execute(launcher: &Launcher, socket: &Socket, request: ExecuteRequest, log: &
     }
 
     let mut offered = Vec::new();
+    for item in &request.capability_offers {
+        if !is_attachment(item.capability) {
+            continue;
+        }
+        let rights = item.rights;
+        if rights.is_empty() || !(R::READ | R::WRITE).contains(rights) {
+            return Err(Error::invalid_argument("invalid attachment rights".into()));
+        }
+        let handle = Owned::new(accept_handle(session, item.offer_id, rights)?);
+        offered.push(Slot { tag: item.capability, handle, rights, descendant_rights: R::new(), delegation: Delegation::Inheritable });
+    }
     for accept in &prepared.plan.accepts {
+        if accept.optional &&
+            !accept.spec.slots.iter().any(|(tag, _)| request.capability_offers.iter().any(|offer| offer.capability == *tag))
+        {
+            continue;
+        }
         for &(tag, rights) in accept.spec.slots {
             match request.capability_offers.iter().find(|offer| offer.capability == tag) {
                 Some(offer) => {
                     let handle = Owned::new(accept_handle(session, offer.offer_id, rights)?);
-                    offered.push(Slot { tag, handle, rights, descendant_rights: R::new() });
+                    offered.push(Slot { delegation: Delegation::Inheritable, tag, handle, rights, descendant_rights: R::new() });
                 },
-                None if accept.optional => {},
                 None => return Err(Error::access_denied(format!("required capability '{}' was not offered", accept.spec.name))),
             }
         }
     }
 
-    let task_group = request
-        .task_group_offer
-        .map(|offer| accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE).map(Owned::new))
-        .transpose()?;
+    let task_group = request.task_group_offer.map(|offer| {
+        accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE)
+    }.map(Owned::new)).transpose()?;
 
-    let inputs = Inputs { source: Some(source), sink: Some(sink), report, root, cwd, offered, args: request.arguments, designated, task_group };
-    construct(launcher.caps.procman, launcher.realize(prepared, inputs)?)
-}
+    let invocation_name = request.invocation_name.unwrap_or_else(|| {
+        match &prepared.program {
+            Program::App { app, .. } => app.binary.clone(),
+            Program::File { name, .. } => name.clone(),
+        }
+    });
 
-fn metadata(launcher: &Launcher, replies: &mut ReplyWriter<'_, Socket>, id: u32, arguments: &[u8]) -> Result<(), Error> {
-    let name = decode_text(arguments, MAX_APP_NAME).map_err(|error| Error::invalid_encoding(error.to_string()))?;
-    let Program::App { app, .. } = launcher.prepare(&name)?.program else {
-        return Err(Error::invalid_argument("metadata is only for registered applications".into()));
+    let inputs = Inputs {
+        source,
+        sink,
+        report,
+        root,
+        cwd,
+        offered,
+        invocation_name,
+        args: request.arguments,
+        designated,
+        task_group,
+        adapter_data: request.adapter_data,
+        startup: request.startup,
+        runtime: request.runtime,
+        caught: request.caught,
     };
-    let metadata = AppMetadataResponse { status: LAUNCHER_STATUS_OK, app_id: app.app_id, display_name: app.display_name };
-    replies.describe(METADATA_RECORD)?;
-    replies.success(id, &metadata.encode()?)
+    let spec = launcher.realize(prepared, inputs)?;
+    construct(launcher.caps.procman, spec).map(Some)
 }
 
 fn launch(
-    launcher: &Launcher,
+    endpoint: &Endpoint,
     socket: &Socket,
     replies: &mut ReplyWriter<'_, Socket>,
     id: u32,
@@ -204,7 +292,9 @@ fn launch(
     log: &SystemLog,
 ) -> Result<(), Error> {
     let request = ExecuteRequest::decode(arguments)?;
-    let process = execute(launcher, socket, request, log)?;
+    let Some(process) = execute(endpoint, socket, request, log)? else {
+        return replies.failure(id, NonZeroU32::new(LAUNCHER_STATUS_NOT_APP).unwrap(), "not a registered application");
+    };
     let offer = offer_handle(socket.handle(), process.handle(), R::READ | R::WRITE).inspect_err(|_| {
         let _ = process.send_kill();
     })?;

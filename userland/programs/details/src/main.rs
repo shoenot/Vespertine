@@ -56,7 +56,7 @@ fn main() {
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let argv = env::args();
-    let matches = Command::new("details").options(OPTIONS).parse(argv.get(1..).unwrap_or_default()).map_err(Error::from)?;
+    let matches = Command::new("details").options(OPTIONS).parse(argv.as_slice()).map_err(Error::from)?;
 
     if matches.flag("help") {
         return out.emit_text(HELP);

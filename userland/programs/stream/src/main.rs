@@ -50,11 +50,11 @@ fn write_help(text: &str) -> Result<(), Error> { PacketOutput::stdout().emit_tex
 fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     let args = env::args();
 
-    let Some(command) = args.get(1) else {
+    let Some(command) = args.first() else {
         return Err(Error::invalid_argument("stream needs a command".into()));
     };
 
-    let command_args = &args[2..];
+    let command_args = &args[1..];
 
     match command.as_str() {
         "echo" => echo::run(command_args)?,

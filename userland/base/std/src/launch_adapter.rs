@@ -1,11 +1,14 @@
 extern crate alloc;
-
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+
+use core::cell::Cell;
 
 use vespertine_abi::Signal;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vpacket::packet::record::{
+    BYTES,
     FieldType,
     TEXT,
 };
@@ -14,11 +17,9 @@ use crate::packet::record::{
     Field,
     encode_record,
 };
-use crate::packet::types::string::encode_text;
 use crate::packet::{
     CallResult,
     RecordDescriptor,
-    ServiceClient,
 };
 use crate::proc::wait_until;
 use crate::socket::Socket;
@@ -37,7 +38,12 @@ const MAX_VALUE: usize = 1024;
 const MAX_ENVIRONMENT_BYTES: usize = 4096;
 
 pub const ENVIRONMENT_REQUEST: u32 = 1;
-pub const MAX_APP_ID: usize = 256;
+pub const PREPARE_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD + 1,
+    name: "vespertine.launch_adapter.Prepare",
+    version: 2,
+    fields: &[("application", TEXT), ("user", TEXT), ("home", TEXT), ("data", BYTES)],
+};
 pub const ENVIRONMENT_RECORD: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD,
     name: "vespertine.launch_adapter.Environment",
@@ -90,12 +96,12 @@ impl Environment {
     }
 }
 
-struct AdapterSocket<'a> {
-    socket: &'a Socket,
-    deadline_ns: usize,
+struct AdapterSocket {
+    socket: Socket,
+    deadline_ns: Cell<usize>,
 }
 
-impl Read for AdapterSocket<'_> {
+impl Read for AdapterSocket {
     type Error = Error;
 
     fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
@@ -103,13 +109,14 @@ impl Read for AdapterSocket<'_> {
             return Ok(0);
         }
         let reader = self.socket.try_reader();
-        while get_monotonic_time()? < self.deadline_ns {
+        let deadline = self.deadline_ns.get();
+        while get_monotonic_time()? < deadline {
             match reader.read(buf) {
                 Ok(count) => return Ok(count),
                 Err(error) if error.kind == ErrorKind::WouldBlock => {},
                 Err(error) => return Err(error),
             }
-            let ready = wait_until(self.socket.handle(), Signal::READABLE, self.deadline_ns)?;
+            let ready = wait_until(self.socket.handle(), Signal::READABLE, deadline)?;
             if ready == Signal(0) {
                 break;
             }
@@ -118,16 +125,52 @@ impl Read for AdapterSocket<'_> {
     }
 }
 
-impl Write for AdapterSocket<'_> {
+impl Write for AdapterSocket {
     type Error = Error;
 
-    fn write(&self, buf: &[u8]) -> Result<usize, Error> { self.socket.write(buf) }
+    fn write(&self, buf: &[u8]) -> Result<usize, Error> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let ready = wait_until(self.socket.handle(), Signal::WRITABLE | Signal::PEER_CLOSED, self.deadline_ns.get())?;
+        if ready.contains(Signal::PEER_CLOSED) {
+            return Err(Error::end_of_stream("launch adapter exited".into()));
+        }
+        if !ready.contains(Signal::WRITABLE) {
+            return Err(Error::unknown("launch adapter request timed out".into()));
+        }
+        self.socket.write(buf)
+    }
 }
 
-pub fn environment(socket: &Socket, app_id: &str) -> Result<Vec<(String, String)>, Error> {
-    let arg = encode_text(app_id, MAX_APP_ID)?;
-    let deadline_ns = get_monotonic_time()?.saturating_add(REPLY_TIMEOUT_NS);
-    let mut session = ServiceClient::from_transport(AdapterSocket { socket, deadline_ns });
-    let result = session.call(ENVIRONMENT_REQUEST, Some(&arg)).map_err(Error::from)?;
-    Ok(Environment::decode(&result)?.0)
+/// the schema table, frame reader, and request ids live for the entire session
+pub struct AdapterClient(vpacket::packet::ServiceClient<AdapterSocket>);
+
+impl AdapterClient {
+    pub fn new(socket: Socket) -> Self {
+        Self(vpacket::packet::ServiceClient::from_transport(AdapterSocket { socket, deadline_ns: Cell::new(0) }))
+    }
+
+    pub fn prepare(&mut self, app_id: &str, user: &str, home: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
+        let arg = encode_record(PREPARE_RECORD, &[Field::Text(app_id), Field::Text(user), Field::Text(home), Field::Bytes(data)])?;
+        let transport = self.0.transport().ok_or_else(|| Error::end_of_stream("launch adapter session closed".into()))?;
+        transport.deadline_ns.set(get_monotonic_time()?.saturating_add(REPLY_TIMEOUT_NS));
+        let result = self.0.call(ENVIRONMENT_REQUEST, Some(&arg)).map_err(Error::from)?;
+        encode_env(&Environment::decode(&result)?.0)
+    }
+}
+
+fn encode_env(env: &[(String, String)]) -> Result<Vec<u8>, Error> {
+    let mut bytes = Vec::new();
+    for (name, value) in env {
+        if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0') {
+            return Err(Error::invalid_argument(format!("invalid environment entry '{name}'")));
+        }
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(b'=');
+        bytes.extend_from_slice(value.as_bytes());
+        bytes.push(0);
+    }
+
+    Ok(bytes)
 }

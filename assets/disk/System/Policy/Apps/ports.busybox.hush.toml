@@ -1,24 +1,35 @@
 app = "ports.busybox.hush"
 
 [[bind]]
-system = true
-rights = ["traverse", "list", "read", "execute"]
-
-[[bind]]
 account = true
 rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
 
 [[bind]]
-capability = "spawn"
+capability = "launch"
 
 [[bind]]
 device = "Null"
 at = "/dev/null"
 rights = ["read", "write"]
 
+[[bind]]
+tree = "/System/POSIX/bin"
+at = "/bin"
+rights = ["traverse", "list", "read", "execute"]
+
+[[bind]]
+tree = "/System/POSIX/bin"
+at = "/usr/bin"
+rights = ["traverse", "list", "read", "execute"]
+
 [[accept]]
 capability = "term-control"
 optional = true
+
+[[bind]]
+tree = "/Temp"
+at = "/tmp"
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]
 
 [arguments]
 rights = ["read"]

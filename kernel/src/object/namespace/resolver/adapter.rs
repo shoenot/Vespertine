@@ -2,7 +2,7 @@ use alloc::boxed::Box;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    DirEntryType, DirectoryOp, FileOp, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation,
+    Delegation, DirEntryType, DirectoryOp, FileOp, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation
 };
 
 use super::*;
@@ -19,7 +19,7 @@ use crate::object::invoke::{
 };
 use crate::object::namespace::copy_path;
 use crate::object::{
-    FileMetadataChange, HandleEntry, InvocationResult, KernelObject, TimeSet
+    FileMetadataChange, HandleAuthority, HandleEntry, InvocationResult, KernelObject, TimeSet
 };
 use crate::process::current_process;
 use crate::storage::fs::backing::{
@@ -28,6 +28,7 @@ use crate::storage::fs::backing::{
     RemoveKind,
     RootIssuer,
 };
+use crate::read_consistently;
 
 #[derive(Debug)]
 pub(crate) struct ProcessNamespace(Arc<Namespace>);
@@ -42,12 +43,28 @@ impl BackingGrant {
     pub(crate) async fn issued(issuer: &dyn RootIssuer, volume: Option<Identity>, rights: Authority) -> InvocationResult<Self> {
         let (id, dir) = issuer.issue();
         dir.authorize_directory(rights, directory_request(rights.here, rights.below)).await?;
-        Ok(Self(TreeGrant(Edge { node: Arc::new(Node::Backing { id, dir }), binding: None, volume, ceiling: rights })))
+        Ok(Self(TreeGrant(Edge { node: Arc::new(Node::Backing { id, dir }), binding: None, volume, ceiling: rights, delegation: Delegation::Inheritable })))
     }
 
     pub(crate) fn into_entry(self) -> HandleEntry {
+        self.into_entry_with(Delegation::Inheritable)
+    }
+
+    pub(crate) fn into_entry_with(
+        self,
+        limit: Delegation,
+    ) -> HandleEntry {
+        let delegation = self.0.0.delegation.min(limit);
         let held = self.0.0.ceiling;
-        HandleEntry { object: Arc::new(self), rights: held.here, descendant_rights: held.below }
+
+        HandleEntry::new(
+            Arc::new(self),
+            HandleAuthority::new(
+                held.here,
+                held.below,
+                delegation,
+            ),
+        )
     }
 }
 
@@ -57,8 +74,19 @@ impl KernelObject for BackingGrant {
 
     fn type_name(&self) -> &'static str { "NamespaceTreeGrant" }
 
-    async fn invoke(&self, _: Invocation, _: R, _: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, _: Invocation, _: HandleAuthority, _: InvokeContext<'_>) -> InvocationResult<usize> {
         Err(InvocationError::UnsupportedOperation)
+    }
+
+    fn project(&self, mode: Delegation) -> InvocationResult<Option<KObj>> {
+        let edge = &self.0.0;
+
+        Ok(edge.node.projected(mode).map(|node| {
+            Arc::new(Self(TreeGrant(Edge {
+                node: node.clone(),
+                ..edge.clone()
+            }))) as KObj
+        }))
     }
 }
 
@@ -86,6 +114,7 @@ impl CheckedBinding {
                 volume: None,
                 node: Arc::new(node),
                 ceiling: Authority::new(ceiling, NONE),
+                delegation: entry.authority.delegation,
             })),
         }))
     }
@@ -94,6 +123,7 @@ impl CheckedBinding {
         let grant = entry.object.as_any().downcast_ref::<BackingGrant>().ok_or(InvocationError::InvalidArgument)?;
         entry.attenuated(ceiling, descendants)?;
         let mut edge = grant.0.0.clone();
+        edge.delegation = edge.delegation.min(entry.authority.delegation);
         edge.ceiling = edge.ceiling.require(Authority::new(ceiling, descendants))?;
         Ok(Self(Binding { at: AbsolutePathBuf::new(path)?, source: BindingSource::Tree(TreeGrant(edge)) }))
     }
@@ -108,13 +138,12 @@ impl CheckedBinding {
         entry.attenuated(wanted.here, wanted.below)?;
         let parent = grant.0.0.ceiling.require(wanted)?;
         let Node::Backing { dir, .. } = grant.0.0.node.as_ref() else { return Err(InvocationError::InvalidArgument) };
-        Ok(Self(Binding {
-            at: AbsolutePathBuf::new(path)?,
-            source: BindingSource::Slot(SlotGrant(Edge {
+        Ok(Self(Binding { at: AbsolutePathBuf::new(path)?, source: BindingSource::Slot(SlotGrant(Edge {
                 node: Arc::new(Node::Slot { dir: dir.clone(), parent }),
                 volume: grant.0.0.volume.clone(),
                 binding: None,
                 ceiling: Authority::new(ceiling, ceiling),
+                delegation: grant.0.0.delegation.min(entry.authority.delegation),
             })),
         }))
     }
@@ -133,7 +162,13 @@ impl ProcessNamespace {
             descendants = descendants | edge.ceiling.here | edge.ceiling.below;
         }
         let namespace = Namespace::build(bindings.into_iter().map(|binding| binding.0))?;
-        Ok(HandleEntry { object: Arc::new(Self(namespace)), rights: SYNTHETIC_OPS, descendant_rights: descendants })
+        Ok(HandleEntry::new(Arc::new(Self(namespace)),
+            HandleAuthority::new(
+                SYNTHETIC_OPS,
+                descendants,
+                Delegation::Inheritable,
+            ),
+        ))
     }
 
     pub(crate) fn bootstrap() -> InvocationResult<(HandleEntry, HandleEntry)> {
@@ -151,7 +186,7 @@ impl ProcessNamespace {
     pub(crate) async fn validate_spawn(root: &HandleEntry, cwd: &HandleEntry) -> InvocationResult<()> {
         let namespace = root.object.as_any().downcast_ref::<Self>().ok_or(InvocationError::InvalidArgument)?;
         let start = DirectoryLocation::checked(cwd)?;
-        let namespace = namespace.checked(root.rights, root.descendant_rights);
+        let namespace = namespace.checked(root.authority.rights, root.authority.descendant_rights);
         let opened =
             namespace.open(Start::Cwd(&start), Path::new(".")?, OpenRequest::exact(Some(ObjectType::Directory), start.held)).await?;
         opened.directory()?;
@@ -166,7 +201,7 @@ impl ProcessNamespace {
             .as_any()
             .downcast_ref::<Self>()
             .ok_or(InvocationError::InvalidArgument)?
-            .checked(entry.rights, entry.descendant_rights);
+            .checked(entry.authority.rights, entry.authority.descendant_rights);
         let path = AbsolutePathBuf::new(path)?;
         let wanted = Authority::for_tree(ceiling);
         read_consistently!(attempt, {
@@ -183,18 +218,26 @@ impl ProcessNamespace {
 impl DirectoryLocation {
     fn checked(entry: &HandleEntry) -> InvocationResult<DirectoryCap> {
         let location = entry.object.as_any().downcast_ref::<Self>().ok_or(InvocationError::NotDirectory)?;
-        Ok(DirectoryCap { location: location.0.clone(), held: Authority::new(entry.rights, entry.descendant_rights) })
+        Ok(DirectoryCap { location: location.0.clone(), held: Authority::new(entry.authority.rights, entry.authority.descendant_rights) })
     }
 }
 
-fn opened_entry(opened: Opened) -> InvocationResult<HandleEntry> {
+fn opened_entry(opened: Opened, limit: Delegation) -> InvocationResult<HandleEntry> {
+    let location = match &opened {
+        Opened::Directory(dir) => &dir.location,
+        Opened::Object { location, .. } => location,
+    };
+
+    let delegation = location.edge().delegation.min(limit);
+
     match opened {
-        Opened::Directory(directory) => Ok(HandleEntry {
-            object: Arc::new(DirectoryLocation(directory.location)),
-            rights: directory.held.here,
-            descendant_rights: directory.held.below,
-        }),
-        Opened::Object { description, rights, .. } => Ok(HandleEntry::direct(description, rights)),
+        Opened::Directory(directory) => Ok(HandleEntry::new(
+            Arc::new(DirectoryLocation(directory.location)),
+            HandleAuthority::new(directory.held.here, directory.held.below, delegation),
+        )),
+        Opened::Object { description, rights, .. } => {
+            Ok(HandleEntry::new(description, HandleAuthority::direct(rights, delegation)))
+        },
     }
 }
 
@@ -204,11 +247,10 @@ impl KernelObject for ProcessNamespace {
 
     fn type_name(&self) -> &'static str { "Namespace" }
 
-    async fn invoke(&self, op: Invocation, rights: R, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        self.invoke_with_authority(op, rights, NONE, ctx).await
-    }
+    async fn invoke(&self, op: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let rights = authority.rights;
+        let descendants = authority.descendant_rights;
 
-    async fn invoke_with_authority(&self, op: Invocation, rights: R, descendants: R, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         rights.err_if_no(R::TRAVERSE)?;
         let process = current_process().ok_or(InvocationError::InvalidHandle)?;
         let checked = self.checked(rights, descendants);
@@ -225,7 +267,7 @@ impl KernelObject for ProcessNamespace {
                 let cwd = checked_cwd(start, !raw.starts_with('/'))?;
                 let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
                 return match checked.edit(start, Path::new(&raw)?, edit, process.credentials.user()).await? {
-                    Some(opened) => Ok(process.handles.write().insert_entry(opened_entry(opened)?).0),
+                    Some(opened) => Ok(process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?).0),
                     None => Ok(0),
                 };
             },
@@ -270,8 +312,12 @@ impl KernelObject for ProcessNamespace {
         let cwd = checked_cwd(start, !raw.starts_with('/'))?;
         let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
         let opened = checked.open(start, Path::new(&raw)?, request).await?;
-        let id = process.handles.write().insert_entry(opened_entry(opened)?);
+        let id = process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?);
         Ok(id.0)
+    }
+
+    fn project(&self, mode: Delegation) -> InvocationResult<Option<KObj>> {
+        Ok(self.0.views.get(mode).map(|ns| Arc::new(Self(ns.clone())) as KObj))
     }
 }
 
@@ -283,11 +329,10 @@ impl KernelObject for DirectoryLocation {
 
     fn type_name(&self) -> &'static str { "Namespace directory" }
 
-    async fn invoke(&self, op: Invocation, rights: R, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        self.invoke_with_authority(op, rights, NONE, ctx).await
-    }
+    async fn invoke(&self, op: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let rights = authority.rights;
+        let descendants = authority.descendant_rights;
 
-    async fn invoke_with_authority(&self, op: Invocation, rights: R, descendants: R, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let required = op.required_rights();
         rights.err_if_no(required)?;
         let process = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -302,7 +347,7 @@ impl KernelObject for DirectoryLocation {
             Invocation::Directory(DirectoryOp::ExportTree { rights, descendant_rights }) => {
                 let cap = DirectoryCap { location: self.0.clone(), held };
                 let grant = cap.export_tree(Authority::new(rights, descendant_rights)).await?;
-                Ok(process.handles.write().insert_entry(BackingGrant(grant).into_entry()).0)
+                Ok(process.handles.write().insert_entry(BackingGrant(grant).into_entry_with(authority.delegation)).0)
             },
             Invocation::File(FileOp::Stat { stat_ptr }) => {
                 if let Some(dir) = backing {
@@ -332,7 +377,7 @@ impl KernelObject for DirectoryLocation {
             }
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
                 let entries = match node {
-                    Node::Synthetic(children) => children
+                    Node::Synthetic { children, .. } => children
                         .iter()
                         .skip(offset)
                         .map(|(name, edge)| {
@@ -355,14 +400,14 @@ impl KernelObject for DirectoryLocation {
                 let opened = cap
                     .open_beneath(RelativePath::new(&path)?, OpenRequest::exact(None, Authority::new(requested, descendant_rights)))
                     .await?;
-                Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
+                Ok(process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?).0)
             },
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let name = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 validate_child_name(&name.name)?;
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
                 let opened = cap.open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE))).await?;
-                Ok(process.handles.write().insert_entry(opened_entry(opened)?).0)
+                Ok(process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?).0)
             },
             Invocation::Directory(DirectoryOp::CreateFile { name, name_len } | DirectoryOp::CreateDir { name, name_len }) => {
                 let dir = backing.ok_or(InvocationError::AccessDenied)?;
@@ -375,7 +420,7 @@ impl KernelObject for DirectoryLocation {
                 };
                 let opened = dir.create(name, held, kind, process.credentials.user(), CommitAt::HeldDirectory).await?;
                 let child = finish_child(self.0.clone(), name.as_str(), opened)?;
-                Ok(process.handles.write().insert_entry(opened_entry(child)?).0)
+                Ok(process.handles.write().insert_entry(opened_entry(child, authority.delegation)?).0)
             },
             Invocation::Directory(DirectoryOp::Unlink { name, name_len } | DirectoryOp::RemoveDir { name, name_len }) => {
                 let dir = backing.ok_or(InvocationError::AccessDenied)?;
@@ -395,7 +440,7 @@ impl KernelObject for DirectoryLocation {
                 let (target, target_rights) = {
                     let handles = process.handles.read();
                     let entry = handles.resolve_entry(destination_parent, R::CREATE)?;
-                    (entry.object.clone(), Authority::new(entry.rights, entry.descendant_rights))
+                    (entry.object.clone(), Authority::new(entry.authority.rights, entry.authority.descendant_rights))
                 };
                 let target = target.as_any().downcast_ref::<Self>().ok_or(InvocationError::CrossDeviceLink)?;
                 if !self.0.same_binding(&target.0) {
@@ -437,5 +482,9 @@ impl KernelObject for DirectoryLocation {
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
+    }
+
+    fn project(&self, mode: Delegation) -> InvocationResult<Option<KObj>> {
+        Ok(self.0.projected(mode)?.map(|loc| Arc::new(Self(loc)) as KObj))
     }
 }

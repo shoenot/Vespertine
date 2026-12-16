@@ -7,7 +7,7 @@ use std::{fs, path::Path, process::Command};
 use libnyx::manifest::PackageInfo;
 const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
 
-const LIBVESPERTINE_HEADERS: &[&str] = &["system.h", "service.h", "pipeline.h"];
+const LIBVESPERTINE_HEADERS: &[&str] = &["system.h", "service.h", "pipeline.h", "launch.h"];
 
 fn meta(id: &str, name: &str, version: String) -> PackageInfo {
     PackageInfo::new(id, name, version)

@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, DirectoryOp, FileOp, FileStat, HandleID, ImageRequest, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, FileStat, GrantRequest, HandleID, ImageRequest, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, TransferFlags, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
 
 use crate::SyscallResult;
@@ -371,11 +371,12 @@ pub struct SysSpawnArgs<'a> {
     pub sink: HandleID,
     pub report: HandleID,
     pub credentials: SpawnCredentials,
-    pub capabilities: &'a [CapabilityGrant],
+    pub capabilities: &'a [GrantRequest],
+    pub transfer_flags: TransferFlags,
+    pub invocation_name: &'a str,
     pub args: &'a [u8],
     pub env: &'a [u8],
     pub start_suspended: bool,
-    pub has_descendant_grants: bool,
     pub pool: HandleID,
     pub startup: &'a [u8],
     pub task_group: HandleID,
@@ -391,7 +392,8 @@ pub struct SysExecuteArgs<'a> {
     pub source: HandleID,
     pub sink: HandleID,
     pub report: HandleID,
-    pub capabilities: &'a [CapabilityGrant],
+    pub capabilities: &'a [GrantRequest],
+    pub invocation_name: &'a str,
     pub args: &'a [u8],
     pub env: &'a [u8],
     pub caught: ProcSignalSet,
@@ -407,7 +409,6 @@ pub fn sys_spawn(manager: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> 
         cwd_rights: args.cwd_rights,
         cwd_descendant_rights: args.cwd_descendant_rights,
         start_suspended: args.start_suspended,
-        has_descendant_grants: args.has_descendant_grants,
         credentials: args.credentials,
         pool: args.pool,
         task_group: args.task_group,
@@ -422,6 +423,8 @@ pub fn sys_spawn(manager: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> 
             report: args.report,
             capabilities_ptr: args.capabilities.as_ptr() as usize,
             capabilities_len: args.capabilities.len(),
+            invocation_name_ptr: args.invocation_name.as_ptr() as usize,
+            invocation_name_len: args.invocation_name.len(),
             args_buffer_ptr: args.args.as_ptr() as usize,
             args_buffer_len: args.args.len(),
             env_buffer_ptr: args.env.as_ptr() as usize,
@@ -431,6 +434,7 @@ pub fn sys_spawn(manager: HandleID, args: SysSpawnArgs) -> SyscallResult<usize> 
             caught: args.caught,
             exec_path_ptr: args.exec_path.as_ptr() as usize,
             exec_path_len: args.exec_path.len(),
+            transfer_flags: args.transfer_flags,
         },
     };
     sys_invoke(manager, &Invocation::ProcessManager(ProcManOp::spawn(&request)))
@@ -448,6 +452,8 @@ pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
         report: args.report,
         capabilities_ptr: args.capabilities.as_ptr() as usize,
         capabilities_len: args.capabilities.len(),
+        invocation_name_ptr: args.invocation_name.as_ptr() as usize,
+        invocation_name_len: args.invocation_name.len(),
         args_buffer_ptr: args.args.as_ptr() as usize,
         args_buffer_len: args.args.len(),
         env_buffer_ptr: args.env.as_ptr() as usize,
@@ -457,6 +463,7 @@ pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
         caught: args.caught,
         exec_path_ptr: args.exec_path.as_ptr() as usize,
         exec_path_len: args.exec_path.len(),
+        transfer_flags: TransferFlags::new(),
     };
     match sys_invoke(self_handle, &Invocation::Proc(ProcOp::execute(&request))) {
         Ok(_) => unreachable!("A successful Execute never returns"),

@@ -1,5 +1,7 @@
+use crate::object::HandleAuthority;
 use crate::object::InvocationResult;
 use crate::storage::fs::backing::CommitAt;
+use crate::storage::fs::backing::Identity;
 mod backing;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
@@ -9,8 +11,10 @@ use alloc::string::{
 };
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use vespertine_abi::Delegation;
 use core::borrow::Borrow;
 use core::str;
+use core::sync::atomic::AtomicU64;
 
 use async_trait::async_trait;
 use vespertine_abi::op::{
@@ -64,13 +68,14 @@ const DIR_ENTRY: RecordDescriptor =
 struct Published {
     object: crate::object::KObj,
     rights: AccessRights,
-    id: crate::storage::fs::backing::Identity,
+    delegation: Delegation,
+    id: Identity,
 }
 
 #[derive(Debug)]
 pub struct Directory {
     tree: RwLock<BTreeMap<Filename, Published>>,
-    epoch: core::sync::atomic::AtomicU64,
+    epoch: AtomicU64,
 }
 
 #[derive(Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -91,7 +96,6 @@ impl PartialOrd<str> for Filename {
 }
 
 impl Filename {
-    /// Kernel callers must provide a live readable buffer.
     pub unsafe fn from_buffer(ctx: InvokeContext<'_>, ptr: usize, len: usize) -> Result<Self, InvocationError> {
         if len > NAME_MAX {
             return Err(InvocationError::NameTooLong);
@@ -107,7 +111,8 @@ pub fn validate_child_name(name: &str) -> Result<(), InvocationError> { Name::ne
 
 #[async_trait]
 impl KernelObject for Directory {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::Directory(DirectoryOp::Link { name, name_len, handle_id }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
@@ -117,10 +122,11 @@ impl KernelObject for Directory {
                 let published = {
                     let handles = proc.handles.read();
                     let entry = handles.resolve_entry(handle_id, AccessRights::new())?;
+                    let entry = entry.transferred(entry.authority.rights, AccessRights::new())?;
                     if entry.object.object_type() == ObjectType::Directory {
                         return Err(InvocationError::UnsupportedOperation);
                     }
-                    Published { object: entry.object.clone(), rights: entry.rights, id: Arc::new(()) }
+                    Published { object: entry.object.clone(), rights: entry.authority.rights, delegation: entry.authority.delegation, id: Arc::new(()) }
                 };
 
                 Name::new(&filename.name)?;
@@ -141,7 +147,8 @@ impl KernelObject for Directory {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let item = self.published(Name::new(&filename.name)?)?;
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-                Ok(proc.handles.write().insert(item.object, item.rights).0)
+                let granted = HandleAuthority::direct(item.rights, item.delegation.min(authority.delegation));
+                Ok(proc.handles.write().insert_with_authority(item.object, granted).0)
             },
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => self.list_contents(offset, sink, request_id).await,
             Invocation::File(FileOp::Stat { stat_ptr }) => {

@@ -24,11 +24,25 @@ fn pkg() -> &'static ProcessInitPackage {
     unsafe { &*ptr }
 }
 
+/// Caller-provided spelling. Never use this for authorization.
+pub fn invocation_name() -> String {
+    let p = pkg();
+    if p.argc == 0 { return String::new(); }
+    unsafe { CStr::from_ptr((*p.argv).cast()).to_string_lossy().into_owned() }
+}
+
+pub fn executable_path() -> Option<String> {
+    let path = pkg().exec_path;
+    if path.is_null() { return None; }
+    Some(unsafe { CStr::from_ptr(path.cast()).to_string_lossy().into_owned() })
+}
+
+/// User arguments, excluding the invocation name.
 pub fn args() -> Vec<String> {
     let p = pkg();
-    let mut ret = Vec::with_capacity(p.argc);
+    let mut ret = Vec::with_capacity(p.argc.saturating_sub(1));
 
-    for i in 0..p.argc {
+    for i in 1..p.argc {
         unsafe {
             let arg_ptr = *p.argv.add(i);
             if !arg_ptr.is_null() {

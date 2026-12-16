@@ -8,6 +8,7 @@ use alloc::vec::Vec;
 use vespertine_abi::packet::{
     KIND_TYPE_DESCRIPTION,
     MAX_SERVICE_PAYLOAD,
+    TYPE_BYTES,
     TYPE_DATETIME,
     TYPE_FILESIZE,
     TYPE_FIRST_RECORD,
@@ -56,6 +57,7 @@ const MAX_LIST_DEPTH: u8 = 16;
 pub(crate) const RECORD_LIMIT: usize = MAX_SERVICE_PAYLOAD as usize;
 pub const MAX_SCHEMAS: usize = 64;
 pub const TEXT: FieldType = FieldType::named(TYPE_STRING);
+pub const BYTES: FieldType = FieldType::named(TYPE_BYTES);
 pub const NUMBER: FieldType = FieldType::named(TYPE_U64);
 pub const DATETIME: FieldType = FieldType::named(TYPE_DATETIME);
 pub const FILESIZE: FieldType = FieldType::named(TYPE_FILESIZE);
@@ -82,6 +84,7 @@ impl FieldType {
 
 pub enum Field<'a> {
     Text(&'a str),
+    Bytes(&'a [u8]),
     Number(u64),
     List(Vec<Field<'a>>),
     DateTime(DateTimeValue),
@@ -94,7 +97,7 @@ fn validate_field_type(ty: FieldType) -> Result<(), Error> {
         return Err(invalid("field type exceeds maximum list depth"));
     }
     match ty.leaf {
-        TYPE_STRING | TYPE_U64 | TYPE_DATETIME | TYPE_FILESIZE | TYPE_USER => Ok(()),
+        TYPE_STRING | TYPE_BYTES | TYPE_U64 | TYPE_DATETIME | TYPE_FILESIZE | TYPE_USER => Ok(()),
         _ => Err(invalid("unsupported record field type")),
     }
 }
@@ -262,6 +265,11 @@ pub(crate) fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>
             let available = RECORD_LIMIT - bytes.len() - 4;
             write_string(bytes, text, available, "record string")?;
         },
+        (TYPE_BYTES, Field::Bytes(data)) => {
+            ensure_room(bytes, 4usize.saturating_add(data.len()))?;
+            write_u32(bytes, data.len() as u32);
+            bytes.extend_from_slice(data);
+        },
         (TYPE_U64, Field::Number(number)) => {
             ensure_room(bytes, 8)?;
             write_u64(bytes, *number);
@@ -350,6 +358,10 @@ pub(crate) fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, re
 
     match ty.leaf {
         TYPE_STRING => Ok(Field::Text(reader.read_str(RECORD_LIMIT, "record string")?)),
+        TYPE_BYTES => {
+            let len = reader.read_u32()? as usize;
+            Ok(Field::Bytes(reader.take(len)?))
+        },
         TYPE_U64 => Ok(Field::Number(reader.read_u64()?)),
         TYPE_DATETIME => Ok(Field::DateTime(decode_datetime_body(reader)?)),
         TYPE_FILESIZE => Ok(Field::FileSize(decode_filesize_body(reader)?)),

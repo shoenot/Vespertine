@@ -18,6 +18,8 @@ use crate::tests::support::disk_open;
 const TEST_FILE: &str = "/System/Core/dawn";
 
 pub(super) async fn run(disk: HandleID) {
+    klogln!(Info, "Test/Object", "Handle authority and delegation");
+    test_handle_delegation();
     klogln!(Info, "Test/Object", "Native VMO rights and 4 KiB protection");
     test_native_vmo_rights(disk).await;
     klogln!(Info, "Test/Object", "Mempool reservation follows VMO backing");
@@ -222,7 +224,7 @@ async fn test_failed_spawn_releases_child() {
     use alloc::sync::Arc;
 
     use vespertine_abi::{
-        CapabilityGrant,
+        CapabilityGrant, Delegation, GrantMode, GrantRequest, TransferFlags,
         CapabilityID,
         ProcManOp,
         SpawnCredentials,
@@ -248,12 +250,11 @@ async fn test_failed_spawn_releases_child() {
     let marker = Arc::new(Directory::new());
     let marker_handle = kernel_register_obj(marker.clone(), AccessRights::TRAVERSE);
     let baseline = Arc::strong_count(&marker);
-    let grants = [CapabilityGrant {
-        id: marker_handle,
-        rights: AccessRights::TRAVERSE,
-        descendant_rights: AccessRights::new(),
-        capability: CapabilityID(1),
-    }];
+    let grants = [GrantRequest::new(
+        CapabilityGrant::direct(marker_handle, AccessRights::TRAVERSE, CapabilityID(1)),
+        GrantMode::Explicit,
+        Delegation::Inheritable,
+    )];
 
     // grants and arguments fit the spawn limit together, but not beside the init package on the stack
     let len = PAGE - core::mem::size_of_val(&grants);
@@ -271,7 +272,6 @@ async fn test_failed_spawn_releases_child() {
         cwd_rights: AccessRights::TRAVERSE | AccessRights::LIST,
         cwd_descendant_rights: AccessRights::new(),
         start_suspended: true,
-        has_descendant_grants: false,
         credentials: SpawnCredentials::Inherit,
         pool,
         task_group: HandleID::NONE,
@@ -286,6 +286,8 @@ async fn test_failed_spawn_releases_child() {
             report: HandleID(usize::MAX),
             capabilities_ptr: grants.as_ptr() as usize,
             capabilities_len: grants.len(),
+            invocation_name_ptr: name.as_ptr() as usize,
+            invocation_name_len: name.len(),
             args_buffer_ptr: args.as_ptr() as usize,
             args_buffer_len: args.len(),
             env_buffer_ptr: 0,
@@ -295,6 +297,7 @@ async fn test_failed_spawn_releases_child() {
             caught: ProcSignalSet::EMPTY,
             exec_path_ptr: 0,
             exec_path_len: 0,
+            transfer_flags: TransferFlags::new(),
         },
     };
     let op = ProcManOp::spawn(&request);
@@ -309,4 +312,69 @@ async fn test_failed_spawn_releases_child() {
     for handle in [marker_handle, exec, pool, pm] {
         kernel_close(handle).unwrap();
     }
+}
+
+
+fn test_handle_delegation() {
+    use vespertine_abi::{AccessRights as R, Delegation};
+
+    use crate::object::handle::HandleTable;
+    use crate::object::invoke::InvocationError;
+    use crate::object::{HandleAuthority, HandleEntry};
+    use crate::process::current_process;
+
+    let process = current_process().expect("test process");
+    let mut table = HandleTable::new();
+
+    let original = HandleEntry::new(
+        process.clone(),
+        HandleAuthority::new(
+            R::TRAVERSE | R::LIST,
+            R::READ | R::WRITE,
+            Delegation::Inheritable,
+        ),
+    );
+
+    let explicit = original.derive(HandleAuthority::new(
+        R::TRAVERSE,
+        R::READ,
+        Delegation::Explicit,
+    )).unwrap();
+
+    let local = explicit.derive(HandleAuthority::new(
+        R::TRAVERSE,
+        R::READ,
+        Delegation::Local,
+    )).unwrap();
+
+    // Narrowing delegation must preserve the other restrictions.
+    assert_eq!(local.authority.rights, R::TRAVERSE);
+    assert_eq!(local.authority.descendant_rights, R::READ);
+
+    // Neither delegation nor access rights can be recovered.
+    for requested in [
+        HandleAuthority::new(R::TRAVERSE, R::READ, Delegation::Explicit),
+        HandleAuthority::new(R::TRAVERSE, R::READ, Delegation::Inheritable),
+        HandleAuthority::new(R::TRAVERSE | R::LIST, R::READ, Delegation::Local),
+        HandleAuthority::new(R::TRAVERSE, R::READ | R::WRITE, Delegation::Local),
+    ] {
+        assert_eq!(
+            local.derive(requested).unwrap_err(),
+            InvocationError::AccessDenied,
+        );
+    }
+
+    // Ordinary duplication must preserve local delegation.
+    let source = table.insert_entry(local);
+    let duplicate = table.duplicate_with_descendants(
+        source,
+        R::TRAVERSE,
+        R::READ,
+    ).unwrap();
+
+    let copied = table.get(&duplicate).unwrap();
+
+    assert_eq!(copied.authority.delegation, Delegation::Local);
+    assert_eq!(copied.authority.rights, R::TRAVERSE);
+    assert_eq!(copied.authority.descendant_rights, R::READ);
 }

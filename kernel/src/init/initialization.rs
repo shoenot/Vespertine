@@ -7,7 +7,7 @@ use vespertine_abi::tag::{
     *,
 };
 use vespertine_abi::{
-    AccessRights as R, CapabilityGrant, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
+    AccessRights as R, CapabilityGrant, Delegation, GrantMode, GrantRequest, TransferFlags, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
 };
 use vespertine_common::once::KernelOnceCell;
 use vpacket::volume::VolumeInfo;
@@ -109,7 +109,6 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             cwd_rights: root_rights,
             cwd_descendant_rights: R::new(),
             start_suspended: true,
-            has_descendant_grants: true,
             credentials: SpawnCredentials::User { user: SYSTEM_USER },
             pool: init_pool,
             task_group: HandleID::NONE,
@@ -124,6 +123,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
                 report: screen_handle,
                 capabilities_ptr: capabilities.as_ptr() as usize,
                 capabilities_len: capabilities.len(),
+                invocation_name_ptr: name.as_ptr() as usize,
+                invocation_name_len: name.len(),
                 args_buffer_ptr: 0,
                 args_buffer_len: 0,
                 env_buffer_ptr: 0,
@@ -133,6 +134,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
                 caught: ProcSignalSet::EMPTY,
                 exec_path_ptr: 0,
                 exec_path_len: 0,
+                transfer_flags: TransferFlags::new(),
             },
         };
         let spawn_op = ProcManOp::spawn(&request);
@@ -165,7 +167,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
     terminate_thread!();
 }
 
-pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
+pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     // discover system partition
     let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
     let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
@@ -202,15 +204,19 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<CapabilityGrant> {
         boot_grant(CAP_BOOT_DEVICES_TREE, devices_tree.into_entry()),
         boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE)),
         boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE)),
-        boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE)),
+        boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE | R::MUTATE)),
         boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE)),
         boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE)),
     ]
 }
 
-pub fn boot_grant(capability: CapabilityID, entry: HandleEntry) -> CapabilityGrant {
-    let rights = entry.rights;
-    let descendant_rights = entry.descendant_rights;
+pub fn boot_grant(capability: CapabilityID, entry: HandleEntry) -> GrantRequest {
+    let rights = entry.authority.rights;
+    let descendant_rights = entry.authority.descendant_rights;
     let id = current_process().expect("boot process").handles.write().insert_entry(entry);
-    CapabilityGrant { id, rights, descendant_rights, capability }
+    GrantRequest::new(
+        CapabilityGrant { id, rights, descendant_rights, capability },
+        GrantMode::Explicit,
+        Delegation::Inheritable,
+    )
 }

@@ -7,9 +7,7 @@ pub use vespertine_abi::{
 
 use crate::object::invoke::InvocationError;
 use crate::object::{
-    HandleEntry,
-    InvocationResult,
-    KObj,
+    HandleAuthority, HandleEntry, InvocationResult, KObj,
 };
 
 #[derive(Debug)]
@@ -42,17 +40,6 @@ impl HandleTable {
         }
     }
 
-    pub fn insert_foreign(&mut self, object: KObj, rights: AccessRights) -> Result<HandleID, InvocationError> {
-        self.insert_entry_foreign(HandleEntry::direct(object, rights))
-    }
-
-    pub fn insert_entry_foreign(&mut self, entry: HandleEntry) -> Result<HandleID, InvocationError> {
-        if self.sealed() {
-            return Err(InvocationError::BrokenPipe);
-        };
-        Ok(self.insert_entry(entry))
-    }
-
     pub fn duplicate(&mut self, id: HandleID, requested_rights: AccessRights) -> InvocationResult<HandleID> {
         self.duplicate_with_descendants(id, requested_rights, AccessRights::new())
     }
@@ -78,7 +65,7 @@ impl HandleTable {
 
     pub fn resolve_entry(&self, id: HandleID, required: AccessRights) -> InvocationResult<&HandleEntry> {
         let entry = self.entries.get(&id).ok_or(InvocationError::InvalidHandle)?;
-        if !entry.rights.contains(required) {
+        if !entry.authority.rights.contains(required) {
             return Err(InvocationError::AccessDenied);
         }
         Ok(entry)
@@ -87,5 +74,15 @@ impl HandleTable {
     pub fn resolve(&self, id: HandleID, required: AccessRights) -> InvocationResult<KObj> {
         let entry = self.resolve_entry(id, required)?;
         Ok(entry.object.clone())
+    }
+
+    pub fn insert_entry_foreign(&mut self, entry: HandleEntry) -> Result<HandleID, InvocationError> {
+        if self.sealed() { return Err(InvocationError::BrokenPipe) };
+        if !entry.authority.delegation.transferable() { return Err(InvocationError::AccessDenied) };
+        Ok(self.insert_entry(entry))
+    }
+
+    pub fn insert_with_authority(&mut self, object: KObj, authority: HandleAuthority) -> HandleID {
+        self.insert_entry(HandleEntry::new(object, authority))
     }
 }

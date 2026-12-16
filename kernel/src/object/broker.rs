@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::Arc;
@@ -42,8 +43,9 @@ impl KernelObject for Broker {
     fn type_name(&self) -> &'static str { "Broker" }
 
     async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         calling_rights.err_if_no(AccessRights::READ)?;
         let Invocation::Broker(BrokerOp::Request { capability, requested_rights }) = invocation else {
             return Err(InvocationError::UnsupportedOperation);

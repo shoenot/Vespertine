@@ -266,6 +266,9 @@ pub enum ProcOp {
         request_ptr: usize,
         request_len: usize,
     },
+    /// Start a suspended child and direct ChildExited to the caller.
+    /// Only the first start can establish a recipient.
+    ResumeAsChild,
 }
 
 impl ProcOp {
@@ -351,6 +354,8 @@ pub enum PortalOp {
     Connect { capability: CapabilityID, requested_rights: AccessRights },
     OfferWithDescendants { handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights },
     AcceptWithDescendants { offer_id: usize, requested_rights: AccessRights, requested_descendant_rights: AccessRights },
+    /// Zero means this entry is not inheritable. Invalid handles and excess rights are errors.
+    OfferInherited { handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights },
 }
 
 #[repr(C)]

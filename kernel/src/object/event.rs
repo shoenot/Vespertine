@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::task::Waker;
@@ -87,7 +88,8 @@ impl KernelObject for Event {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let rights = authority.rights;
         match invocation {
             Invocation::SetEvent { signals } => {
                 rights.err_if_no(AccessRights::MUTATE)?;

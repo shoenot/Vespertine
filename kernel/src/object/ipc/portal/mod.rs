@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{
@@ -34,7 +35,7 @@ use crate::process::{
 };
 use crate::sync::Mutex;
 
-const MAX_SESSION_OFFERS: usize = 64;
+const MAX_SESSION_OFFERS: usize = 384;
 
 #[derive(Debug)]
 pub struct Portal {
@@ -130,6 +131,10 @@ impl PortalSession {
     }
 
     fn offer(&self, handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights) -> Result<usize, InvocationError> {
+        self.offer_mode(handle, max_rights, max_descendant_rights, false)
+    }
+
+    fn offer_mode(&self, handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights, inherit: bool) -> Result<usize, InvocationError> {
         if max_rights.is_empty() && max_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
@@ -138,7 +143,17 @@ impl PortalSession {
 
         // resolve and pin the exact object now. closing or
         // reusing the original handle cannot change the offer.
-        let offered = process.handles.read().resolve_entry(handle, max_rights)?.attenuated(max_rights, max_descendant_rights)?;
+        let offered = {
+            let handles = process.handles.read();
+            let entry = handles.resolve_entry(handle, max_rights)?;
+            if inherit {
+                entry.authority.descendant_rights.err_if_no(max_descendant_rights)?;
+                if !entry.authority.delegation.inheritable() { return Ok(0); }
+                entry.inherited(max_rights, max_descendant_rights)?
+            } else {
+                entry.transferred(max_rights, max_descendant_rights)?
+            }
+        };
 
         let mut offers = self.outgoing_offers().lock();
 
@@ -189,7 +204,8 @@ impl PortalSession {
 impl KernelObject for Portal {
     fn type_name(&self) -> &'static str { "Portal" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         calling_rights.err_if_no(AccessRights::READ)?;
         let Invocation::Portal(PortalOp::Connect { capability, requested_rights }) = invocation else {
             return Err(InvocationError::UnsupportedOperation);
@@ -214,11 +230,12 @@ impl KernelObject for Portal {
             if handles.sealed() {
                 return Err(InvocationError::BrokenPipe);
             }
-            let server = handles.insert(server_session, AccessRights::READ | AccessRights::WRITE);
-            let process = handles.insert(caller.clone(), AccessRights::READ);
+            let server = handles.insert_with_authority(server_session, HandleAuthority::local(AccessRights::READ | AccessRights::WRITE));
+            let process = handles.insert_with_authority(caller.clone(), HandleAuthority::local(AccessRights::READ));
+
             (server, process)
         };
-        let client_handle = caller.handles.write().insert(client_session, granted_rights);
+        let client_handle = caller.handles.write().insert_with_authority(client_session, authority.derived_object(granted_rights));
 
         if let Err(error) = write_accept_message(&self.accept_tx, server_handle, caller_process_handle, ctx).await {
             let client = caller.handles.write().remove(client_handle);
@@ -248,8 +265,13 @@ async fn write_accept_message(
 impl KernelObject for PortalSession {
     fn type_name(&self) -> &'static str { "PortalSession" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
+            Invocation::Portal(PortalOp::OfferInherited { handle, max_rights, max_descendant_rights }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                self.offer_mode(handle, max_rights, max_descendant_rights, true)
+            },
             Invocation::Portal(PortalOp::Offer { handle, max_rights }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer(handle, max_rights, AccessRights::new())
@@ -271,7 +293,7 @@ impl KernelObject for PortalSession {
                 self.revoke(offer_id)
             },
             Invocation::Portal(PortalOp::Connect { .. }) => Err(InvocationError::UnsupportedOperation),
-            other => self.endpoint.invoke(other, calling_rights, ctx).await,
+            other => self.endpoint.invoke(other, authority, ctx).await,
         }
     }
 

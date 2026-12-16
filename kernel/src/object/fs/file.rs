@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::cmp::min;
@@ -67,7 +68,8 @@ pub fn device_stat(calling_rights: AccessRights) -> FileStat {
 impl KernelObject for FileObj {
     fn object_type(&self) -> ObjectType { ObjectType::File }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
                 let mut current_offset = offset;
@@ -114,7 +116,7 @@ impl KernelObject for FileObj {
 
                 let access = AccessRights::READ | AccessRights::WRITE | AccessRights::EXECUTE;
                 let rights = AccessRights::MUTATE | AccessRights::CREATE | (calling_rights & access);
-                let handle = proc.handles.write().insert(Arc::new(VmoObject::new(backing)), rights);
+                let handle = proc.handles.write().insert_with_authority(Arc::new(VmoObject::new(backing)), authority.derived_object(rights));
                 Ok(handle.0)
             },
             Invocation::File(FileOp::Seek { offset, whence }) => {
@@ -146,7 +148,7 @@ impl KernelObject for FileObj {
                     }
                 }
 
-                install_private_file_vmo(backing, calling_rights)
+                install_private_file_vmo(backing, authority)
             },
             Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
                 let mut stat = FsStats::zeroed();

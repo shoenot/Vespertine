@@ -1,10 +1,9 @@
 use alloc::string::String;
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::AccessRights;
-use vespertine_abi::tag::CAP_TERM_CONNECT;
+use vespertine_abi::tag::{CAP_APP_TERM_REPLY, CAP_APP_TERM_REQUEST, CAP_TERM_CONNECT, is_attachment};
 use vrt::thread::{
     self,
     JoinHandle,
@@ -14,27 +13,12 @@ use vstd::fs::{
     Path,
     resolve_from,
 };
-use vstd::launcher::{
-    Designated,
-    Launcher,
-    MAX_DESIGNATED,
-    Place,
-    Program,
-    Stdio,
-    designate,
-    grant,
-};
+use vstd::launcher::{Designated, Launcher, MAX_DESIGNATED, designate, grant};
 use vstd::portal::{accept_handle, offer_handle};
 use vstd::socket::Socket;
 use vstd::task_group::TaskGroup;
-use vstd::{
-    Error,
-    ErrorKind,
-    Process,
-    Read,
-    Write,
-    env,
-};
+use vstd::vreg::VRegistryClient;
+use vstd::{Error, ErrorKind, Exec, Process, Read, SuspendedProcess, Write, env};
 
 use crate::error::{
     launch_error,
@@ -86,7 +70,8 @@ struct Stage {
     grants: Vec<Grant>,
 }
 
-type Child = (String, Arc<Process>);
+type Pending = (String, SuspendedProcess);
+type Child = (String, Process);
 
 pub fn launch_command(name: &str, args: &[String], grants: Vec<Grant>, context: &ShellContext) -> ShellResult {
     run(vec![Stage { name: name.into(), args: args.to_vec(), grants }], context)
@@ -142,25 +127,17 @@ fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket, gro
     result
 }
 
-fn run_stages(
-    stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>,
-) -> ShellResult {
-    let mut children = Vec::new();
-    let final_input = match spawn_stages(stages, context, group, &mut children, reports, input) {
-        Ok(socket) => socket,
-        Err(result) => {
-            stop_children(&children, group);
-            return result;
-        },
+fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>) -> ShellResult {
+    let (pending, final_input) = match spawn_stages(stages, context, input, group, reports) {
+        Ok(pair) => pair,
+        Err(result) => return result,
     };
 
     if let Err(e) = context.foreground.begin() {
-        drop(final_input);
-        stop_children(&children, group);
         return ShellResult::FailedToLaunch("pipeline".into(), e);
     }
 
-    let result = run_foreground(children, final_input, group);
+    let result = run_foreground(pending, final_input, group);
     if let Err(e) = context.foreground.finish() {
         terminal_println!("dusk: cannot restore terminal: {e}");
     }
@@ -168,44 +145,50 @@ fn run_stages(
 }
 
 fn spawn_stages(
-    stages: Vec<Stage>,
-    context: &ShellContext,
-    group: &TaskGroup,
-    children: &mut Vec<Child>,
-    reports: &mut Vec<JoinHandle>,
-    mut input: Socket,
-) -> Result<Socket, ShellResult> {
+    stages: Vec<Stage>, context: &ShellContext, mut input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>,
+) -> Result<(Vec<Pending>, Socket), ShellResult> {
     let mut launcher = Launcher::connect().map_err(pipeline_launch_error)?;
+    let mut registry = VRegistryClient::connect().map_err(pipeline_launch_error)?;
+    let mut pending = Vec::with_capacity(stages.len());
 
-    let capabilities: Vec<_> = env::capabilities().iter().copied().filter(|grant| grant.capability != CAP_TERM_CONNECT).collect();
+    let capabilities: Vec<_> = env::capabilities().iter().copied().filter(|grant| {
+        matches!(grant.capability, CAP_APP_TERM_REQUEST | CAP_APP_TERM_REPLY) || is_attachment(grant.capability)
+    }).collect();
 
     for Stage { name, args, grants } in stages {
         let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
         let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
 
-        // a command with a slash is a file, anything else is an app
-        let file = if name.contains('/') { Some(open_executable(&name, context)?) } else { None };
-        let program = match &file {
-            Some(file) => Program::File { name: file_name(&name), handle: file.handle() },
-            None => Program::App(&name),
+        let file;
+        let exec = if name.contains('/') {
+            file = open_executable(&name, context)?;
+            Exec::file(&file, file_name(&name))
+        } else {
+            let app = registry.resolve(&name).map_err(|e| stage_error(&name, e))?;
+            Exec::new(app.into_target()).invocation_name(name.clone())
         };
-        let label = String::from(program.name());
 
-        let stdio = Stdio { source: input.handle(), sink: child_output.handle(), report: child_report.handle() };
         let designated = designations(&name, &args, &grants, context)?;
-        let process = launcher
-            .launch_in_group(program, &args, stdio, Place::root(), context.cwd_place(), &designated, &capabilities, Some(group))
-            .map_err(|e| if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.clone()) } else { launch_error(&name, e) })?;
+        let exec = exec.args(args)
+            .source(&input)
+            .sink(&child_output)
+            .report(&child_report)
+            .cwd(context.cwd_place())
+            .designations(designated)
+            .inherit_offers(capabilities.iter().copied())
+            .task_group(group);
 
-        reports.push(watch_reports(label, report_input).map_err(|e| launch_error(&name, e))?);
-        children.push((name, Arc::new(process)));
-
-        drop(child_output);
-        drop(child_report);
+        let process = launcher.spawn_suspended(exec).map_err(|e| stage_error(&name, e))?;
+        reports.push(watch_reports(file_name(&name).into(), report_input).map_err(|e| launch_error(&name, e))?);
+        pending.push((name, process));
         input = next_input;
     }
 
-    Ok(input)
+    Ok((pending, input))
+}
+
+fn stage_error(name: &str, e: Error) -> ShellResult {
+    if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.into()) } else { launch_error(name, e) }
 }
 
 fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResult> {
@@ -214,7 +197,7 @@ fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResu
     }
     resolve_from(&Path::new(path), env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
         .map(File::from_handle)
-        .map_err(|e| if e.kind == ErrorKind::NotFound { ShellResult::NotFound(path.into()) } else { launch_error(path, e) })
+        .map_err(|e| stage_error(path, e))
 }
 
 fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
@@ -228,12 +211,16 @@ fn watch_reports(name: String, source: Socket) -> Result<JoinHandle, Error> {
     .map_err(Error::from)
 }
 
-fn run_foreground(children: Vec<Child>, final_input: Socket, group: &TaskGroup) -> ShellResult {
-    for (name, process) in &children {
-        if let Err(e) = process.resume() {
-            drop(final_input);
-            stop_children(&children, group);
-            return launch_error(&name, e);
+fn run_foreground(pending: Vec<Pending>, final_input: Socket, group: &TaskGroup) -> ShellResult {
+    let mut children = Vec::with_capacity(pending.len());
+    for (name, stage) in pending {
+        match stage.resume() {
+            Ok(process) => children.push((name, process)),
+            Err(e) => {
+                drop(final_input);
+                stop_children(&children, group);
+                return launch_error(&name, e);
+            },
         }
     }
 

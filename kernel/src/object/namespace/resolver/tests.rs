@@ -1,6 +1,7 @@
 //! Resolver diagnostics for authority that a refactor could quietly widen:
 //! create slots and the empty directory bindings that hold a child's cwd.
 
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -56,7 +57,7 @@ struct Blob;
 
 #[async_trait]
 impl KernelObject for Blob {
-    async fn invoke(&self, _: Invocation, _: R, _: InvokeContext<'_>) -> Result<usize> { Err(Error::UnsupportedOperation) }
+    async fn invoke(&self, _: Invocation, _: HandleAuthority, _: InvokeContext<'_>) -> Result<usize> { Err(Error::UnsupportedOperation) }
 
     fn object_type(&self) -> ObjectType { ObjectType::File }
 }

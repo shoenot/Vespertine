@@ -69,7 +69,7 @@ impl Invocation {
             Invocation::Vmo(VmoOp::Resize { .. }) => AccessRights::MUTATE,
             Invocation::Vmo(VmoOp::Clone { .. }) => AccessRights::CREATE,
             Invocation::Vmo(VmoOp::MapIntoProc { .. }) => AccessRights::MUTATE,
-            Invocation::Proc(ProcOp::Resume) => AccessRights::WRITE,
+            Invocation::Proc(ProcOp::Resume | ProcOp::ResumeAsChild) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::Terminate { .. } | ProcOp::Exit { .. }) => AccessRights::WRITE,
             Invocation::Proc(ProcOp::GetInfo { .. }) => AccessRights::READ,
             Invocation::Proc(ProcOp::SpawnThread { .. }) => AccessRights::CREATE,

@@ -8,6 +8,7 @@ use core::fmt::Write as _;
 use vespertine_abi::packet::{
     KIND_ITEM,
     KIND_VALUE,
+    TYPE_BYTES,
     TYPE_DATETIME,
     TYPE_FILESIZE,
     TYPE_FIRST_RECORD,
@@ -65,6 +66,14 @@ fn format_value(payload: &[u8], schemas: &record::SchemaTable, text_limit: usize
         TYPE_DATETIME => Ok(datetime_display(decode_datetime_value(payload)?).to_string()),
         TYPE_FILESIZE => Ok(format_filesize(decode_filesize_value(payload)?, Default::default())),
         TYPE_USER => Ok(user_display(&decode_user_value(payload)?).to_string()),
+        TYPE_BYTES => {
+            let mut reader = crate::payload::PayloadReader::new(&payload[4..]);
+            let field = record::decode_field(&mut reader, record::BYTES, &mut 0)?;
+            reader.finish()?;
+            let mut text = String::new();
+            format_field(&mut text, &field);
+            Ok(text)
+        },
         TYPE_LIST => {
             let field = decode_list(payload)?;
             let mut text = String::new();
@@ -110,6 +119,9 @@ pub fn format_field(out: &mut String, field: &record::Field<'_>) {
     match field {
         record::Field::Text(text) => {
             write!(out, "{text:?}").unwrap();
+        },
+        record::Field::Bytes(data) => {
+            write!(out, "<{} bytes>", data.len()).unwrap();
         },
         record::Field::Number(number) => {
             write!(out, "{number}").unwrap();

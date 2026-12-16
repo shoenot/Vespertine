@@ -10,7 +10,10 @@ binary = "gloam"
 service = "Log"
 
 [[bind]]
-service = "Launcher"
+service = "VRegistry"
+
+[[bind]]
+capability = "launch-unrestricted"
 
 [[bind]]
 capability = "framebuffer"

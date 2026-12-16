@@ -37,6 +37,7 @@ pub struct ProcessInitPackage {
     pub startup_len: usize,
     pub notifications_handle: HandleID,
     pub task_group_handle: HandleID,
+    pub exec_path: *const u8,
 }
 
 pub const TASK_GROUP_SLOT: HandleID = HandleID(7);

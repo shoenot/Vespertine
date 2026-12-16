@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -375,7 +376,8 @@ impl PacketPipeEnd {
 impl KernelObject for PacketPipeEnd {
     fn type_name(&self) -> &'static str { "PacketPipe" }
 
-    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let rights = authority.rights;
         match (self.side, invocation) {
             (Side::Source, Invocation::File(FileOp::Read { buffer_ptr, len, .. })) => {
                 rights.err_if_no(AccessRights::READ)?;

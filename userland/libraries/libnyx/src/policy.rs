@@ -25,9 +25,13 @@ struct Header<'a> {
     app: &'a str,
 }
 
-// approves everything
-pub fn unsafe_policy(manifest: &str, description: &str) -> Result<UnsafePolicy, ConfigError> {
-    let app = parse_manifest(manifest, description)?.application.id;
+// Launcher policy must be provisioned explicitly. Leave any existing policy intact.
+pub fn unsafe_policy(manifest: &str, description: &str) -> Result<Option<UnsafePolicy>, ConfigError> {
+    let parsed = parse_manifest(manifest, description)?;
+    if parsed.grants.binds.iter().any(|b| b.capability.as_deref() == Some("launch-unrestricted")) {
+        return Ok(None);
+    }
+    let app = parsed.application.id;
     let mut table = toml::from_str::<Table>(manifest)
         .map_err(|error| ConfigError::parse(format!("invalid application manifest {description}: {error:?}")))?;
 
@@ -44,5 +48,5 @@ pub fn unsafe_policy(manifest: &str, description: &str) -> Result<UnsafePolicy, 
         text.push('\n');
         text.push_str(&render(&grants).map_err(|e| ConfigError::invalid(e.to_string()))?);
     }
-    Ok(UnsafePolicy { app, text })
+    Ok(Some(UnsafePolicy { app, text }))
 }

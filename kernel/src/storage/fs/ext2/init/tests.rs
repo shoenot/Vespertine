@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -38,7 +39,7 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
         let bytes = file
             .invoke(
                 Invocation::File(FileOp::Read { offset: 0, buffer_ptr: output.as_mut_ptr() as usize, len }),
-                AccessRights::READ,
+                HandleAuthority::local(AccessRights::READ),
                 InvokeContext::kernel(),
             )
             .await
@@ -61,12 +62,12 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
     };
 
     let truncate = |size| Invocation::File(FileOp::Truncate { size });
-    description.invoke(truncate(0), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    description.invoke(truncate(0), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
 
     let data = vec![PATTERN; PAGE + 37];
     let end = GAP + data.len();
     let write = Invocation::File(FileOp::Write { offset: GAP, buffer_ptr: data.as_ptr() as usize, len: data.len() });
-    assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), data.len(),);
+    assert_eq!(description.invoke(write, HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap(), data.len(),);
 
     let mut expected = vec![0; end];
     expected[GAP..].copy_from_slice(&data);
@@ -93,13 +94,13 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
     let held = file.file_vmo.cached_frame(PAGE).expect("second page is cached");
     let weak_frame = Arc::downgrade(&held);
 
-    description.invoke(truncate(KEEP), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    description.invoke(truncate(KEEP), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     assert!(file.file_vmo.cached_frame(PAGE).is_none());
     assert!(weak_frame.upgrade().is_some(), "truncate reclaimed a held frame");
     drop(held);
     assert!(weak_frame.upgrade().is_none(), "discarded frame still has an owner");
 
-    description.invoke(truncate(end), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    description.invoke(truncate(end), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     expected[KEEP..].fill(0);
 
     read_exact(description.as_ref(), &mut actual).await;
@@ -117,7 +118,7 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
     read_exact(cold.as_ref(), &mut actual).await;
     assert_eq!(actual, expected, "cold shrink/re-extension failed");
 
-    cold.invoke(truncate(0), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    cold.invoke(truncate(0), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     root.fs.reap_pending().await;
     root.fs.cache.flush().await.expect("flush fixture cleanup");
 }
@@ -162,17 +163,17 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     let keep = 12 * block_size + 137;
     let payload = vec![0x75; old_size];
     let write = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: payload.as_ptr() as usize, len: old_size });
-    assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), old_size);
+    assert_eq!(description.invoke(write, HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap(), old_size);
     file.flush_dirty_pages().await.unwrap();
 
     let before = free_blocks();
     let truncate = |size| Invocation::File(FileOp::Truncate { size });
-    description.invoke(truncate(keep), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    description.invoke(truncate(keep), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     assert_eq!(free_blocks(), before, "truncate released blocks before commit flush");
     fs.reap_pending().await;
     assert_eq!(free_blocks(), before + 3, "single-indirect shrink lost allocation accounting");
 
-    description.invoke(truncate(old_size), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    description.invoke(truncate(old_size), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     file.flush_dirty_pages().await.unwrap();
     let weak = Arc::downgrade(&file);
     drop((file, description));
@@ -182,7 +183,7 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     let file = fs.active_files.lock().get(&inode).unwrap().upgrade().unwrap();
     let mut output = vec![0xff; old_size];
     let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: output.as_mut_ptr() as usize, len: old_size });
-    assert_eq!(description.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), old_size);
+    assert_eq!(description.invoke(read, HandleAuthority::local(AccessRights::READ), InvokeContext::kernel()).await.unwrap(), old_size);
     assert_eq!(&output[..keep], &payload[..keep]);
     assert!(output[keep..].iter().all(|&byte| byte == 0), "cold regrowth exposed old bytes");
 
@@ -192,11 +193,11 @@ async fn test_ext2_unlink_and_truncate(root: &Ext2Directory) {
     assert!(matches!(root.lookup_child(NAME).await, Err(InvocationError::PathNotFound)));
     let mut byte = 0u8;
     let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: &mut byte as *mut u8 as usize, len: 1 });
-    assert_eq!(description.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), 1);
+    assert_eq!(description.invoke(read, HandleAuthority::local(AccessRights::READ), InvokeContext::kernel()).await.unwrap(), 1);
     assert_eq!(byte, payload[0]);
     let replacement_byte = 0x35u8;
     let write = Invocation::File(FileOp::Write { offset: keep, buffer_ptr: &replacement_byte as *const u8 as usize, len: 1 });
-    assert_eq!(description.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), 1);
+    assert_eq!(description.invoke(write, HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap(), 1);
 
     let replacement = root.create_child_file(REPLACEMENT, UserID(0)).await.unwrap();
     assert_ne!(inode_for(REPLACEMENT).await, Some(inode), "reused an inode while it was open");
@@ -251,11 +252,11 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     let payload: Vec<u8> = (0..PAGE_SIZE_4K + 73).map(|i| ((i * 31) ^ (i >> 8)) as u8).collect();
 
     let write = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: payload.as_ptr() as usize, len: payload.len() });
-    assert_eq!(file.invoke(write, AccessRights::WRITE, InvokeContext::kernel()).await.unwrap(), payload.len());
+    assert_eq!(file.invoke(write, HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap(), payload.len());
 
     let sync = || Invocation::File(FileOp::Sync);
     let completed = DIAGNOSTIC_FLUSH_COUNT.load(SeqCst);
-    assert_eq!(file.invoke(sync(), AccessRights::READ, InvokeContext::kernel()).await, Err(InvocationError::AccessDenied));
+    assert_eq!(file.invoke(sync(), HandleAuthority::local(AccessRights::READ), InvokeContext::kernel()).await, Err(InvocationError::AccessDenied));
 
     // Before the daemon starts, simulate an allocator with no free blocks.
     let counts: Vec<u16> = {
@@ -269,7 +270,7 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
             })
             .collect()
     };
-    let no_space = file.invoke(sync(), AccessRights::WRITE, InvokeContext::kernel()).await;
+    let no_space = file.invoke(sync(), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await;
     {
         let mut groups = root.fs.bgdt.lock();
         for (group, count) in groups.iter_mut().zip(counts) {
@@ -280,11 +281,11 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     assert_eq!(DIAGNOSTIC_FLUSH_COUNT.load(SeqCst), completed);
 
     DIAGNOSTIC_FAIL_FLUSH.store(true, SeqCst);
-    assert_eq!(file.invoke(sync(), AccessRights::WRITE, InvokeContext::kernel()).await, Err(InvocationError::Io));
+    assert_eq!(file.invoke(sync(), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await, Err(InvocationError::Io));
     assert!(!DIAGNOSTIC_FAIL_FLUSH.load(SeqCst), "sync never submitted a device flush");
     assert_eq!(DIAGNOSTIC_FLUSH_COUNT.load(SeqCst), completed);
 
-    file.invoke(sync(), AccessRights::WRITE, InvokeContext::kernel()).await.unwrap();
+    file.invoke(sync(), HandleAuthority::local(AccessRights::WRITE), InvokeContext::kernel()).await.unwrap();
     assert_eq!(DIAGNOSTIC_FLUSH_COUNT.load(SeqCst), completed + 1);
 
     // Read with independent inode, metadata, and file caches.
@@ -293,7 +294,7 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
     let cold_file = cold_root.lookup_child(NAME).await.unwrap();
     let mut actual = vec![0; payload.len() + 1];
     let read = Invocation::File(FileOp::Read { offset: 0, buffer_ptr: actual.as_mut_ptr() as usize, len: actual.len() });
-    assert_eq!(cold_file.invoke(read, AccessRights::READ, InvokeContext::kernel()).await.unwrap(), payload.len());
+    assert_eq!(cold_file.invoke(read, HandleAuthority::local(AccessRights::READ), InvokeContext::kernel()).await.unwrap(), payload.len());
     assert_eq!(&actual[..payload.len()], &payload);
 
     drop((cold_file, cold_root, file));

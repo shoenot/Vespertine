@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::mem::MaybeUninit;
@@ -51,13 +52,13 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
     };
     let required = invocation.required_rights();
     let process = current_process().expect("No active process");
-    let (obj, rights, descendant_rights) = {
+    let (obj, authority) = {
         let table = process.handles.read();
         match table.resolve_entry(handle, required) {
-            Ok(entry) => (entry.object.clone(), entry.rights, entry.descendant_rights),
+            Ok(entry) => (entry.object.clone(), entry.authority),
             Err(e) => {
                 if e == InvocationError::AccessDenied {
-                    let details = table.get(&handle).map(|entry| (entry.object.clone(), entry.rights));
+                    let details = table.get(&handle).map(|entry| (entry.object.clone(), entry.authority.rights));
                     drop(table);
 
                     if let Some((object, held)) = details {
@@ -74,14 +75,14 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
             },
         }
     };
-    obj.invoke_with_authority(invocation, rights, descendant_rights, ctx).await
+    obj.invoke(invocation, authority, ctx).await
 }
 
 pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights, mut bytes: &[u8]) -> InvocationResult<()> {
     while !bytes.is_empty() {
         let op = FileOp::Write { offset: 0, buffer_ptr: bytes.as_ptr() as usize, len: bytes.len() };
 
-        let count = object.invoke(Invocation::File(op), rights, InvokeContext::kernel()).await?;
+        let count = object.invoke(Invocation::File(op), HandleAuthority::local(rights), InvokeContext::kernel()).await?;
         if count == 0 {
             return Err(InvocationError::UnsupportedOperation);
         }
@@ -133,10 +134,10 @@ impl FileDescription {
 
     pub(crate) fn file(&self) -> &Arc<dyn KernelFile> { &self.inner }
 
-    async fn file_size(&self, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn file_size(&self, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let mut stat = MaybeUninit::<FileStat>::uninit();
         self.inner
-            .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers())
+            .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), authority, ctx.with_kernel_buffers())
             .await?;
         Ok(unsafe { stat.assume_init().size as usize })
     }
@@ -152,7 +153,8 @@ impl FileDescription {
 impl KernelObject for FileDescription {
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(&self, mut invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, mut invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let rights = authority.rights;
         match &mut invocation {
             Invocation::File(FileOp::Read { offset, .. }) => {
                 let use_cursor = *offset == usize::MAX; // (uintptr_t)-1 from mlibc
@@ -160,7 +162,7 @@ impl KernelObject for FileDescription {
                     *offset = self.cursor.load(Ordering::SeqCst);
                 }
 
-                let bytes = self.inner.invoke(invocation, rights, ctx).await?;
+                let bytes = self.inner.invoke(invocation, authority, ctx).await?;
 
                 if use_cursor {
                     self.cursor.fetch_add(bytes, Ordering::SeqCst);
@@ -176,10 +178,10 @@ impl KernelObject for FileDescription {
                     *offset = self.cursor.load(Ordering::SeqCst);
                 }
 
-                let bytes = self.inner.invoke(invocation, rights, ctx).await?;
+                let bytes = self.inner.invoke(invocation, authority, ctx).await?;
 
                 if append {
-                    self.cursor.store(self.file_size(rights, ctx).await?, Ordering::SeqCst);
+                    self.cursor.store(self.file_size(authority, ctx).await?, Ordering::SeqCst);
                 } else if use_cursor {
                     self.cursor.fetch_add(bytes, Ordering::SeqCst);
                 }
@@ -194,7 +196,7 @@ impl KernelObject for FileDescription {
                 let file_size = if *whence == 2 {
                     let mut stat = MaybeUninit::<FileStat>::uninit();
                     self.inner
-                        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), rights, ctx.with_kernel_buffers())
+                        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), authority, ctx.with_kernel_buffers())
                         .await?;
                     unsafe { stat.assume_init().size as i64 }
                 } else {
@@ -232,7 +234,7 @@ impl KernelObject for FileDescription {
                 };
                 self.change_metadata(change, rights).await
             },
-            _ => self.inner.invoke(invocation, rights, ctx).await,
+            _ => self.inner.invoke(invocation, authority, ctx).await,
         }
     }
 

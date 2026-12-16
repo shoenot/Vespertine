@@ -10,7 +10,15 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, FsStats, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID
+    AccessRights,
+    Delegation,
+    FsStats,
+    Invocation,
+    ObjectType,
+    Signal,
+    TIME_NOW,
+    TIME_OMIT,
+    UserID,
 };
 
 use crate::executor::waiter::AsyncWaiter;
@@ -28,10 +36,10 @@ pub type KObj = Arc<dyn KernelObject>;
 pub type InvocationResult<T, E = InvocationError> = core::result::Result<T, E>;
 
 #[derive(Debug, Clone, Copy)]
-pub enum TimeSet{ 
-    Omit, 
-    Now, 
-    At(i64, i64), 
+pub enum TimeSet {
+    Omit,
+    Now,
+    At(i64, i64),
 }
 
 impl TimeSet {
@@ -58,18 +66,14 @@ pub trait KernelFile: KernelObject {
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 
-    async fn set_times(&self, atime_s: i64, atime_ns: i64, mtime_s: i64, mtime_ns: i64) -> InvocationResult<()> { Err(InvocationError::UnsupportedOperation) }
+    async fn set_times(&self, atime_s: i64, atime_ns: i64, mtime_s: i64, mtime_ns: i64) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
 }
 
 #[async_trait]
 pub trait KernelObject: Send + Sync + Debug {
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize>;
-
-    async fn invoke_with_authority(
-        &self, invocation: Invocation, calling_rights: AccessRights, _descendant_rights: AccessRights, ctx: InvokeContext<'_>,
-    ) -> InvocationResult<usize> {
-        self.invoke(invocation, calling_rights, ctx).await
-    }
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize>;
 
     fn type_name(&self) -> &'static str { "Unknown" }
 
@@ -87,6 +91,12 @@ pub trait KernelObject: Send + Sync + Debug {
 
     async fn copy_file_into_vmo(&self, _offset: usize, _bytes: usize, _backing: &AnonymousVmo) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
+    }
+
+    /// return a restricted representation for transfer. 
+    /// None means the original object can be shared unchanged
+    fn project(&self, _mode: Delegation) -> InvocationResult<Option<KObj>> {
+        Ok(None)
     }
 }
 
@@ -131,18 +141,83 @@ impl Future for ObjectWaitFuture<'_> {
 
 #[derive(Debug)]
 pub struct HandleEntry {
-    pub rights: AccessRights,
-    pub descendant_rights: AccessRights,
     pub object: KObj,
+    pub authority: HandleAuthority,
 }
 
 impl HandleEntry {
-    pub fn direct(object: KObj, rights: AccessRights) -> Self { Self { object, rights, descendant_rights: AccessRights::new() } }
+    pub fn new(object: KObj, authority: HandleAuthority) -> Self { Self { object, authority } }
+
+    pub fn direct(object: KObj, rights: AccessRights) -> Self {
+        Self::new(object, HandleAuthority::direct(rights, Delegation::Inheritable))
+    }
+
+    pub fn derive(&self, requested: HandleAuthority) -> InvocationResult<Self> {
+        let authority = self.authority.require(requested)?;
+        Ok(Self { object: self.object.clone(), authority })
+    }
 
     pub fn attenuated(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
-        if !self.rights.contains(rights) || !self.descendant_rights.contains(descendant_rights) {
+        self.derive(HandleAuthority { rights, descendant_rights, delegation: self.authority.delegation })
+    }
+
+
+    pub fn transferred(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
+        self.for_transfer(rights, descendant_rights, Delegation::Explicit)
+    }
+
+    pub fn inherited(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
+        self.for_transfer(rights, descendant_rights, Delegation::Inheritable)
+    }
+
+    fn for_transfer(&self, rights: AccessRights, descendant_rights: AccessRights, mode: Delegation) -> InvocationResult<Self> {
+        if !self.authority.delegation.permits(mode) {
             return Err(InvocationError::AccessDenied);
         }
-        Ok(Self { object: self.object.clone(), rights, descendant_rights })
+
+        let mut entry = self.attenuated(rights, descendant_rights)?;
+        if let Some(projected) = self.object.project(mode)? {
+            entry.object = projected;
+        }
+
+        Ok(entry)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HandleAuthority {
+    pub rights: AccessRights,
+    pub descendant_rights: AccessRights,
+    pub delegation: Delegation,
+}
+
+impl HandleAuthority {
+    pub const fn local(rights: AccessRights) -> Self { Self::direct(rights, Delegation::Local) }
+
+    pub const fn new(rights: AccessRights, descendant_rights: AccessRights, delegation: Delegation) -> Self {
+        Self { rights, descendant_rights, delegation }
+    }
+
+    pub const fn direct(rights: AccessRights, delegation: Delegation) -> Self { Self::new(rights, AccessRights::new(), delegation) }
+
+    pub fn require(self, requested: Self) -> InvocationResult<Self> {
+        if !self.rights.contains(requested.rights) ||
+            !self.descendant_rights.contains(requested.descendant_rights) ||
+            !self.delegation.permits(requested.delegation) {
+            return Err(InvocationError::AccessDenied);
+        }
+        Ok(requested)
+    }
+
+    pub fn limited_by(self, ceiling: Self) -> Self {
+        Self {
+            rights: self.rights & ceiling.rights,
+            descendant_rights: self.descendant_rights & ceiling.descendant_rights,
+            delegation: self.delegation.min(ceiling.delegation),
+        }
+    }
+
+    pub const fn derived_object(self, rights: AccessRights) -> Self {
+        Self::direct(rights, self.delegation)
     }
 }

@@ -3,11 +3,16 @@ app = "core.vespertine.ctest"
 [[bind]]
 service = "VRegistry"
 
+[[bind]]
+device = "Null"
+at = "/dev/null"
+rights = ["read", "write"]
+
 [arguments]
 rights = ["read", "write", "create"]
 
 [[bind]]
-capability = "spawn"
+capability = "launch"
 
 [[bind]]
 tree = "/Programs/ctest.app"

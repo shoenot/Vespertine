@@ -7,6 +7,9 @@ version = "0.1.2"
 binary = "dusk"
 
 [[bind]]
+capability = "launch-unrestricted"
+
+[[bind]]
 system = true
 rights = ["traverse", "list", "read", "execute"]
 

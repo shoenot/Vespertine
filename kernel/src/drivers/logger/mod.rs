@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use core::fmt::{
     self,
@@ -176,7 +177,8 @@ pub struct ScreenWriter {}
 impl KernelObject for ScreenWriter {
     fn type_name(&self) -> &'static str { "ScreenWriter" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Write { offset: _, buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;

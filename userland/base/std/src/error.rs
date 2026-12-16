@@ -18,6 +18,7 @@ pub struct Error {
 pub enum ErrorKind {
     NotFound,
     AccessDenied,
+    NotExecutable,
     InvalidArgument,
     InvalidHandle,
     InvalidPointer,
@@ -50,6 +51,7 @@ impl From<SysError> for Error {
             SysError::InvalidHandle => ErrorKind::InvalidHandle,
             SysError::NotFound => ErrorKind::NotFound,
             SysError::Io => ErrorKind::Io,
+            SysError::NotExecutable => ErrorKind::NotExecutable,
             SysError::AccessDenied => ErrorKind::AccessDenied,
             SysError::InvalidArgument => ErrorKind::InvalidArgument,
             SysError::OutOfMemory => ErrorKind::OutOfMemory,

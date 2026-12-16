@@ -1,5 +1,5 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, TransferFlags, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 64;
@@ -266,6 +266,7 @@ fn decode_proc(op: &[u8]) -> Result<ProcOp, SysError> {
         10 => ProcOp::Exit { code: u32_at(b, 0)? },
         11 => ProcOp::Abort { code: u32_at(b, 0)? },
         12 => ProcOp::Execute { request_ptr: word(b, 0)?, request_len: word(b, 8)? },
+        13 => ProcOp::ResumeAsChild,
         _ => return Err(BAD),
     })
 }
@@ -305,6 +306,7 @@ fn decode_portal(op: &[u8]) -> Result<PortalOp, SysError> {
             requested_rights: rights(b, 8)?,
             requested_descendant_rights: rights(b, 9)?,
         },
+        6 => PortalOp::OfferInherited { handle: handle(b, 0)?, max_rights: rights(b, 8)?, max_descendant_rights: rights(b, 9)? },
         _ => return Err(BAD),
     })
 }
@@ -370,6 +372,10 @@ pub fn decode_image_request(b: &[u8]) -> Result<ImageRequest, SysError> {
             core::mem::offset_of!(ImageRequest, $field)
         };
     }
+    let transfer_flags = TransferFlags(byte(b, at!(transfer_flags))?);
+    if !TransferFlags::SPAWN_FLAGS.contains(transfer_flags) {
+        return Err(BAD);
+    }
     Ok(ImageRequest {
         name_ptr: word(b, at!(name_ptr))?,
         name_len: word(b, at!(name_len))?,
@@ -390,6 +396,9 @@ pub fn decode_image_request(b: &[u8]) -> Result<ImageRequest, SysError> {
         caught: ProcSignalSet::from_bits_truncate(word(b, at!(caught))? as u64),
         exec_path_ptr: word(b, at!(exec_path_ptr))?,
         exec_path_len: word(b, at!(exec_path_len))?,
+        transfer_flags,
+        invocation_name_ptr: word(b, at!(invocation_name_ptr))?,
+        invocation_name_len: word(b, at!(invocation_name_len))?,
     })
 }
 
@@ -415,7 +424,6 @@ pub fn decode_spawn_request(b: &[u8]) -> Result<SpawnRequest, SysError> {
         cwd_rights: rights(b, at!(cwd_rights))?,
         cwd_descendant_rights: rights(b, at!(cwd_descendant_rights))?,
         start_suspended: bool_at(b, at!(start_suspended))?,
-        has_descendant_grants: bool_at(b, at!(has_descendant_grants))?,
         credentials,
         pool: handle(b, at!(pool))?,
         task_group: handle(b, at!(task_group))?,

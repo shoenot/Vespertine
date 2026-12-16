@@ -6,10 +6,6 @@ use alloc::format;
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
-use vstd::fs::{
-    File,
-    Path,
-};
 use vstd::packet::{
     PacketOutput,
     PacketRef,
@@ -38,7 +34,7 @@ pub const HELP: &'static str = "available tests: all, asyncio, threads, posix-pa
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let args = env::args();
-    let command = args.get(1).map(|arg| arg.as_str()).unwrap_or("all");
+    let command = args.first().map(|arg| arg.as_str()).unwrap_or("all");
 
     match command {
         "help" | "--help" | "-h" => return out.emit_text(HELP),
@@ -46,21 +42,11 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "all" => tests::run_all()?,
         "asyncio" => tests::async_write_read()?,
         "threads" => tests::thread_tests()?,
-        "exec" => tests::exec_test()?,
-        "exec-stage1" => return tests::exec_stage1(),
-        "exec-stage2" => tests::exec_stage2(),
         "posix-packet-adapter" => tests::posix_packet_adapter_test()?,
 
         "interrupt" => return tests::interrupt_probe(),
         "keyboard" => return tests::keyboard_probe(),
         "threads-probe" => return tests::threads_probe(),
-        "namespace-create" => tests::namespace_create()?,
-        "namespace-spawn-child" => {
-            let file = File::open(&Path::new("../../somefile"))?;
-            let mut bytes = [0; 64];
-            let count = file.read_at(&mut bytes, 0)?;
-            return out.write_bytes(&bytes[..count]);
-        },
 
         _ => return Err(Error::invalid_argument("vtest needs a test to run".into())),
     }

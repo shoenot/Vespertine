@@ -42,7 +42,7 @@ fn main() {
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<bool, Error> {
     let argv = env::args();
-    let Some((command, args)) = argv.get(1..).and_then(|args| args.split_first()) else {
+    let Some((command, args)) = argv.split_first() else {
         return Err(Error::invalid_argument(HELP.into()));
     };
 

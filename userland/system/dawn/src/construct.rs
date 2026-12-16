@@ -1,16 +1,18 @@
-use core::mem::ManuallyDrop;
-
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use alloc::format;
+use core::mem::ManuallyDrop;
 
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
     CapabilityID,
+    Delegation,
+    GrantMode,
+    GrantRequest,
     HandleID,
-    Invocation,
-    ProcManOp, ProcSignalSet,
+    ProcSignalSet,
+    TransferFlags,
 };
 use vstd::Process;
 use vstd::exec::{
@@ -18,10 +20,16 @@ use vstd::exec::{
     NamespaceBinding,
     NamespaceSource,
 };
-use vstd::fs::{open_directory_from, resolve_from};
+use vstd::fs::{
+    open_directory_from,
+    resolve_from,
+};
 use vstd::launcher::cwd_rights;
 use vstd::prelude::*;
-use vsys::{SysSpawnArgs, sys_invoke, sys_spawn};
+use vsys::{
+    SysSpawnArgs,
+    sys_spawn,
+};
 
 use crate::handle::Owned;
 use crate::issue::Identity;
@@ -38,8 +46,11 @@ pub struct ChildSpec {
     pub view: View,
     pub slots: Vec<Slot>,
     pub stdio: Stdio,
+    pub invocation_name: String,
     pub args: Vec<String>,
-    pub env: Vec<(String, String)>,
+    pub image_env: Vec<u8>,
+    pub startup: Vec<u8>,
+    pub caught: ProcSignalSet,
     pub suspended: bool,
     pub task_group: Option<Owned>,
 }
@@ -67,6 +78,7 @@ pub enum Image {
 pub struct Binding {
     pub at: AbsPath,
     pub source: BindingSource,
+    pub delegation: Delegation,
 }
 
 #[derive(Debug)]
@@ -83,6 +95,7 @@ pub struct Slot {
     pub handle: Owned,
     pub rights: AccessRights,
     pub descendant_rights: AccessRights,
+    pub delegation: Delegation,
 }
 
 #[derive(Debug, Default)]
@@ -140,44 +153,61 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         verify_exec_path(root.0, path, executable).map_err(context)?;
     }
 
-    let capabilities: Vec<CapabilityGrant> = spec
+    let capabilities: Vec<GrantRequest> = spec
         .slots
         .iter()
-        .map(|slot| CapabilityGrant {
-            id: slot.handle.id(),
-            rights: slot.rights,
-            descendant_rights: slot.descendant_rights,
-            capability: slot.tag,
+        .map(|slot| {
+            GrantRequest::new(
+                CapabilityGrant {
+                    id: slot.handle.id(),
+                    rights: slot.rights,
+                    descendant_rights: slot.descendant_rights,
+                    capability: slot.tag,
+                },
+                if vespertine_abi::tag::is_attachment(slot.tag) { GrantMode::Inherit } else { GrantMode::Explicit },
+                slot.delegation,
+            )
         })
         .collect();
-    let args = encode_args(&spec.name, &spec.args).map_err(context)?;
-    let env = encode_env(&spec.env).map_err(context)?;
+    let args = encode_args(&spec.args).map_err(context)?;
 
-    let handle = sys_spawn(manager, SysSpawnArgs {
-        name: &spec.name,
-        exec_handle: executable.id(),
-        interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
-        root_handle: root.0,
-        root_rights: root.1,
-        root_descendant_rights: root.2,
-        cwd_handle: cwd.0,
-        cwd_rights: cwd.1,
-        cwd_descendant_rights: cwd.2,
-        source: spec.stdio.source.as_ref().map_or(HandleID::NONE, Owned::id),
-        sink: spec.stdio.sink.as_ref().map_or(HandleID::NONE, Owned::id),
-        report: spec.stdio.report.as_ref().map_or(HandleID::NONE, Owned::id),
-        credentials: spec.identity.credentials(),
-        capabilities: &capabilities,
-        args: &args,
-        env: &env,
-        start_suspended: spec.suspended,
-        has_descendant_grants: true,
-        pool: spec.pool.id(),
-        startup: &[],
-        task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
-        caught: ProcSignalSet::EMPTY,
-        exec_path: spec.exec_path.as_ref().map_or("", AbsPath::as_str),
-    })
+    let mut transfer_flags = TransferFlags::explicit_stdio();
+    if spec.task_group.is_some() {
+        transfer_flags = transfer_flags.insert(TransferFlags::EXPLICIT_GROUP);
+    }
+    if matches!(&spec.view, View::Build { .. }) {
+        transfer_flags = transfer_flags.insert(TransferFlags::INSTALL_VIEW);
+    }
+
+    let handle = sys_spawn(
+        manager,
+        SysSpawnArgs {
+            transfer_flags,
+            name: &spec.name,
+            exec_handle: executable.id(),
+            interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
+            root_handle: root.0,
+            root_rights: root.1,
+            root_descendant_rights: root.2,
+            cwd_handle: cwd.0,
+            cwd_rights: cwd.1,
+            cwd_descendant_rights: cwd.2,
+            source: spec.stdio.source.as_ref().map_or(HandleID::NONE, Owned::id),
+            sink: spec.stdio.sink.as_ref().map_or(HandleID::NONE, Owned::id),
+            report: spec.stdio.report.as_ref().map_or(HandleID::NONE, Owned::id),
+            credentials: spec.identity.credentials(),
+            capabilities: &capabilities,
+            invocation_name: &spec.invocation_name,
+            args: &args,
+            env: &spec.image_env,
+            start_suspended: spec.suspended,
+            pool: spec.pool.id(),
+            startup: &spec.startup,
+            task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
+            caught: spec.caught,
+            exec_path: spec.exec_path.as_ref().map_or("", AbsPath::as_str),
+        },
+    )
     .map_err(|error| context(Error::from(error)))?;
     Ok(Process::from_handle(HandleID(handle)))
 }
@@ -187,28 +217,37 @@ fn create_view(manager: HandleID, bindings: &[Binding]) -> Result<Namespace, Err
         .iter()
         .map(|binding| match &binding.source {
             BindingSource::Tree { grant, here, below } => NamespaceBinding {
+                delegation: binding.delegation,
                 destination: binding.at.as_str(),
                 source: NamespaceSource::Tree { handle: grant.id(), descendant_ceiling: *below },
                 ceiling: *here,
             },
-            BindingSource::Object { handle, rights } => {
-                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Object(handle.id()), ceiling: *rights }
+            BindingSource::Object { handle, rights } => NamespaceBinding {
+                delegation: binding.delegation,
+                destination: binding.at.as_str(),
+                source: NamespaceSource::Object(handle.id()),
+                ceiling: *rights,
             },
-            BindingSource::CreateSlot { grant, rights } => {
-                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Slot(grant.id()), ceiling: *rights }
+            BindingSource::CreateSlot { grant, rights } => NamespaceBinding {
+                delegation: binding.delegation,
+                destination: binding.at.as_str(),
+                source: NamespaceSource::Slot(grant.id()),
+                ceiling: *rights,
             },
-            BindingSource::Directory => {
-                NamespaceBinding { destination: binding.at.as_str(), source: NamespaceSource::Directory, ceiling: AccessRights::new() }
+            BindingSource::Directory => NamespaceBinding {
+                delegation: binding.delegation,
+                destination: binding.at.as_str(),
+                source: NamespaceSource::Directory,
+                ceiling: AccessRights::new(),
             },
         })
         .collect();
     Namespace::create_with_manager(manager, &records).map_err(|error| error.context("creating the child view"))
 }
 
-/// argv[0] is the process name, followed by `args`, every entry is NUL-terminated
-fn encode_args(name: &str, args: &[String]) -> Result<Vec<u8>, Error> {
+fn encode_args(args: &[String]) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
-    for arg in core::iter::once(name).chain(args.iter().map(String::as_str)) {
+    for arg in args {
         if arg.as_bytes().contains(&0) {
             return Err(Error::invalid_argument("argument contains NUL".into()));
         }
@@ -218,29 +257,8 @@ fn encode_args(name: &str, args: &[String]) -> Result<Vec<u8>, Error> {
     Ok(bytes)
 }
 
-/// `NAME=VALUE\0` per entry
-fn encode_env(env: &[(String, String)]) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    for (name, value) in env {
-        if name.is_empty() || name.contains('=') || name.contains('\0') || value.contains('\0') {
-            return Err(Error::invalid_argument(format!("invalid environment entry '{name}'")));
-        }
-        bytes.extend_from_slice(name.as_bytes());
-        bytes.push(b'=');
-        bytes.extend_from_slice(value.as_bytes());
-        bytes.push(0);
-    }
-    Ok(bytes)
-}
-
-
 fn verify_exec_path(root: HandleID, path: &AbsPath, executable: &Owned) -> Result<(), Error> {
-    let resolved = Owned::new(resolve_from(
-        &Path::new(path.as_str()),
-        root,
-        HandleID::NONE,
-        AccessRights::READ,
-    )?);
+    let resolved = Owned::new(resolve_from(&Path::new(path.as_str()), root, HandleID::NONE, AccessRights::READ)?);
 
     let expected = ManuallyDrop::new(File::from_handle(executable.id())).stat()?;
     let actual = ManuallyDrop::new(File::from_handle(resolved.id())).stat()?;

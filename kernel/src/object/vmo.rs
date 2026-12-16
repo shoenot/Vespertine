@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::any::Any;
@@ -43,8 +44,9 @@ impl VmoObject {
 #[async_trait]
 impl KernelObject for VmoObject {
     async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         if let Invocation::Vmo(vmo_op) = invocation {
             match vmo_op {
                 VmoOp::GetPage { offset } => self.vmo.request_page(offset).map_err(|_| InvocationError::InvalidArgument),
@@ -54,7 +56,10 @@ impl KernelObject for VmoObject {
 
                     let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
                     let backing = self.vmo.clone_range(offset, len, proc.default_pool.state())?;
-                    let handle = proc.handles.write().insert(Arc::new(VmoObject::new(backing)), calling_rights);
+                    let handle = proc.handles.write().insert_with_authority(
+                        Arc::new(VmoObject::new(backing)),
+                        authority.derived_object(calling_rights),
+                    );
                     Ok(handle.0)
                 },
                 VmoOp::MapIntoProc { vaddr, len, vm_flags } => {
@@ -120,11 +125,18 @@ pub fn new_private_file_vmo(offset: usize, len: usize, file_size: usize) -> Resu
     proc.default_pool.allocate_backing(len)
 }
 
-pub fn install_private_file_vmo(backing: Arc<dyn PagedBackingStore>, file_rights: AccessRights) -> Result<usize, InvocationError> {
-    let rights = AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE | (file_rights & AccessRights::EXECUTE);
+pub fn install_private_file_vmo(backing: Arc<dyn PagedBackingStore>, authority: HandleAuthority) -> Result<usize, InvocationError> {
+    let rights = AccessRights::READ
+        | AccessRights::WRITE
+        | AccessRights::MUTATE
+        | (authority.rights & AccessRights::EXECUTE);
 
     let proc = current_process().ok_or(InvocationError::UnsupportedOperation)?;
-    let handle = proc.handles.write().insert(Arc::new(VmoObject::new(backing)), rights);
+    let handle = proc.handles.write().insert_with_authority(
+        Arc::new(VmoObject::new(backing)),
+        authority.derived_object(rights),
+    );
+
     Ok(handle.0)
 }
 

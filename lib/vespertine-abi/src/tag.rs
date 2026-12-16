@@ -12,7 +12,6 @@ pub const CAP_SERIAL_WRITE: CapabilityID = CapabilityID(0x2007);
 pub const CAP_SYSINFO: CapabilityID = CapabilityID(0x2009);
 pub const CAP_BOOT_VOLUME: CapabilityID = CapabilityID(0x200a);
 pub const CAP_READY: CapabilityID = CapabilityID(0x200b);
-pub const CAP_SPAWN: CapabilityID = CapabilityID(0x200c);
 pub const CAP_NULL: CapabilityID = CapabilityID(0x200d);
 pub const CAP_RANDOM: CapabilityID = CapabilityID(0x200e);
 pub const CAP_BOOT_VOLUME_INVENTORY: CapabilityID = CapabilityID(0x200f);
@@ -34,9 +33,7 @@ pub const CAP_BOOT_DEVICES_TREE: CapabilityID = CapabilityID(0x8007);
 pub const CAP_SERVICE_PUBLISH: CapabilityID = CapabilityID(0x9000);
 pub const CAP_DEVICE_PUBLISH: CapabilityID = CapabilityID(0x9001);
 
-/// fds a POSIX parent passes down: CAP_FD_BASE + (kind << 12) + fd
-pub const CAP_FD_BASE: CapabilityID = CapabilityID(0x1_0000);
-pub const CAP_FD_END: CapabilityID = CapabilityID(0x1_3000);
-pub const FD_PLAIN: usize = 0;
-pub const FD_PIPELINE_INPUT: usize = 1;
-pub const FD_PIPELINE_OUTPUT: usize = 2;
+/// Generic launch attachments. Higher tags include private image-replacement state.
+pub fn is_attachment(tag: CapabilityID) -> bool {
+    (0x1_0000..0x1_3000).contains(&tag.0)
+}

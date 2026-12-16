@@ -1,15 +1,7 @@
 pub mod env;
-use vespertine_abi::app::launcher::{
-    LAUNCHER_STATUS_INVALID_REQUEST,
-    LAUNCHER_STATUS_NOT_FOUND,
-    LAUNCHER_STATUS_OK,
-};
-use vstd::launcher::{
-    AppMetadataResponse,
-    Launcher,
-};
 use vstd::prelude::*;
 use vstd::term;
+use vstd::vreg::VRegistryClient;
 
 use crate::error::ShellError;
 use crate::lexer::Tokenizer;
@@ -75,7 +67,7 @@ impl ShellRuntime {
                 Ok(_) => ShellResult::None,
                 Err(error) => ShellResult::InternalError(error),
             },
-            CommandNode::GetMetadata { app } => match get_app_metadata(app.as_str()) {
+            CommandNode::GetMetadata { app } => match VRegistryClient::connect().and_then(|mut registry| registry.resolve(&app)) {
                 Ok(md) => {
                     terminal_println!("{} ({})", md.display_name, md.app_id);
                     ShellResult::None
@@ -97,19 +89,4 @@ impl ShellRuntime {
             CommandNode::NoOp => ShellResult::None,
         }
     }
-}
-
-pub fn get_app_metadata(name: &str) -> Result<AppMetadataResponse, Error> {
-    let mut launcher = Launcher::connect()?;
-    let response = launcher.metadata(name)?;
-
-    if response.status != LAUNCHER_STATUS_OK {
-        return Err(match response.status {
-            LAUNCHER_STATUS_NOT_FOUND => Error::not_found("application was not found".into()),
-            LAUNCHER_STATUS_INVALID_REQUEST => Error::invalid_argument("application manifest is invalid".into()),
-            _ => Error::unknown("Launcher returned an unknown status".into()),
-        });
-    }
-
-    Ok(response)
 }

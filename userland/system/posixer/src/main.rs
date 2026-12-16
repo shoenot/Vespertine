@@ -10,9 +10,9 @@ use vstd::launch_adapter::{
     ENVIRONMENT_RECORD,
     ENVIRONMENT_REQUEST,
     Environment,
-    MAX_APP_ID,
+    PREPARE_RECORD,
 };
-use vstd::packet::types::string::decode_text;
+use vstd::packet::record::Field;
 use vstd::packet::{
     ReplyWriter,
     ServicePacketReader,
@@ -61,27 +61,57 @@ fn main() -> Result<(), Error> {
     let sink = Socket::borrow_handle(env::sink());
     let mut replies = ReplyWriter::new(&sink);
     let mut packets = ServicePacketReader::service();
-    let Some(frame) = packets.read_packet(&source)? else { return Ok(()) };
-    let request = decode_request(frame.as_ref())?;
-    let result = (|| {
-        if request.operation != ENVIRONMENT_REQUEST {
-            return Err(Error::invalid_argument("unknown adapter operation".into()));
+    while let Some(frame) = packets.read_packet(&source)? {
+        let request = decode_request(frame.as_ref())?;
+        match prepare(request.operation, request.arguments) {
+            Ok(value) => {
+                replies.describe(ENVIRONMENT_RECORD)?;
+                replies.success(request.id, &value)?;
+            },
+            Err(error) => {
+                let message = error.to_string();
+                replies.failure(
+                    request.id,
+                    NonZeroU32::MIN,
+                    if message.len() <= 1024 { &message } else { "launch adapter failed while preparing the environment" },
+                )?;
+            },
         }
-        let app_id = decode_text(request.arguments, MAX_APP_ID)?;
-        Environment(prepare_environment(&app_id)?).encode()
-    })();
-    match result {
-        Ok(value) => {
-            replies.describe(ENVIRONMENT_RECORD)?;
-            replies.success(request.id, &value)
-        },
-        Err(error) => {
-            let message = error.to_string();
-            replies.failure(
-                request.id,
-                NonZeroU32::MIN,
-                if message.len() <= 1024 { &message } else { "launch adapter failed while preparing the environment" },
-            )
-        },
     }
+    Ok(())
+}
+
+// never retain a caller's overrides, reread configured defaults on demand
+fn prepare(operation: u32, arguments: &[u8]) -> Result<Vec<u8>, Error> {
+    if operation != ENVIRONMENT_REQUEST {
+        return Err(Error::invalid_argument("unknown adapter operation".into()));
+    }
+    let fields = PREPARE_RECORD.decode_argument(arguments)?;
+    let [Field::Text(app_id), Field::Text(user), Field::Text(home), Field::Bytes(data)] = fields.as_slice() else {
+        return Err(Error::invalid_encoding("invalid adapter request".into()));
+    };
+
+    // empty selects configured defaults, mode 1 replaces them with name=value entries
+    let mut vars: Variables = match *data {
+        [] => prepare_environment(app_id)?.into_iter().collect(),
+        [1, entries @ ..] if entries.is_empty() || entries.last() == Some(&0) => {
+            let text = core::str::from_utf8(entries).map_err(|_| Error::invalid_encoding("invalid environment".into()))?;
+            let mut vars = Variables::new();
+            for entry in text.split_terminator('\0') {
+                let (key, value) = entry
+                    .split_once('=')
+                    .filter(|(key, _)| !key.is_empty())
+                    .ok_or_else(|| Error::invalid_argument("invalid environment entry".into()))?;
+                vars.insert(key.into(), value.into());
+            }
+            vars
+        },
+        _ => return Err(Error::invalid_argument("invalid environment mode or terminator".into())),
+    };
+
+    vars.retain(|name, _| !name.starts_with("LD_"));
+    vars.insert("HOME".into(), String::from(*home));
+    vars.insert("USER".into(), String::from(*user));
+    vars.insert("LOGNAME".into(), String::from(*user));
+    Environment(vars.into_iter().collect()).encode()
 }

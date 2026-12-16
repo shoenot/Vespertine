@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -163,8 +164,8 @@ fn test_termination_only_wakes_its_own_socket_wait() {
     let stopped = TerminationToken::new();
     let live = TerminationToken::new();
     let readable = || Invocation::Wait(WaitOp::One(Signal::READABLE));
-    let mut first = reader.invoke(readable(), AccessRights::READ, InvokeContext::for_thread(&stopped));
-    let mut second = reader.invoke(readable(), AccessRights::READ, InvokeContext::for_thread(&live));
+    let mut first = reader.invoke(readable(), HandleAuthority::local(AccessRights::READ), InvokeContext::for_thread(&stopped));
+    let mut second = reader.invoke(readable(), HandleAuthority::local(AccessRights::READ), InvokeContext::for_thread(&live));
     let (first_count, first_waker) = counting_waker();
     let (second_count, second_waker) = counting_waker();
     let mut first_cx = Context::from_waker(&first_waker);

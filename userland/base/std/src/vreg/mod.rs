@@ -56,6 +56,27 @@ pub const APPLICATION_RECORD: RecordDescriptor = RecordDescriptor {
     ],
 };
 
+pub const APP_QUERY: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.vreg.ApplicationQuery",
+    version: 1,
+    fields: &[
+        ("id", TEXT),
+        ("entrypoint", TEXT),
+    ],
+};
+
+pub fn decode_app_query(bytes: &[u8]) -> Result<(&str, Option<&str>), Error> {
+    let fields = APP_QUERY.decode_argument(bytes)?;
+    let [Field::Text(id), Field::Text(entry)] = fields.as_slice() else {
+        return Err(Error::invalid_argument("invalid application query".into()));
+    };
+    if id.is_empty() || id.len() > MAX_APP_ID || entry.len() > MAX_ENTRYPOINT || id.contains('\0') || entry.contains('\0') {
+        return Err(Error::invalid_argument("invalid application ID or entrypoint".into()));
+    }
+    Ok((*id, (!entry.is_empty()).then_some(*entry)))
+}
+
 #[derive(Debug, Clone)]
 pub struct ResolvedApplication {
     pub command: String,
@@ -125,6 +146,21 @@ impl ResolvedApplication {
             updated_ts: DateTimeValue::from_iso_string(updated).unwrap_or(DateTimeValue::EMPTY),
         })
     }
+
+
+    pub fn target(&self) -> LaunchTarget {
+        LaunchTarget {
+            application: self.app_id.clone(),
+            entrypoint: self.entrypoint.clone(),
+        }
+    }
+
+    pub fn into_target(self) -> LaunchTarget {
+        LaunchTarget {
+            application: self.app_id,
+            entrypoint: self.entrypoint,
+        }
+    }
 }
 
 fn validate_lengths(values: &[Field<'_>]) -> Result<(), Error> {
@@ -191,6 +227,13 @@ impl VRegistryClient {
         }
         Ok(())
     }
+
+    pub fn resolve_app(&mut self, id: &str, entry: Option<&str>) -> Result<ResolvedApplication, Error> {
+        if entry == Some("") { return Err(Error::invalid_argument("empty entrypoint".into())) };
+        let argument = encode_record(APP_QUERY, &[Field::Text(id), Field::Text(entry.unwrap_or_default())])?;
+        let value = self.session.call(VREG_RESOLVE_APP_REQUEST, Some(&argument)).map_err(vreg_call_error)?;
+        ResolvedApplication::decode(&value)
+    }
 }
 
 pub fn status_from_error(error: &Error) -> u32 {
@@ -216,3 +259,16 @@ fn vreg_call_error(error: CallError) -> Error {
         },
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct LaunchTarget {
+    application: String,
+    entrypoint: String,
+}
+
+impl LaunchTarget {
+    pub(crate) fn into_parts(self) -> (String, String) {
+        (self.application, self.entrypoint)
+    }
+}
+

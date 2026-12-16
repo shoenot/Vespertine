@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use core::task::{
     Context,
@@ -7,6 +8,7 @@ use core::task::{
 use vespertine_abi::{
     AccessRights,
     CapabilityID,
+    Delegation,
     HandleID,
     Invocation,
     PortalOp,
@@ -45,7 +47,7 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     let initial_handles = caller.handles.read().entries.len();
     let mut connect = portal.invoke(
         Invocation::Portal(PortalOp::Connect { capability: portal.capability, requested_rights: AccessRights::READ }),
-        AccessRights::READ,
+        HandleAuthority::local(AccessRights::READ),
         InvokeContext::for_thread(&token),
     );
     let (counter, waker) = counting_waker();
@@ -76,23 +78,23 @@ fn assert_descendant_attenuation() {
     let caller = current_process().expect("test process");
     let (client, server) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let (sender, receiver) = PortalSession::new_pair(client, server, caller.clone(), caller.clone());
-    let source = caller.handles.write().insert_entry(HandleEntry {
-        object: caller.clone(),
-        rights: AccessRights::TRAVERSE,
-        descendant_rights: AccessRights::READ | AccessRights::WRITE,
-    });
+    let source = caller.handles.write().insert_entry(HandleEntry::new(
+        caller.clone(),
+        HandleAuthority::new(
+            AccessRights::TRAVERSE,
+            AccessRights::READ | AccessRights::WRITE,
+            Delegation::Explicit,
+        ),
+    ));
     let offer = sender.offer(source, AccessRights::TRAVERSE, AccessRights::READ).unwrap();
     assert_eq!(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::WRITE), Err(InvocationError::AccessDenied),);
 
     let accepted = HandleID(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::READ).unwrap());
     let mut handles = caller.handles.write();
     let entry = handles.get(&accepted).expect("accepted handle");
-    assert_eq!(entry.rights, AccessRights::TRAVERSE);
-    assert_eq!(entry.descendant_rights, AccessRights::READ);
-    assert_eq!(
-        handles.duplicate_with_descendants(accepted, AccessRights::TRAVERSE, AccessRights::WRITE),
-        Err(InvocationError::AccessDenied),
-    );
+    assert_eq!(entry.authority.rights, AccessRights::TRAVERSE);
+    assert_eq!(entry.authority.descendant_rights, AccessRights::READ);
+    assert_eq!(entry.authority.delegation, Delegation::Explicit);
     handles.close(accepted).unwrap();
     handles.close(source).unwrap();
 }

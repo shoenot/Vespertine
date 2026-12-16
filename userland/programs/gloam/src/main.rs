@@ -20,17 +20,9 @@ use vespertine_abi::tag::{
     CAP_FRAMEBUFFER,
     CAP_TERM_CONNECT,
 };
-use vespertine_abi::{
-    CapabilityGrant, ProcSignal, Signal
-};
+use vespertine_abi::{ProcSignal, Signal};
 use vrt::thread as rt_thread;
 use vstd::fb::Framebuffer;
-use vstd::launcher::{
-    Launcher,
-    Place,
-    Program,
-    Stdio,
-};
 use vstd::log::SystemLog;
 use vstd::packet::{
     PacketReader,
@@ -58,6 +50,8 @@ use vstd::term::control::{
     encode_termios,
 };
 use vstd::time::Time;
+use vstd::vreg::VRegistryClient;
+use vstd::Exec;
 use vsys::{
     sys_read,
     sys_write_bytes,
@@ -123,26 +117,15 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
 
     log.write_string("Launching dusk".into())?;
 
-    let control = [
-        CapabilityGrant::direct(app_requests.handle(), AccessRights::WRITE, CAP_APP_TERM_REQUEST),
-        CapabilityGrant::direct(app_replies.handle(), AccessRights::READ, CAP_APP_TERM_REPLY),
-        CapabilityGrant::direct(connector.handle(), AccessRights::READ, CAP_TERM_CONNECT),
-    ];
-
-    let shell = Launcher::connect()?.launch_with_capabilities(
-        Program::App("dusk"),
-        &[],
-        Stdio { source: app_stdin.handle(), sink: app_stdout.handle(), report: app_stdout.handle() },
-        Place::root(),
-        Place::cwd(),
-        &[],
-        &control,
-    )?;
-
-    if let Err(e) = shell.resume() {
-        let _ = shell.send_kill();
-        return Err(e);
-    }
+    let dusk = VRegistryClient::connect()?.resolve_app("core.vespertine.dusk", None)?.into_target();
+    Exec::new(dusk)
+        .source(&app_stdin)
+        .sink(&app_stdout)
+        .report(&app_stdout)
+        .offer(CAP_APP_TERM_REQUEST, &app_requests, AccessRights::WRITE)
+        .offer(CAP_APP_TERM_REPLY, &app_replies, AccessRights::READ)
+        .offer(CAP_TERM_CONNECT, &connector, AccessRights::READ)
+        .launch()?;
 
     drop(app_stdin);
     drop(app_stdout);

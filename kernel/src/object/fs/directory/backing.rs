@@ -48,7 +48,7 @@ impl BackingDirectory for ServiceBackingDir {
         let published = self.0.published(name)?;
         let available = Rights::new(parent.below & published.rights, AccessRights::new());
         let rights = request.authorize(published.object.object_type(), available)?;
-        Ok(BackingOpened { value: OpenValue::Object { id: published.id, description: published.object }, rights })
+        Ok(BackingOpened { value: OpenValue::Object { id: published.id, description: published.object, delegation: published.delegation }, rights })
     }
     async fn stat(&self, _: Rights) -> InvocationResult<FileStat> { Ok(self.0.stat_value()) }
     async fn list(&self, held: Rights, offset: usize, limit: NonZeroUsize) -> InvocationResult<Page> {

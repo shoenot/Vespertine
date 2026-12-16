@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use async_trait::async_trait;
 use alloc::boxed::Box;
 use vespertine_abi::{AccessRights, FileOp, FileStat, Invocation, ObjectType, STAT_DEVICE_KERNEL};
@@ -12,7 +13,8 @@ pub struct Random;
 impl KernelObject for Random {
     fn type_name(&self) -> &'static str { "Random" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { buffer_ptr, len, .. }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
@@ -64,7 +66,8 @@ pub struct Null;
 impl KernelObject for Null {
     fn type_name(&self) -> &'static str { "Null" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { .. }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;

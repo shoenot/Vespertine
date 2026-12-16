@@ -158,6 +158,7 @@ impl ProcessEnvironment {
 
         initpkg.capabilities_ptr = (base_vaddr + layout.capabilities) as *const CapabilityGrant;
         initpkg.argc = argc;
+        initpkg.exec_path = if exec_path.is_empty() { core::ptr::null() } else { (base_vaddr + exec_path_at) as *const u8 };
         initpkg.argv = (base_vaddr + size_of::<usize>()) as *const *const u8;
         initpkg.envp = (base_vaddr + size_of::<usize>() * (argc + 2)) as *const *const u8;
         initpkg.startup_ptr = if startup.is_empty() { null() } else { (base_vaddr + layout.startup) as *const u8 };

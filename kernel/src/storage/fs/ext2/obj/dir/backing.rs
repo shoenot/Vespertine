@@ -1,7 +1,7 @@
 use core::any::Any;
 use core::num::NonZeroUsize;
 
-use vespertine_abi::FsStats;
+use vespertine_abi::{Delegation, FsStats};
 
 use super::*;
 use crate::{object::FileMetadataChange, storage::fs::backing::{
@@ -93,7 +93,7 @@ impl BackingDirectory for Ext2BackingDir {
                     return Err(InvocationError::TextBusy);
                 }
                 let description = Arc::new(FileDescription::new(file.clone()));
-                Ok(BackingOpened { value: OpenValue::Object { id: file, description }, rights })
+                Ok(BackingOpened { value: OpenValue::Object { id: file, description, delegation: Delegation::Inheritable }, rights })
             },
         }
     }
@@ -121,7 +121,7 @@ impl BackingDirectory for Ext2BackingDir {
                     here = here.difference(AccessRights::MUTATE);
                 }
                 let description = Arc::new(FileDescription::new(file.clone()));
-                (OpenValue::Object { id: file, description }, here)
+                (OpenValue::Object { id: file, description, delegation: Delegation::Inheritable }, here)
             },
             CreateKind::Directory => {
                 let dir = self.dir.create_dir_locked(name.as_str(), caller).await?;

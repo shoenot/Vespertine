@@ -1,3 +1,4 @@
+use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -13,6 +14,7 @@ use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
     CapabilityID,
+    Delegation,
     STAT_DEVICE_EXT2,
 };
 use vstd::exec::Namespace;
@@ -29,14 +31,16 @@ use vstd::vreg::{
     ResolvedApplication,
     VRegistryClient,
 };
-use vstd::{
-    Process,
-    launch_adapter,
-};
+use vrt::mutex::Mutex;
+use vstd::Process;
+use vstd::launch_adapter::AdapterClient;
+use vsys::sys_duplicate;
 
 use crate::boot::{
     self,
-    BootCaps, BootVolumes,
+    BootCaps,
+    BootVolumes,
+    create_pool,
 };
 use crate::construct::{
     AbsPath,
@@ -62,6 +66,7 @@ use crate::plan::{
     PlannedBind,
     config_error,
 };
+use crate::session::LaunchAuthority;
 
 const APP_MEMORY: usize = 2 * 1024 * 1024 * 1024;
 
@@ -73,12 +78,26 @@ const INTERPRETER: &str = "/System/Libraries/ld.so";
 const LIBRARIES: &str = "/System/Libraries";
 const LIBRARY_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
 const BUNDLE_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
-const TEMP_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::WRITE).union(R::CREATE).union(R::REMOVE);
+const ADAPTER_MEMORY: usize = 8 * 1024 * 1024;
 
-const POSIXER: &str = "/Volumes/Root/System/Core/posixer";
-const POSIXER_MEMORY: usize = 8 * 1024 * 1024;
+struct Adapter {
+    process: Process,
+    client: AdapterClient,
+}
+
+type AdapterSlot = Arc<Mutex<Option<Adapter>>>;
+
+pub struct Adapters {
+    sessions: Mutex<BTreeMap<String, AdapterSlot>>,
+}
+
+impl Default for Adapters {
+    fn default() -> Self { Self { sessions: Mutex::new(BTreeMap::new()) } }
+}
 
 pub struct Launcher {
+    pub adapters: Adapters,
+    pub log: Arc<SystemLog>,
     pub caps: BootCaps,
     pub view: Namespace,
     pub account: Account,
@@ -95,6 +114,11 @@ pub struct Inputs {
     pub args: Vec<String>,
     pub designated: Vec<Designation>,
     pub task_group: Option<Owned>,
+    pub invocation_name: String,
+    pub adapter_data: Vec<u8>,
+    pub startup: Vec<u8>,
+    pub runtime: String,
+    pub caught: vespertine_abi::ProcSignalSet,
 }
 
 pub struct Designation {
@@ -124,17 +148,26 @@ pub struct Prepared {
 }
 
 impl Launcher {
-    pub fn prepare(&self, name: &str) -> Result<Prepared, Error> {
+    fn prepare_named(&self, name: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        validate_component(name, "program name").map_err(config_error)?;
         let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name)?;
-        self.prepare_app(app, None)
+        self.prepare_app(app, None, caller)
     }
 
-    pub fn prepare_file(&self, name: &str, image: Owned) -> Result<Prepared, Error> {
+    pub fn prepare_application(&self, id: &str, entrypoint: Option<&str>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve_app(id, entrypoint)?;
+        if app.app_id != id || entrypoint.is_some_and(|entry| entry != app.entrypoint) {
+            return Err(Error::access_denied("registry returned a different launch target".into()));
+        }
+        self.prepare_app(app, None, caller)
+    }
+
+    pub fn prepare_file(&self, name: &str, image: Owned, caller: Option<&LaunchPlan>, bundle_only: bool) -> Result<Option<Prepared>, Error> {
         validate_component(name, "program name").map_err(config_error)?;
         if let Some(app) = self.owning_app(name, &image)? {
-            return self.prepare_app(app, Some(image));
+            return self.prepare_app(app, Some(image), caller).map(Some);
         }
-
+        if bundle_only { return Ok(None) };
         let policy = match self.read(UNBUNDLED_POLICY) {
             Err(error) if error.kind == ErrorKind::NotFound => {
                 return Err(Error::access_denied("no launch policy for programs outside a bundle".into()));
@@ -144,11 +177,14 @@ impl Launcher {
         if policy.app != "unbundled" {
             return Err(Error::invalid_argument(format!("{UNBUNDLED_POLICY} must say app = \"unbundled\"")));
         }
-        let plan = plan::plan_grants(&policy.grants, &policy.grants)?;
-        Ok(Prepared { plan, program: Program::File { name: name.into(), image } })
+        if policy.grants.binds.iter().any(|rule| rule.independent || rule.capability.as_deref() == Some("launch-unrestricted")) {
+            return Err(Error::access_denied("independent and unrestricted grants require a bundle manifest".into()));
+        }
+        let plan = plan::plan_grants(&policy.grants, &policy.grants, caller, &self.account)?;
+        Ok(Some(Prepared { plan, program: Program::File { name: name.into(), image } }))
     }
 
-    fn prepare_app(&self, app: ResolvedApplication, image: Option<Owned>) -> Result<Prepared, Error> {
+    fn prepare_app(&self, app: ResolvedApplication, image: Option<Owned>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
         validate_component(&app.binary, "application binary").map_err(config_error)?;
 
         let manifest_path = format!("{}/manifest.toml", app.bundle);
@@ -165,7 +201,18 @@ impl Launcher {
             text => parse_policy(&text?, &policy_path).map_err(config_error)?,
         };
 
-        Ok(Prepared { plan: plan::plan(&manifest, &policy)?, program: Program::App { app, image } })
+        let plan = plan::plan(&manifest, &policy, caller, &self.account)?;
+        if plan.binds.iter().any(|bind| matches!(bind, PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted")) {
+            let path = format!("{}/bin/{}", app.bundle, app.binary);
+            if caller.is_some() ||
+                image.is_some() ||
+                policy.launcher_image.as_deref() != Some(path.as_str()) ||
+                !manifest.entrypoints.values().any(|entry| entry.binary == app.binary)
+            {
+                return Err(Error::access_denied("unrestricted launcher requires a trusted installed entrypoint".into()));
+            }
+        }
+        Ok(Prepared { plan, program: Program::App { app, image } })
     }
 
     fn owning_app(&self, name: &str, image: &Owned) -> Result<Option<ResolvedApplication>, Error> {
@@ -188,7 +235,7 @@ impl Launcher {
         Ok(same.then_some(app))
     }
 
-    pub fn realize(&self, prepared: Prepared, inputs: Inputs) -> Result<ChildSpec, Error> {
+    pub fn realize(self: &Arc<Self>, prepared: Prepared, mut inputs: Inputs) -> Result<ChildSpec, Error> {
         let Prepared { program, plan } = prepared;
         let label = String::from(program.label());
         let (name, image, bundle) = match program {
@@ -206,12 +253,26 @@ impl Launcher {
         };
         let bundle = bundle.filter(|_| plan.root.is_none());
         let exec_path = bundle.as_deref().map(|path| AbsPath::new(format!("{path}/bin/{name}"))).transpose()?;
-        let image = self.image(image)?;
+        let (image, runtime) = self.image(image)?;
+        if !inputs.runtime.is_empty() && runtime.as_deref() != Some(inputs.runtime.as_str()) {
+            inputs.adapter_data.clear();
+            inputs.startup.clear();
+            inputs.caught = vespertine_abi::ProcSignalSet::EMPTY;
+        }
         let dynamic = matches!(image, Image::Dynamic { .. });
-        let env = self.environment(&label, dynamic)?;
+        let image_env = if let Some(runtime) = runtime {
+            validate_component(&runtime, "runtime").map_err(config_error)?;
+            let policy = self.read(&format!("/System/Policy/Adapters/{runtime}.conf"))?;
+            let helper = policy.trim();
+            validate_component(helper, "launch adapter").map_err(config_error)?;
+            self.adapt(helper, &label, &inputs.adapter_data)?
+        } else if inputs.adapter_data.is_empty() {
+            Vec::new()
+        } else {
+            return Err(Error::invalid_argument("image has no launch adapter".into()));
+        };
         let mut bindings = Vec::new();
         let mut slots = inputs.offered;
-        // directory trees bound in the child's view, for placing the working directory
         let mut trees: Vec<(String, R)> = Vec::new();
         let account_rights = plan.binds.iter().find_map(|bind| match bind {
             PlannedBind::Account { rights } => Some(*rights),
@@ -220,18 +281,29 @@ impl Launcher {
 
         for bind in &plan.binds {
             match bind {
-                PlannedBind::Capability(spec) => {
+                PlannedBind::Capability { spec, .. } if matches!(spec.name, "launch" | "launch-unrestricted") => {},
+                PlannedBind::Capability { spec, scope } => {
                     for &(tag, rights) in spec.slots {
-                        slots.push(Slot { tag, handle: self.system_capability(tag, rights)?, rights, descendant_rights: R::new() });
+                        slots.push(Slot {
+                            tag,
+                            rights,
+                            handle: self.system_capability(tag, rights)?,
+                            descendant_rights: R::new(),
+                            delegation: scope.delegation(),
+                        })
                     }
                 },
-                PlannedBind::Tree { path, at, rights } if path == at => {
-                    bindings.push(Binding { at: AbsPath::new(path)?, source: boot::export_tree(&self.view, path, *rights)? });
+                PlannedBind::Tree { path, at, rights, scope } if path == at => {
+                    bindings.push(Binding {
+                        at: AbsPath::new(path)?,
+                        source: boot::export_tree(&self.view, path, *rights)?,
+                        delegation: scope.delegation(),
+                    });
                     trees.push((path.clone(), *rights));
                 },
                 PlannedBind::Home { rights } => {
                     let source = issue::export_home(self.volumes.root().handle.id(), &self.view, &self.account, *rights)?;
-                    bindings.push(Binding { at: AbsPath::new(&self.account.home)?, source });
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&self.account.home)?, source });
                     trees.push((self.account.home.clone(), *rights));
                 },
                 PlannedBind::System { rights } => {
@@ -246,7 +318,7 @@ impl Launcher {
                 },
                 PlannedBind::Account { rights } => {
                     let source = issue::export(self.volumes.root().handle.id(), &self.view, &self.account.root, *rights)?;
-                    bindings.push(Binding { at: AbsPath::new(&self.account.root)?, source });
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&self.account.root)?, source });
                     trees.push((self.account.root.clone(), *rights));
                 },
                 PlannedBind::Service(name) => {
@@ -259,9 +331,6 @@ impl Launcher {
         if let Some(bundle) = bundle.as_deref() {
             self.bind_bundle(bundle, &mut bindings, &mut trees)?;
         }
-        if let Some(rights) = account_rights {
-            self.bind_temp(rights, &mut bindings, &mut trees)?;
-        }
         if dynamic && plan.root.is_none() {
             match trees.iter().find(|(tree, _)| within(LIBRARIES, tree)) {
                 Some((_, rights)) if rights.contains(LIBRARY_RIGHTS) => {},
@@ -272,7 +341,7 @@ impl Launcher {
                 },
                 None => {
                     let source = issue::export(self.volumes.root().handle.id(), &self.view, LIBRARIES, LIBRARY_RIGHTS)?;
-                    bindings.push(Binding { at: AbsPath::new(LIBRARIES)?, source });
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(LIBRARIES)?, source });
                     trees.push((LIBRARIES.into(), LIBRARY_RIGHTS));
                 },
             }
@@ -281,9 +350,9 @@ impl Launcher {
         for bind in &plan.binds {
             let binding = match bind {
                 PlannedBind::Device { name, at, rights } => boot::device_binding(&self.view, name, at, *rights)?,
-                PlannedBind::Tree { path, at, rights } if path != at => {
+                PlannedBind::Tree { path, at, rights, scope } if path != at => {
                     trees.push((at.clone(), *rights));
-                    Binding { at: AbsPath::new(at)?, source: boot::export_tree(&self.view, path, *rights)? }
+                    Binding { at: AbsPath::new(at)?, source: boot::export_tree(&self.view, path, *rights)?, delegation: scope.delegation() }
                 },
                 _ => continue,
             };
@@ -307,25 +376,37 @@ impl Launcher {
             },
         };
 
+        let launcher = plan.binds.iter().find_map(|bind| match bind {
+            PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted" => Some(true),
+            PlannedBind::Capability { spec, .. } if spec.name == "launch" => Some(false),
+            _ => None,
+        });
+        if let Some(unrestricted) = launcher {
+            let authority = if unrestricted { LaunchAuthority::Unrestricted } else { LaunchAuthority::Restricted(Arc::new(plan)) };
+            slots.push(crate::session::endpoint(self.clone(), authority)?);
+        }
+
         Ok(ChildSpec {
             name,
             exec_path,
             image,
             identity: self.account.identity,
-            pool: boot::create_pool(self.caps.memory, APP_MEMORY)?,
+            pool: create_pool(self.caps.memory, APP_MEMORY)?,
             view,
             slots,
             stdio: Stdio { source: inputs.source, sink: inputs.sink, report: inputs.report },
+            invocation_name: inputs.invocation_name,
             args: inputs.args,
-            env,
+            image_env,
+            startup: inputs.startup,
+            caught: inputs.caught,
             suspended: true,
             task_group: inputs.task_group,
         })
     }
 
-    /// launch with dawn's own stdio and nothing from a caller, used for gloam
-    pub fn launch_local(&self, name: &str, log: &Arc<SystemLog>) -> Result<Process, Error> {
-        let prepared = self.prepare(name)?;
+    pub fn launch_local(self: &Arc<Self>, name: &str, log: &Arc<SystemLog>) -> Result<Process, Error> {
+        let prepared = self.prepare_named(name, None)?;
         if prepared.plan.accepts.iter().any(|accept| !accept.optional) {
             return Err(Error::invalid_argument(format!("'{name}' requires caller-supplied capabilities")));
         }
@@ -336,6 +417,11 @@ impl Launcher {
             root: None,
             cwd: None,
             offered: Vec::new(),
+            invocation_name: name.into(),
+            adapter_data: Vec::new(),
+            runtime: String::new(),
+            startup: Vec::new(),
+            caught: vespertine_abi::ProcSignalSet::EMPTY,
             args: Vec::new(),
             designated: Vec::new(),
             task_group: None,
@@ -348,24 +434,29 @@ impl Launcher {
         Ok(process)
     }
 
-    /// bind the volume read-only at its own paths, plus /Volumes/Root and /Services
-    /// bindings can't nest, so along the path to 'keep' (the account root) the expansion
-    /// goes a level deeper and leaves 'keep' itself for the account binding
     fn bind_system(&self, rights: R, keep: &[&str], bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
         self.expand_volume("", keep, rights, bindings, trees)?;
 
         let alias = issue::export(self.volumes.root().handle.id(), &self.view, "/", rights)?;
-        bindings.push(Binding { at: AbsPath::new("/Volumes/Root")?, source: alias });
+        bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new("/Volumes/Root")?, source: alias });
         trees.push(("/Volumes/Root".into(), rights));
 
         let (here, below) = (R::TRAVERSE | R::LIST, R::READ);
         let services = Owned::new(vsys::sys_duplicate(self.caps.services_tree, here, below)?);
-        bindings.push(Binding { at: AbsPath::new("/Services")?, source: BindingSource::Tree { grant: services, here, below } });
+        bindings.push(Binding {
+            delegation: Delegation::Inheritable,
+            at: AbsPath::new("/Services")?,
+            source: BindingSource::Tree { grant: services, here, below },
+        });
         trees.push(("/Services".into(), below));
 
         let (here, below) = (R::TRAVERSE | R::LIST, R::READ | R::WRITE);
         let devices = Owned::new(vsys::sys_duplicate(self.caps.devices_tree, here, below)?);
-        bindings.push(Binding { at: AbsPath::new("/Devices")?, source: BindingSource::Tree { grant: devices, here, below } });
+        bindings.push(Binding {
+            delegation: Delegation::Inheritable,
+            at: AbsPath::new("/Devices")?,
+            source: BindingSource::Tree { grant: devices, here, below },
+        });
         trees.push(("/Devices".into(), below));
 
         Ok(())
@@ -403,7 +494,7 @@ impl Launcher {
             }
             match issue::export(self.volumes.root().handle.id(), &self.view, &path, rights) {
                 Ok(source) => {
-                    bindings.push(Binding { at: AbsPath::new(&path)?, source });
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&path)?, source });
                     trees.push((path, rights));
                 },
                 // not readable as this user, leave it out
@@ -414,7 +505,7 @@ impl Launcher {
         Ok(())
     }
 
-    fn read(&self, path: &str) -> Result<String, Error> {
+    pub fn read(&self, path: &str) -> Result<String, Error> {
         let path = format!("/Volumes/Root{path}");
         File::from_handle(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ)?).read_to_string()
     }
@@ -422,54 +513,84 @@ impl Launcher {
     fn system_capability(&self, tag: CapabilityID, rights: R) -> Result<Owned, Error> {
         let handle = match tag {
             CAP_FRAMEBUFFER => vsys::sys_duplicate(self.caps.framebuffer, rights, R::new())?,
-            CAP_PROCMAN => vsys::sys_duplicate(self.caps.procman, rights, R::new())?,
-            CAP_SPAWN => vsys::sys_duplicate(self.caps.procman, rights, R::new())?,
+            CAP_PROCMAN => {
+                if !(R::READ | R::LIST).contains(rights) {
+                    return Err(Error::access_denied("cannot delegate process creation or view installation".into()));
+                }
+                sys_duplicate(self.caps.procman, rights, R::new())?
+            },
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))
     }
 
-    fn image(&self, image: Owned) -> Result<Image, Error> {
+    fn image(&self, image: Owned) -> Result<(Image, Option<String>), Error> {
         let file = ManuallyDrop::new(File::from_handle(image.id()));
-        match elf::interpreter(&file)? {
-            None => Ok(Image::Static(image)),
+        let (interpreter, runtime) = elf::metadata(&file)?;
+        match interpreter {
+            None => Ok((Image::Static(image), runtime)),
             Some(path) if path == INTERPRETER => {
                 let source = format!("/Volumes/Root{INTERPRETER}");
                 let interpreter = Owned::new(resolve_from(&Path::new(&source), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
-                Ok(Image::Dynamic { image, interpreter })
+                Ok((Image::Dynamic { image, interpreter }, runtime))
             },
             Some(path) => Err(Error::access_denied(format!("asks for interpreter '{path}', only {INTERPRETER} is allowed"))),
         }
     }
 
-    fn environment(&self, label: &str, dynamic: bool) -> Result<Vec<(String, String)>, Error> {
-        let mut env = if dynamic { self.posix_environment(label)? } else { Vec::new() };
-        env.retain(|(name, _)| !name.starts_with("LD_") && !matches!(name.as_str(), "HOME" | "USER" | "LOGNAME"));
-        env.push(("HOME".into(), self.account.home.clone()));
-        env.push(("USER".into(), self.account.name.clone()));
-        env.push(("LOGNAME".into(), self.account.name.clone()));
-        Ok(env)
+    fn adapt(&self, helper: &str, app_id: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
+        let slot = {
+            let mut sessions = self.adapters.sessions.lock();
+            sessions.entry(helper.into()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
+        };
+        let mut session = slot.lock();
+        let mut reused = session.is_some();
+        loop {
+            if session.is_none() {
+                *session = Some(self.start_adapter(helper)?);
+            }
+            let adapter = session.as_mut().unwrap();
+            match adapter.client.prepare(app_id, &self.account.name, &self.account.home, data) {
+                Ok(env) => return Ok(env),
+                // A rejected request leaves the protocol synchronized.
+                Err(error) if error.kind == ErrorKind::Application => return Err(error),
+                Err(error) => {
+                    let _ = adapter.process.send_kill();
+                    *session = None;
+                    // A cached service may have exited between requests.
+                    if reused && matches!(error.kind, ErrorKind::EndOfStream | ErrorKind::BrokenSocket) {
+                        reused = false;
+                        continue;
+                    }
+                    return Err(error.context(format_args!("launch adapter '{helper}'")));
+                },
+            }
+        }
     }
 
-    fn posix_environment(&self, app_id: &str) -> Result<Vec<(String, String)>, Error> {
+    fn start_adapter(&self, helper: &str) -> Result<Adapter, Error> {
         let config = format!("{}/Config", self.account.root);
         let rights = R::TRAVERSE | R::LIST | R::READ;
+
         let source = match issue::export(self.volumes.root().handle.id(), &self.view, &config, rights) {
             Ok(source) => source,
-            Err(error) if error.kind == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind == ErrorKind::NotFound => BindingSource::Directory,
             Err(error) => return Err(error),
         };
+        let delegation = if matches!(&source, BindingSource::Directory) { Delegation::Inheritable } else { Delegation::Local };
 
+        let path = format!("/Volumes/Root/System/Core/{helper}");
         let (session, child) = Socket::new_pair()?;
-        let image = Owned::new(resolve_from(&Path::new(POSIXER), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+        let image = Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+
         let spec = ChildSpec {
-            name: "posixer".into(),
+            name: helper.into(),
             exec_path: None,
             image: Image::Static(image),
             identity: self.account.identity,
-            pool: boot::create_pool(self.caps.memory, POSIXER_MEMORY)?,
+            pool: boot::create_pool(self.caps.memory, ADAPTER_MEMORY)?,
             view: View::Build {
-                bindings: vec![Binding { at: AbsPath::new("/Config")?, source }],
+                bindings: vec![Binding { at: AbsPath::new("/Config")?, source, delegation }],
                 cwd: AbsPath::new("/")?,
                 cwd_below: R::new(),
             },
@@ -479,19 +600,17 @@ impl Launcher {
                 sink: Owned::duplicate(child.handle(), R::WRITE)?,
                 report: None,
             },
+            invocation_name: helper.into(),
             args: Vec::new(),
-            env: Vec::new(),
+            image_env: Vec::new(),
+            startup: Vec::new(),
+            caught: vespertine_abi::ProcSignalSet::EMPTY,
             suspended: false,
             task_group: None,
         };
-        let helper = construct(self.caps.procman, spec)?;
-        drop(child);
 
-        let result = launch_adapter::environment(&session, app_id);
-        if result.is_err() {
-            let _ = helper.send_kill();
-        }
-        result.map_err(|error| error.context("reading the POSIX environment"))
+        let process = construct(self.caps.procman, spec)?;
+        Ok(Adapter { process, client: AdapterClient::new(session) })
     }
 
     fn bind_bundle(&self, bundle: &str, bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
@@ -515,28 +634,8 @@ impl Launcher {
         }
 
         let source = issue::export(self.volumes.root().handle.id(), &self.view, bundle, BUNDLE_RIGHTS)?;
-        bindings.push(Binding { at, source });
+        bindings.push(Binding { delegation: Delegation::Inheritable, at, source });
         trees.push((bundle.into(), BUNDLE_RIGHTS));
-        Ok(())
-    }
-
-
-    fn bind_temp(&self, account_rights: R, bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
-        let rights = account_rights & TEMP_RIGHTS;
-        if !rights.contains(R::TRAVERSE) { return Ok(()) };
-
-        let at = AbsPath::new("/tmp")?;
-        if let Some(clash) = bindings.iter().find(|binding| {
-            let path = binding.at.as_str();
-            within("/tmp", path) || within(path, "/tmp")
-        }) {
-            return Err(Error::invalid_argument(format!("temporary directory overlaps binding '{}'", clash.at.as_str())));
-        }
-
-        let path = format!("{}/Temp", self.account.root);
-        let source = issue::export(self.volumes.root().handle.id(), &self.view, &path, rights)?;
-        bindings.push(Binding { at, source });
-        trees.push(("/tmp".into(), rights));
         Ok(())
     }
 }
@@ -593,7 +692,7 @@ fn place_caller(
         } else {
             BindingSource::Object { rights: granted.rights, handle: granted.handle }
         };
-        bindings.push(Binding { at, source });
+        bindings.push(Binding { delegation: Delegation::Inheritable, at, source });
     }
 
     let root = || Ok((AbsPath::new("/")?, R::new()));
@@ -601,7 +700,11 @@ fn place_caller(
     let at = AbsPath::new(&path)?;
     if delegate {
         let below = granted.below;
-        bindings.push(Binding { at: at.clone(), source: boot::export_dir(&granted.handle, cwd_rights(below), below)? });
+        bindings.push(Binding {
+            delegation: Delegation::Inheritable,
+            at: at.clone(),
+            source: boot::export_dir(&granted.handle, cwd_rights(below), below)?,
+        });
         return Ok((at, below));
     }
     if let Some((_, rights)) = trees.iter().find(|(tree, _)| within(&path, tree)) {
@@ -613,7 +716,7 @@ fn place_caller(
     }
     // otherwise the cwd is an empty directory at the caller's path, so relative paths (`..`
     // included) resolve the way they did for the caller. bindings beneath it merge with it
-    bindings.push(Binding { at: at.clone(), source: BindingSource::Directory });
+    bindings.push(Binding { delegation: Delegation::Inheritable, at: at.clone(), source: BindingSource::Directory });
     Ok((at, R::new()))
 }
 

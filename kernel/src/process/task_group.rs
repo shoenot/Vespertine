@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{
@@ -124,7 +125,8 @@ impl KernelObject for TaskGroup {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let rights = authority.rights;
         match invocation {
             Invocation::TaskGroup(TaskGroupOp::Signal { code }) => {
                 rights.err_if_no(AccessRights::WRITE)?;
@@ -151,8 +153,10 @@ impl KernelObject for TaskGroup {
                     let pcb = entry.object.as_any().downcast_ref::<ProcessControlBlock>().ok_or(InvocationError::TypeMismatch)?;
                     find_process(pcb.proc_id).ok_or(InvocationError::InvalidHandle)?
                 };
-                // the moved process's own handle carries the rights the caller holds here
-                target.join_group(self.arc()?, rights)?;
+                if !Arc::ptr_eq(&caller, &target) && !authority.delegation.transferable() {
+                    return Err(InvocationError::AccessDenied);
+                }
+                target.join_group(self.arc()?, authority)?;
                 Ok(0)
             },
             Invocation::TaskGroup(TaskGroupOp::GetInfo { info_ptr }) => {

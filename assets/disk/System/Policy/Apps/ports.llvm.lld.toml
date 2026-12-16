@@ -1,0 +1,16 @@
+app = "ports.llvm.lld"
+
+[[bind]]
+account = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]
+
+[[bind]]
+tree = "/Temp"
+at = "/tmp"
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]
+
+[arguments]
+rights = ["read"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "execute"]

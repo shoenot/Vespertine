@@ -16,10 +16,7 @@ use alloc::format;
 use alloc::vec::Vec;
 
 use vespertine_abi::Signal;
-use vespertine_abi::tag::CAP_LAUNCHER_CONNECT;
-use vstd::fs::link_object;
 use vstd::log::SystemLog;
-use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 
@@ -30,7 +27,17 @@ use crate::boot::{
 };
 use crate::launch::Launcher;
 
-const PARK_NS: usize = 3_600_000_000_000;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Startup {
+    program: Vec<StartupProgram>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StartupProgram {
+    name: String,
+}
 
 #[vapp::main]
 fn main() -> Result<(), Error> {
@@ -51,43 +58,47 @@ fn main() -> Result<(), Error> {
 
     let log = Arc::new(boot::connect_log(&view)?);
     let account = issue::default_account(&view).map_err(|error| error.context("issuing the desktop account"))?;
-    let launcher = Arc::new(Launcher { caps, view, account, volumes });
+    let launcher = Arc::new(Launcher { caps, view, account, volumes, log: log.clone(), adapters: Default::default() });
 
-    let (portal, accept) = create_portal(CAP_LAUNCHER_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    link_object(caps.service_publish, "Launcher", portal.handle()).map_err(|error| error.context("publishing /Services/Launcher"))?;
-    drop(portal);
-
-    let gloam = launcher.launch_local("gloam", &log).map_err(|error| error.context("launching Gloam"))?;
-    running.push(Running { name: "gloam", process: gloam });
+    let config = launcher.read("/System/Policy/Startup.toml")?;
+    let startup: Startup =
+        toml::from_str(&config).map_err(|e| Error::invalid_encoding(format!("invalid Startup.toml: {}", e.message())))?;
+    if startup.program.len() + running.len() > 64 {
+        return Err(Error::invalid_argument("too many programs to supervise".into()));
+    }
+    for StartupProgram { name } in startup.program {
+        let process = launcher.launch_local(&name, &log).map_err(|error| error.context(format_args!("starting '{name}'")))?;
+        running.push(Running { name, process });
+    }
     log.info("dawn: boot complete")?;
 
-    supervise(running, &accept, &launcher, &log)
+    supervise(running, &log)
 }
 
-/// serve launcher connections and record deaths. no restarts. never returns ok.
-fn supervise(mut running: Vec<Running>, accept: &Socket, launcher: &Arc<Launcher>, log: &Arc<SystemLog>) -> Result<(), Error> {
+/// Record provider deaths. Private launch portals have their own readers.
+fn supervise(mut running: Vec<Running>, log: &Arc<SystemLog>) -> Result<(), Error> {
     loop {
-        let mut waiter = running
-            .iter()
-            .fold(Waiter::new().readable(accept.handle()), |waiter, child| waiter.on(child.process.handle(), Signal::TERMINATED));
+        if running.is_empty() {
+            return Err(Error::application("all supervised processes exited".into()));
+        }
+        let mut waiter = running.iter().fold(Waiter::new(), |waiter, child| waiter.on(child.process.handle(), Signal::TERMINATED));
         waiter.wait()?;
 
-        if waiter.ready(0) {
-            if let Err(error) = session::accept(accept, launcher.clone(), log.clone()) {
-                let _ = log.write_string(format!("dawn: cannot start launcher session: {error:?}"));
-            }
-        }
-
-        let mut index = 1;
+        let mut index = 0;
         running.retain(|child| {
             let down = waiter.ready(index);
             index += 1;
             if down {
                 let message = match child.process.info() {
                     Ok(info) => {
-                        format!("dawn: provider '{}' terminated: {} (status {})", child.name, info.short_status(), info.status_code())
+                        format!(
+                            "dawn: supervised process '{}' terminated: {} (status {})",
+                            child.name,
+                            info.short_status(),
+                            info.status_code()
+                        )
                     },
-                    Err(error) => format!("dawn: provider '{}' terminated: {error:?}", child.name),
+                    Err(error) => format!("dawn: supervised process '{}' terminated: {error:?}", child.name),
                 };
                 println!("[WARN] {message}");
                 let _ = log.write_string(message);

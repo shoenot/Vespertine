@@ -1,5 +1,6 @@
 pub mod env;
 pub mod parser;
+use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
@@ -99,7 +100,7 @@ pub struct ElfLoadResult {
 async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_>) -> Result<(Vec<u8>, Elf64_Ehdr), LoaderError> {
     let mut stat = MaybeUninit::<FileStat>::zeroed();
     file_obj
-        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), AccessRights::READ, ctx.with_kernel_buffers())
+        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), HandleAuthority::local(AccessRights::READ), ctx.with_kernel_buffers())
         .await
         .map_err(|error| {
             if error == InvocationError::Terminating {

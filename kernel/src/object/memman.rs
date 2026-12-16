@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -25,8 +26,9 @@ impl KernelObject for MemoryManager {
     fn type_name(&self) -> &'static str { "Memory Manager" }
 
     async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::MemoryManager(MemManOp::CreatePool { limit }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;

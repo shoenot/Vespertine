@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::ptr;
@@ -49,7 +50,8 @@ fn encode_string<const N: usize>(value: &str) -> Option<([u8; N], u32)> {
 impl KernelObject for System {
     fn type_name(&self) -> &'static str { "SysInfo" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;

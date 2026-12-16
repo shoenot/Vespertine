@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -49,8 +50,9 @@ impl KernelObject for MemPool {
     fn as_any(&self) -> &dyn core::any::Any { self }
 
     async fn invoke(
-        &self, invocation: Invocation, calling_rights: AccessRights, _ctx: InvokeContext<'_>,
+        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
                 calling_rights.err_if_no(AccessRights::WRITE)?;

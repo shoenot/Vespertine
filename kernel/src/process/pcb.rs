@@ -47,16 +47,16 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::mempool::MemPool;
+use crate::object::namespace::resolver::adapter::ProcessNamespace;
 use crate::object::{
-    HandleEntry,
-    KObj,
+    HandleAuthority, HandleEntry, KObj
 };
 use crate::process::notifications::{
     NotificationClaim,
     NotificationReceiver,
 };
 use crate::process::procman::{
-    StartupBuffers, copy_request, resolve_grants
+    StartupBuffers, copy_request, resolve_channel, resolve_grants
 };
 use crate::process::task_group::TaskGroup;
 use crate::process::{
@@ -128,9 +128,9 @@ struct ExecHandles {
     this: HandleEntry,
     pool: HandleEntry,
     cwd: HandleEntry,
-    source: Option<KObj>,
-    sink: Option<KObj>,
-    report: Option<KObj>,
+    source: Option<HandleEntry>,
+    sink: Option<HandleEntry>,
+    report: Option<HandleEntry>,
     group: Option<HandleEntry>,
 }
 
@@ -178,7 +178,11 @@ struct NewImage {
     entry: UserEntry,
 }
 
-fn copy_entry(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> { entry.attenuated(entry.rights, entry.descendant_rights) }
+fn copy_entry(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> { entry.derive(entry.authority) }
+
+fn inherit_group(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> {
+    entry.inherited(entry.authority.rights, entry.authority.descendant_rights)
+}
 
 impl ProcessControlBlock {
     pub fn new_unregistered(
@@ -199,7 +203,7 @@ impl ProcessControlBlock {
             notification_claim: None,
             exec_in_progress: false,
             task_group,
-            spawner: Weak::new(),
+            exit_recipient: Weak::new(),
         });
 
         Ok(Arc::new(Self {
@@ -368,7 +372,7 @@ impl ProcessControlBlock {
         owner_handle
     }
 
-    pub(super) fn join_group(self: &Arc<Self>, group: Arc<TaskGroup>, rights: AccessRights) -> Result<(), InvocationError> {
+    pub(super) fn join_group(self: &Arc<Self>, group: Arc<TaskGroup>, authority: HandleAuthority) -> Result<(), InvocationError> {
         let mut handles = self.handles.write();
         let mut lifecycle = self.lifecycle.lock();
         if lifecycle.phase != ProcLifecycle::Running {
@@ -378,7 +382,7 @@ impl ProcessControlBlock {
 
         group.admit(self)?;
         let old = core::mem::replace(&mut lifecycle.task_group, group.clone());
-        handles.insert_entry_at(TASK_GROUP_SLOT, HandleEntry::direct(group, rights));
+        handles.insert_entry_at(TASK_GROUP_SLOT, HandleEntry::new( group, authority.derived_object(authority.rights)));
         drop(lifecycle);
         drop(handles);
 
@@ -430,7 +434,7 @@ impl ProcessControlBlock {
 
         let notification_wakers = lc.notification_claim.take().map(|claim| claim.receiver.release()).unwrap_or_default();
         let task_group = lc.task_group.clone();
-        let spawner = core::mem::take(&mut lc.spawner);
+        let exit_recipient = core::mem::take(&mut lc.exit_recipient);
 
         drop(lc);
         wake_all(notification_wakers);
@@ -447,8 +451,8 @@ impl ProcessControlBlock {
 
         let wakers = self.completion_waiters.lock().take_wakers();
         wake_all(wakers);
-        if let Some(spawner) = spawner.upgrade() {
-            spawner.send_signal(ProcSignal::ChildExited, self.proc_id);
+        if let Some(exit_recipient) = exit_recipient.upgrade() {
+            exit_recipient.send_signal(ProcSignal::ChildExited, self.proc_id);
         }
         if INIT_PID.get() == Some(&self.proc_id) {
             panic!("init (pid {}) terminated: {:?}", self.proc_id, termination);
@@ -498,16 +502,24 @@ impl ProcessControlBlock {
     }
 
     pub fn resume_initial_thread(&self) {
+        // Plain Resume is idempotent and leaves the original recipient intact.
+        let _ = self.start_initial_thread(None);
+    }
+
+    pub(super) fn start_initial_thread(&self, recipient: Option<&Process>) -> Result<(), InvocationError> {
         let mut lifecycle = self.lifecycle.lock();
         if !matches!(lifecycle.phase, ProcLifecycle::Running) {
-            return;
-        };
-
-        if let Some(thread) = lifecycle.initial_thread.take() {
-            unsafe {
-                enqueue_new_user_thread(thread);
-            }
+            return Err(InvocationError::Terminating);
         }
+
+        // Claim the initial thread and establish delivery under the same lock
+        // that serializes termination. An already started process cannot be adopted.
+        let thread = lifecycle.initial_thread.take().ok_or(InvocationError::InvalidArgument)?;
+        if let Some(parent) = recipient {
+            lifecycle.exit_recipient = Arc::downgrade(parent);
+        }
+        unsafe { enqueue_new_user_thread(thread) }
+        Ok(())
     }
 
     pub fn finish_thread_retire(&self) {
@@ -558,18 +570,23 @@ impl ProcessControlBlock {
         let handles = self.handles.read();
         let slot = |id: usize| handles.get(&HandleID(id)).ok_or(InvocationError::InvalidHandle).and_then(copy_entry);
         let optional = |id: HandleID, rights: AccessRights| (id != HandleID::NONE).then(|| handles.resolve(id, rights)).transpose();
+        let channel = |id, rights| { resolve_channel(&handles, id, rights, false) };
+        let inherit = |id: HandleID| {
+            let entry = handles.resolve_entry(id, AccessRights::new())?;
+            entry.inherited(entry.authority.rights, entry.authority.descendant_rights)
+        };
 
         Ok(ExecHandles {
             executable: handles.resolve(exec_handle, AccessRights::READ | AccessRights::EXECUTE)?,
             interpreter: optional(interpreter, AccessRights::READ | AccessRights::EXECUTE)?,
-            root: slot(0)?,
+            root: inherit(HandleID(0))?,
             this: slot(1)?,
             pool: slot(4)?,
-            cwd: copy_entry(handles.resolve_entry(cwd, AccessRights::new())?)?,
-            source: optional(source, AccessRights::READ)?,
-            sink: optional(sink, AccessRights::WRITE)?,
-            report: optional(report, AccessRights::WRITE)?,
-            group: handles.get(&TASK_GROUP_SLOT).map(copy_entry).transpose()?,
+            cwd: inherit(cwd)?,
+            source: channel(source, AccessRights::READ)?,
+            sink: channel(sink, AccessRights::WRITE)?,
+            report: channel(report, AccessRights::WRITE)?,
+            group: handles.get(&TASK_GROUP_SLOT).map(inherit_group).transpose()?,
         })
     }
 
@@ -581,8 +598,8 @@ impl ProcessControlBlock {
         let slot = RwLock::new(Some(VirtMemManager::try_new(&ALLOCATOR).map_err(|_| InvocationError::OutOfMemory)?));
         let load = load_elf(&executable, interpreter, &slot, ctx).await?;
 
-        let (root_rights, root_descendant_rights) = (root.rights, root.descendant_rights);
-        let (cwd_rights, cwd_descendant_rights) = (cwd.rights, cwd.descendant_rights);
+        let (root_rights, root_descendant_rights) = (root.authority.rights, root.authority.descendant_rights);
+        let (cwd_rights, cwd_descendant_rights) = (cwd.authority.rights, cwd.authority.descendant_rights);
         let (has_source, has_sink, has_report) = (source.is_some(), sink.is_some(), report.is_some());
 
         let mut table = HandleTable::new();
@@ -591,13 +608,13 @@ impl ProcessControlBlock {
         table.insert_entry_at(HandleID(4), pool);
         table.insert_entry_at(HandleID(5), cwd);
         if let Some(source) = source {
-            table.insert_at(HandleID(2), source, AccessRights::READ);
+            table.insert_entry_at(HandleID(2), source);
         }
         if let Some(sink) = sink {
-            table.insert_at(HandleID(3), sink, AccessRights::WRITE);
+            table.insert_entry_at(HandleID(3), sink);
         }
         if let Some(report) = report {
-            table.insert_at(HandleID(6), report, AccessRights::WRITE);
+            table.insert_entry_at(HandleID(6), report);
         }
         let task_group_handle = match group {
             Some(group) => {
@@ -607,7 +624,7 @@ impl ProcessControlBlock {
             None => HandleID::NONE,
         };
 
-        let grants = resolve_grants(&self.handles.read(), &mut table, &bufs.grants, true)?;
+        let grants = resolve_grants(&self.handles.read(), &mut table, &bufs.grants)?;
 
         let claim = (!caught.is_empty()).then(|| {
             let receiver = Arc::new(NotificationReceiver::new(caught));
@@ -639,6 +656,7 @@ impl ProcessControlBlock {
 
             argc: 0,
             argv: null(),
+            exec_path: null(),
             envp: null(),
 
             root_rights,
@@ -694,7 +712,7 @@ impl ProcessControlBlock {
         }
 
         if let Some(current) = handles.get(&TASK_GROUP_SLOT) {
-            table.insert_entry_at(TASK_GROUP_SLOT, copy_entry(current)?);
+            table.insert_entry_at(TASK_GROUP_SLOT, inherit_group(current)?);
         }
 
         let old_claim = core::mem::replace(&mut lifecycle.notification_claim, new_claim);
@@ -736,6 +754,9 @@ impl ProcessControlBlock {
         // copy and resolve everything; a failure here changes nothing
         let request = unsafe { copy_request(ctx, request_ptr, request_len, IMAGE_REQUEST_LEN)? };
         let request = decode_image_request(&request).map_err(|_| InvocationError::InvalidArgument)?;
+        if !request.transfer_flags.is_empty() {
+            return Err(InvocationError::InvalidArgument);
+        }
         let bufs = unsafe { StartupBuffers::copy_in(ctx, &request)? };
         let handles = self.resolve_exec_handles(
             request.exec_handle,
@@ -746,6 +767,7 @@ impl ProcessControlBlock {
             request.report,
         )?;
 
+        ProcessNamespace::validate_spawn(&handles.root, &handles.cwd).await?;
         let claim = self.begin_exec()?;
         let image = self.build_image(ctx, &bufs, handles, request.caught).await?;
 

@@ -4,10 +4,6 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     TYPE_FIRST_RECORD,
 };
-use vstd::launcher::{
-    Program,
-    Stdio,
-};
 use vstd::packet::{
     Packet,
     PacketRef,
@@ -19,11 +15,7 @@ use vstd::typed::{
     DATETIME_HAS_OFFSET,
     DateTimeValue,
 };
-use vstd::{
-    Error,
-    Read,
-    env,
-};
+use vstd::{Error, Exec, Process, Read, env};
 
 fn sample_date() -> DateTimeValue {
     DateTimeValue {
@@ -40,52 +32,33 @@ fn next_packet(reader: &mut ServicePacketReader, source: &Socket) -> Result<Pack
     reader.read_packet(source)?.ok_or_else(|| Error::end_of_stream("missing chunk probe packet".into()))
 }
 
+fn wait_for_probe(child: &Process, mode: &str) -> Result<(), Error> {
+    use vespertine_abi::{Invocation, ProcTermReason, Signal, WaitItem, WaitOp};
+
+    let mut item = WaitItem { handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0) };
+    let op = Invocation::Wait(WaitOp::ManyTimed { items_ptr: core::ptr::addr_of_mut!(item) as usize, count: 1, timeout_ns: 5_000_000_000 });
+    if vsys::sys_invoke(env::self_handle(), &op)? == 0 {
+        return Err(Error::unknown(alloc::format!("ctest {mode} timed out")));
+    }
+    let info = child.info()?;
+    if info.term_reason != ProcTermReason::Exited || info.term_code != 0 {
+        return Err(Error::application(alloc::format!("ctest {mode} failed: {info:?}")));
+    }
+    Ok(())
+}
+
 pub fn posix_packet_adapter_test() -> Result<(), Error> {
-    use vespertine_abi::{
-        Invocation,
-        ProcTermReason,
-        Signal,
-        WaitItem,
-        WaitOp,
-    };
-    use vstd::launcher::{
-        Launcher,
-        Place,
-    };
+    use vstd::launcher::Launcher;
     use vstd::packet::record::encode_description;
+    use vstd::vreg::VRegistryClient;
 
     let mut launcher = Launcher::connect()?;
+    let ctest = VRegistryClient::connect()?.resolve_app("core.vespertine.ctest", None)?.into_target();
     let mut run = |mode: &str, source: &Socket, sink: &Socket| -> Result<(), Error> {
-        let child = launcher.launch_with_capabilities(
-            Program::App("ctest"),
-            &[mode.into()],
-            Stdio { source: source.handle(), sink: sink.handle(), report: env::report() },
-            Place::root(),
-            Place::cwd(),
-            &[],
-            &[],
-        )?;
-        let result = (|| {
-            child.resume()?;
-            let mut item = WaitItem { handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0) };
-            let op = Invocation::Wait(WaitOp::ManyTimed {
-                items_ptr: core::ptr::addr_of_mut!(item) as usize,
-                count: 1,
-                timeout_ns: 5_000_000_000,
-            });
-            if vsys::sys_invoke(env::self_handle(), &op)? == 0 {
-                return Err(Error::unknown(alloc::format!("ctest {mode} timed out")));
-            }
-            let info = child.info()?;
-            if info.term_reason != ProcTermReason::Exited || info.term_code != 0 {
-                return Err(Error::application(alloc::format!("ctest {mode} failed: {info:?}")));
-            }
-            Ok(())
-        })();
-        if result.is_err() {
+        let child = launcher.launch(Exec::new(ctest.clone()).arg(mode).source(source).sink(sink).inherit_report())?;
+        wait_for_probe(&child, mode).inspect_err(|_| {
             let _ = child.send_kill();
-        }
-        result
+        })
     };
 
     // Keep the writer open. EOF must not make a readiness check appear to pass.

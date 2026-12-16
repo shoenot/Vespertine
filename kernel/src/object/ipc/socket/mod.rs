@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -288,7 +289,8 @@ pub struct SocketEndpoint {
 impl KernelObject for SocketEndpoint {
     fn type_name(&self) -> &'static str { "Socket" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { buffer_ptr, len, .. }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;

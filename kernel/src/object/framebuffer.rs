@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::cmp;
@@ -30,7 +31,8 @@ pub struct FramebufferDevice {
 impl KernelObject for FramebufferDevice {
     fn type_name(&self) -> &'static str { "Framebuffer Device" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
@@ -74,7 +76,7 @@ impl KernelObject for FramebufferDevice {
                 Ok(*cursor)
             },
             // forward vmo ops straight to the framebuffer vmo
-            Invocation::Vmo(op) => self.vmo.invoke(Invocation::Vmo(op), calling_rights, ctx).await,
+            Invocation::Vmo(op) => self.vmo.invoke(Invocation::Vmo(op), authority, ctx).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

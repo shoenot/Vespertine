@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -6,7 +7,7 @@ use core::fmt::Debug;
 use async_trait::async_trait;
 use vpacket::volume::{VolumeInfo, VOLUME_INFO_SIZE};
 use vespertine_abi::{
-    AccessRights, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
+    AccessRights, Delegation, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
 };
 
 use crate::executor::async_mutex::AsyncMutex;
@@ -63,18 +64,21 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights) -> InvocationResult<usize> {
+    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights, limit: Delegation) -> InvocationResult<usize> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
+
         let entry = {
             let handles = proc.handles.read();
             let entry = handles.resolve_entry(namespace, AccessRights::TRAVERSE)?;
-            entry.attenuated(entry.rights, entry.descendant_rights)?
+            entry.derive(entry.authority)?
         };
+
         let grant = ProcessNamespace::export_for_volume(&entry, path, ceiling, &self.identity).await?;
-        let handle = proc.handles.write().insert_entry(grant.into_entry());
+        let delegation = entry.authority.delegation.min(limit);
+        let handle = proc.handles.write().insert_entry(grant.into_entry_with(delegation));
         Ok(handle.0)
     }
 
@@ -91,7 +95,8 @@ impl Volume {
 impl KernelObject for Volume {
     fn type_name(&self) -> &'static str { "Volume" }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let calling_rights = authority.rights;
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
         match invocation {
             Invocation::Volume(VolumeOp::Mount { ceiling }) => {
@@ -100,13 +105,13 @@ impl KernelObject for Volume {
                 ceiling.err_if_no(AccessRights::TRAVERSE)?;
                 let issuer = self.issuer().await?;
                 let grant = BackingGrant::issued(issuer.as_ref(), Some(self.identity.clone()), Rights::for_tree(ceiling)).await?;
-                let handle = proc.handles.write().insert_entry(grant.into_entry());
+                let handle = proc.handles.write().insert_entry(grant.into_entry_with(authority.delegation));
                 Ok(handle.0)
             },
             Invocation::Volume(VolumeOp::ExportSubtree { namespace, path_ptr, path_len, ceiling }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;
                 let path = copy_path(path_ptr, path_len, ctx)?;
-                self.export_subtree(namespace, &path, ceiling).await
+                self.export_subtree(namespace, &path, ceiling, authority.delegation).await
             },
             Invocation::Volume(VolumeOp::GetDiskUsage { buffer_ptr }) => {
                 calling_rights.err_if_no(AccessRights::READ)?;
@@ -155,7 +160,8 @@ impl VolumeInventory {
 impl KernelObject for VolumeInventory {
     fn type_name(&self) -> &'static str { "VolumeInventory" }
     
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
                 calling_rights.err_if_no(AccessRights::CREATE)?;

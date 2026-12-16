@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -110,7 +111,8 @@ impl KernelObject for NotificationReceiver {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let rights = authority.rights;
         rights.err_if_no(AccessRights::READ)?;
         match invocation {
             Invocation::Notification(NotificationOp::TakeNotification) => self.take(),

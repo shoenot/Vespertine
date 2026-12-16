@@ -1,3 +1,4 @@
+use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{
@@ -113,7 +114,8 @@ impl KernelObject for Ext2File {
 
     fn page_cache(&self) -> Option<Arc<FileVmo>> { Some(Arc::clone(&self.file_vmo)) }
 
-    async fn invoke(&self, invocation: Invocation, calling_rights: AccessRights, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let calling_rights = authority.rights;
         match invocation {
             Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => self.read_bytes_async(offset, buffer_ptr, len, ctx).await,
             Invocation::File(FileOp::Stat { stat_ptr }) => {
@@ -146,8 +148,7 @@ impl KernelObject for Ext2File {
                 let vmo_obj = Arc::new(VmoObject::new(self.arc()));
                 let current_proc = current_process().ok_or(InvocationError::UnsupportedOperation)?;
                 let rights = calling_rights & AccessRights::READ;
-                let handle_id = current_proc.handles.write().insert(vmo_obj, rights);
-
+                let handle_id = current_proc.handles.write().insert_with_authority(vmo_obj, authority.derived_object(rights));
                 Ok(handle_id.0 as usize)
             },
             Invocation::File(FileOp::Write { offset, buffer_ptr, len }) => self.write_bytes_async(offset, buffer_ptr, len, ctx).await,
@@ -162,7 +163,7 @@ impl KernelObject for Ext2File {
                 let size = len.div_ceil(PageSize::Size4K.bytes()) * PageSize::Size4K.bytes();
                 let backing =
                     PrivateFileVmo::new(Arc::clone(&self.file_vmo), offset, size, size, Some(reservation)).ok_or(InvocationError::Io)?;
-                install_private_file_vmo(backing, calling_rights)
+                install_private_file_vmo(backing, authority)
             },
             Invocation::File(FileOp::Sync) => {
                 if !calling_rights.contains(AccessRights::WRITE) {

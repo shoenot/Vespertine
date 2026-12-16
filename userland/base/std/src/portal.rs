@@ -26,6 +26,12 @@ pub fn create_portal(capability: CapabilityID, max_rights: AccessRights) -> Resu
 
 pub type PortalOfferId = usize;
 
+pub fn offer_inherited(session: HandleID, handle: HandleID, max_rights: AccessRights) -> Result<Option<PortalOfferId>, Error> {
+    let op = PortalOp::OfferInherited { handle, max_rights, max_descendant_rights: AccessRights::new() };
+    let id = sys_invoke(session, &Invocation::Portal(op)).map_err(Error::from)?;
+    Ok((id != 0).then_some(id))
+}
+
 pub fn offer_handle(session: HandleID, handle: HandleID, max_rights: AccessRights) -> Result<PortalOfferId, Error> {
     sys_invoke(session, &Invocation::Portal(PortalOp::Offer { handle, max_rights })).map_err(Error::from)
 }

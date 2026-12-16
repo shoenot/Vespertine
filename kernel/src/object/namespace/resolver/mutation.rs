@@ -10,6 +10,8 @@ use crate::storage::fs::backing::{
     RemoveKind,
 };
 
+use crate::read_consistently;
+
 struct Target<'a> {
     parent: Location,
     dir: DirRef,
@@ -42,7 +44,7 @@ impl NamespaceCap {
         let (dir, held, slot) = match cursor.location.edge().node.as_ref() {
             Node::Backing { dir, .. } => (dir.clone(), cursor.current(), None),
             // beside bindings, a slot is the only name a view lets you create
-            Node::Synthetic(children) => {
+            Node::Synthetic { children, .. } => {
                 let slot = children.get(name.as_str()).ok_or(Error::AccessDenied)?;
                 let Node::Slot { dir, parent } = slot.node.as_ref() else { return Err(Error::AccessDenied) };
                 attempt.observe(dir).await?;

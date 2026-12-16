@@ -33,6 +33,12 @@ pub struct BindRule {
     /// where a device or tree appears in child's view. default is its own path
     #[serde(default)]
     pub at: Option<String>,
+    /// granted to this app alone
+    #[serde(default)]
+    pub independent: bool,
+    /// may be omitted if the policy or caller doesn't authorize this bind
+    #[serde(default)]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -143,6 +149,9 @@ pub struct Grants {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppPolicy {
+    /// Only this installed executable may receive launch-unrestricted.
+    #[serde(default)]
+    pub launcher_image: Option<String>,
     pub app: String,
     #[serde(flatten)]
     pub grants: Grants,

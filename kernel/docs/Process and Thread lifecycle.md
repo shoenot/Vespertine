@@ -26,7 +26,9 @@ pub struct ProcessControlBlock {
 
 ```
 
-`ProcManOp::Spawn` takes an executable handle, credentials, and the handles the child should start with. The executable handle must grant `READ | EXECUTE`. The kernel creates a fresh handle table containing the child's root, working directory, and optionally sink, source, and any explicit capability grants. The caller can grant rights it already holds, and it receives the child's process handle. With `start_suspended`, the kernel holds the initial thread off the ready queues until ProcOp::Resume is invoked on the process handle. 
+`ProcManOp::Spawn` takes an executable handle, credentials, and the handles the child should start with. The executable handle must grant `READ | EXECUTE`. The kernel creates a fresh handle table containing the child's root, working directory, and optionally sink, source, and any explicit capability grants. The caller can grant rights it already holds, and it receives the child's process handle. An immediate launch delivers `ChildExited` to the creator.
+
+With `start_suspended`, the kernel holds the initial thread off the ready queues. Plain `ProcOp::Resume` starts it without subscribing to exit notifications and remains idempotent. `ProcOp::ResumeAsChild` installs a weak reference to its caller and starts the thread under the same lifecycle lock. It fails if the thread was already started or termination won the race. A launcher client can therefore record the returned handle in its child table before requesting notification. The recipient survives image replacement. Completion waiters wake before notification, and exit status remains available through the process handle.
 
 The ELF loader creates mappings for the loadable segments and copies their file data into anonymous backing. The kernel prepares the initial user stack with argc, argv, env (empty for now) and an auxiliary vector that points to Vespertine's `ProcessInitPackage`. The package gives the runtime its startup handles and grants. If the ELF specifies an interpreter, the kernel loads it and starts the first thread at the interpreter's entry point. Otherwise, it starts at the executable's entry point. 
 
