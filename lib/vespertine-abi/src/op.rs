@@ -411,3 +411,10 @@ pub enum PortOp {
     Wait { events_ptr: usize, max: usize },
     WaitUntil { events_ptr: usize, max: usize, deadline_ns: usize },
 }
+
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum InterruptOp {
+    Acknowledge,
+}

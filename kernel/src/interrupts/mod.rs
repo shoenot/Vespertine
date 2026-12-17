@@ -1,6 +1,7 @@
 pub mod alloc;
 pub mod extable;
 pub mod trap;
+pub mod deferred;
 
 use hal::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
 

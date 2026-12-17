@@ -85,10 +85,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let mut capabilities = init_vfs(procman).await;
         capabilities.push(boot_grant(CAP_SERIAL_WRITE, HandleEntry::direct(create_serial_sink(), R::WRITE)));
         #[cfg(feature = "diagnostics")]
-        {
-            let volume = capabilities.iter().find(|grant| grant.capability == CAP_BOOT_VOLUME_INVENTORY).expect("boot volume grant").id;
-            tests::run_post_vfs_tests(pm_handle, volume).await;
-        }
+        tests::run_post_vfs_tests().await;
 
         let image = hal::boot::initrd().expect("[FATAL] Expected one boot module containing Dawn");
         assert!(image.starts_with(b"\x7fELF"), "[FATAL] Dawn initrd does not contain an ELF");

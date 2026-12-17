@@ -16,6 +16,7 @@ use hal::cpu::{
     init_bootstrap_cpu_local,
 };
 use hal::smp::start_application_cores;
+use crate::interrupts::deferred::DeferredQueue;
 use crate::random::{CoreRng, InterruptPool};
 
 use crate::cpu::ap_entry::ap_entry;
@@ -41,11 +42,14 @@ pub struct KernelCoreData {
     pub callout_queue: IrqTicketLock<BinaryHeap<Callout>>,
     pub timer_daemon_tcb: *mut Thread,
     pub timer_daemon_awoken: AtomicBool,
+    pub interrupt_worker_tcb: *mut Thread,
+    pub interrupt_worker_awoken: AtomicBool,
     pub magazine: Magazine,
     pub steal_requester: AtomicUsize,
     pub shootdown_generation: AtomicUsize,
     pub rng: CoreRng,
     pub irq_entropy: InterruptPool,
+    pub deferred_interrupts: IrqTicketLock<DeferredQueue>,
 }
 
 impl KernelCoreData {
@@ -59,11 +63,14 @@ impl KernelCoreData {
             callout_queue: IrqTicketLock::new(BinaryHeap::new()),
             timer_daemon_tcb: null_mut(),
             timer_daemon_awoken: AtomicBool::new(false),
+            interrupt_worker_tcb: null_mut(),
+            interrupt_worker_awoken: AtomicBool::new(false),
             magazine: Magazine::init(),
             steal_requester: AtomicUsize::new(NO_STEAL_REQUEST),
             shootdown_generation: AtomicUsize::new(0),
             rng: CoreRng::new(),
             irq_entropy: InterruptPool::new(),
+            deferred_interrupts: IrqTicketLock::new(DeferredQueue::new())
         }
     }
 }

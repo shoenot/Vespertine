@@ -3,6 +3,7 @@ pub mod framebuffer;
 pub mod fs;
 pub mod handle;
 pub mod help;
+pub mod interrupt;
 pub mod invoke;
 pub mod io_queue;
 pub mod ipc;

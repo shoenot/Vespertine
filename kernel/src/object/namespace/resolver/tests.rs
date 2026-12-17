@@ -107,7 +107,7 @@ impl MemDir {
         let files = self.0.files.read();
         let (id, object) = files.get(name).ok_or(Error::PathNotFound)?;
         let rights = request.authorize(ObjectType::File, Authority::new(available.below & RW, NONE))?;
-        Ok(BackingOpened { value: OpenValue::Object { id: id.clone(), description: object.clone() }, rights })
+        Ok(BackingOpened { value: OpenValue::Object { id: id.clone(), description: object.clone(), delegation: Delegation::Inheritable }, rights })
     }
 }
 
@@ -148,7 +148,7 @@ impl BackingDirectory for MemDir {
             return Err(Error::InvalidArgument);
         }
         self.0.put(name.as_str());
-        self.opened(name.as_str(), parent, OpenRequest { expected: None, authority: Authority::new(parent.below & RW, NONE) })
+        self.opened(name.as_str(), parent, OpenRequest::exact(None, Authority::new(parent.below & RW, NONE)))
     }
 
     async fn unlink(&self, name: Name<'_>, parent: Authority, _: RemoveKind, _: CommitAt) -> Result<()> {
@@ -172,13 +172,13 @@ fn at(path: &str) -> AbsolutePathBuf { AbsolutePathBuf::new(path).expect("test p
 fn slot(path: &str, state: &Arc<MemState>, rights: R) -> Binding {
     let parent = Authority::new(R::TRAVERSE | R::CREATE, rights);
     let node = Arc::new(Node::Slot { dir: state.dir(), parent });
-    let edge = Edge { node, volume: None, binding: None, ceiling: Authority::new(rights, rights) };
+    let edge = Edge { node, volume: None, binding: None, ceiling: Authority::new(rights, rights), delegation: Delegation::Inheritable };
     Binding { at: at(path), source: BindingSource::Slot(SlotGrant(edge)) }
 }
 
 fn object(path: &str) -> Binding {
     let node = Arc::new(Node::Object { id: Arc::new(()), kind: ObjectType::File, description: Some(Arc::new(Blob)) });
-    let edge = Edge { node, volume: None, binding: None, ceiling: Authority::new(RW, NONE) };
+    let edge = Edge { node, volume: None, binding: None, ceiling: Authority::new(RW, NONE), delegation: Delegation::Inheritable };
     Binding { at: at(path), source: BindingSource::Object(ObjectGrant(edge)) }
 }
 
@@ -197,7 +197,7 @@ fn object_rights(opened: &Result<Opened>) -> Option<R> {
     }
 }
 
-fn file_request(rights: R) -> OpenRequest { OpenRequest { expected: None, authority: Authority::new(rights, NONE) } }
+fn file_request(rights: R) -> OpenRequest { OpenRequest::exact(None, Authority::new(rights, NONE)) }
 
 async fn open_file(ns: &NamespaceCap, path: &str) -> Result<Opened> { ns.open(Start::Root, Path::new(path)?, file_request(RW)).await }
 

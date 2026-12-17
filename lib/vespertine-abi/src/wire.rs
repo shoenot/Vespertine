@@ -1,7 +1,4 @@
-use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortOp, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, TransferFlags, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
-};
-
+use crate::*;
 pub const INVOCATION_WIRE_LEN: usize = 64;
 const _: () = assert!(size_of::<Invocation>() == INVOCATION_WIRE_LEN);
 const BAD: SysError = SysError::InvalidArgument;
@@ -66,6 +63,10 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         17 => Invocation::TaskGroup(decode_task_group(op)?),
         18 => Invocation::VolumeInventory(decode_volume_inventory(op)?),
         19 => Invocation::Port(decode_port(op)?),
+        20 => Invocation::Interrupt(match u32_at(op, 0)? {
+            0 => InterruptOp::Acknowledge,
+            _ => return Err(BAD),
+        }),
         _ => return Err(BAD),
     })
 }

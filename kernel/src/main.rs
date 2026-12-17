@@ -43,6 +43,7 @@ use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci::enumerate_pci_devices;
 use crate::drivers::virtio::blk::init_block_device;
 use crate::init::BLOCK_DEVICE;
+use crate::interrupts::deferred::init_interrupt_worker;
 use crate::memory::{
     GLOBAL_PMM,
     PAGER,
@@ -89,6 +90,7 @@ pub extern "C" fn kmain() -> ! {
     random::init();
     let data_ptr = current_core_mut() as *mut KernelCoreData;
     init_timer_daemon(data_ptr);
+    init_interrupt_worker(data_ptr);
 
     let cr3 = get_cr3();
     BSP_CR3.store(cr3, Ordering::Release);

@@ -15,6 +15,7 @@ use crate::cpu::{
     current_core_mut,
     hal_boot_alloc,
 };
+use crate::interrupts::deferred::init_interrupt_worker;
 use crate::sched::reap::BOOT_THREADS;
 use crate::terminate_thread;
 use crate::time::callout::init_timer_daemon;
@@ -32,6 +33,7 @@ pub extern "C" fn ap_entry(cpu_local: CpuLocalPtr) -> ! {
     current_core_mut().scheduler.init_threads(logical_id);
 
     init_timer_daemon(kernel_core_data);
+    init_interrupt_worker(kernel_core_data);
 
     hal::cpu::init_ap_state(hal_boot_alloc);
     hal::timer::init_local();

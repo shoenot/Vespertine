@@ -24,6 +24,7 @@ pub enum Invocation {
     TaskGroup(TaskGroupOp),
     VolumeInventory(VolumeInventoryOp),
     Port(PortOp),
+    Interrupt(InterruptOp),
 }
 
 impl Invocation {
@@ -113,6 +114,7 @@ impl Invocation {
             Invocation::TaskGroup(TaskGroupOp::GetInfo { .. }) => AccessRights::READ,
             Invocation::Port(PortOp::Subscribe { .. }) => AccessRights::MUTATE,
             Invocation::Port(PortOp::Wait { .. } | PortOp::WaitUntil { .. }) => AccessRights::READ,
+            Invocation::Interrupt(InterruptOp::Acknowledge) => AccessRights::WRITE,
         }
     }
 }

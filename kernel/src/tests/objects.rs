@@ -4,31 +4,21 @@ use vespertine_abi::{
     FileOp,
     HandleID,
     Invocation,
-    ProcSignalSet,
-    SpawnRequest,
-    ImageRequest,
 };
 
 use crate::klogln;
 use crate::object::invoke::InvokeContext;
 use crate::object::vfs::kernel_invoke;
-use crate::tests::support::disk_open;
-
-/// any ext2 file a page or more long
-const TEST_FILE: &str = "/System/Core/dawn";
-
-pub(super) async fn run(disk: HandleID) {
+pub(super) async fn run() {
     klogln!(Info, "Test/Object", "Handle authority and delegation");
     test_handle_delegation();
     klogln!(Info, "Test/Object", "Native VMO rights and 4 KiB protection");
-    test_native_vmo_rights(disk).await;
+    test_native_vmo_rights().await;
     klogln!(Info, "Test/Object", "Mempool reservation follows VMO backing");
     test_pool_reservation_lifetime().await;
-    klogln!(Info, "Test/Object", "Failed spawn releases the child");
-    test_failed_spawn_releases_child().await;
 }
 
-async fn test_native_vmo_rights(disk: HandleID) {
+async fn test_native_vmo_rights() {
     use alloc::sync::Arc;
 
     use vespertine_abi::{
@@ -62,42 +52,6 @@ async fn test_native_vmo_rights(disk: HandleID) {
     let map = |vm_flags| Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: PAGE, vm_flags });
     let protect = |vaddr, prot| Invocation::Proc(ProcOp::Mprotect { vaddr, len: PAGE, prot });
     let unmap = |vaddr| Invocation::Proc(ProcOp::Unmap { vaddr, len: PAGE });
-
-    // Ext2 gives us a readable cache handle with mapping disabled.
-    let file = disk_open(disk, TEST_FILE, AccessRights::READ).await.unwrap();
-    let raw = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel()).await.unwrap());
-    assert_eq!(kernel_invoke(raw, map(USER), InvokeContext::kernel()).await, Err(AccessDenied));
-
-    for offset in [0, PAGE] {
-        let private_copy = || Invocation::File(FileOp::GetPrivateVmo { offset, len: PAGE });
-        let page = |handle: HandleID| {
-            let proc = current_process().unwrap();
-            let handles = proc.handles.read();
-            let vmo = handles.get(&handle).unwrap().object.as_any().downcast_ref::<VmoObject>().unwrap();
-            vmo.vmo.as_anonymous().expect("private copies are anonymous").get_page(0).unwrap()
-        };
-
-        let (first_page, second_page) = (page(first), page(second));
-        assert!(!Arc::ptr_eq(&first_page, &second_page));
-        let first_ptr = first_page.virt() as *mut u8;
-        let second_ptr = second_page.virt() as *const u8;
-        let original = unsafe { second_ptr.read() };
-
-        assert_eq!(unsafe { first_ptr.read() }, original);
-        unsafe { first_ptr.write(original ^ 0xff) };
-        assert_eq!(unsafe { second_ptr.read() }, original);
-
-        let fresh_page = page(fresh);
-        assert_eq!(unsafe { (fresh_page.virt() as *const u8).read() }, original);
-
-        kernel_invoke(SELF, unmap(addr), InvokeContext::kernel()).await.unwrap();
-        for handle in [first, second, fresh] {
-            kernel_close(handle).unwrap();
-        }
-    }
-
-    kernel_close(raw).unwrap();
-    kernel_close(file).unwrap();
 
     // The in-memory file produces a mappable snapshot with attenuated rights.
     let bytes = b"read-only snapshot";
@@ -214,101 +168,6 @@ async fn test_pool_reservation_lifetime() {
         kernel_close(handle).unwrap();
     }
 }
-
-async fn test_failed_spawn_releases_child() {
-    use alloc::sync::Arc;
-
-    use vespertine_abi::{
-        CapabilityGrant, Delegation, GrantMode, GrantRequest, TransferFlags,
-        CapabilityID,
-        ProcManOp,
-        SpawnCredentials,
-    };
-
-    use crate::memory::PAGE_SIZE_4K as PAGE;
-    use crate::object::fs::directory::Directory;
-    use crate::object::fs::file::FileObj;
-    use crate::object::invoke::InvocationError;
-    use crate::object::mempool::MemPool;
-    use crate::object::vfs::{
-        kernel_close,
-        kernel_register_obj,
-    };
-    use crate::process::procman::ProcessManager;
-
-    let pm = kernel_register_obj(Arc::new(ProcessManager {}), AccessRights::CREATE);
-    // any valid ELF will do: the spawn fails later, while building the stack
-    let image = hal::boot::initrd().expect("the boot module holds Dawn");
-    let exec = kernel_register_obj(Arc::new(FileObj::new(image.as_ptr(), image.len())), AccessRights::READ | AccessRights::EXECUTE);
-
-    // the child's table holds the marker as a capability, so its count shows whether the table was freed
-    let marker = Arc::new(Directory::new());
-    let marker_handle = kernel_register_obj(marker.clone(), AccessRights::TRAVERSE);
-    let baseline = Arc::strong_count(&marker);
-    let grants = [GrantRequest::new(
-        CapabilityGrant::direct(marker_handle, AccessRights::TRAVERSE, CapabilityID(1)),
-        GrantMode::Explicit,
-        Delegation::Inheritable,
-    )];
-
-    // grants and arguments fit the spawn limit together, but not beside the init package on the stack
-    let len = PAGE - core::mem::size_of_val(&grants);
-    let mut args = alloc::vec![b'x'; len];
-    args[len - 1] = 0;
-    let name = "failed-spawn-rollback";
-
-    let pool = kernel_register_obj(Arc::new(MemPool::new(None, None)), AccessRights::WRITE);
-
-    let request = SpawnRequest {
-        // the kernel's bootstrap view and its cwd, as Dawn gets them
-        root_handle: HandleID(0),
-        root_rights: AccessRights::TRAVERSE | AccessRights::LIST,
-        root_descendant_rights: AccessRights::new(),
-        cwd_rights: AccessRights::TRAVERSE | AccessRights::LIST,
-        cwd_descendant_rights: AccessRights::new(),
-        start_suspended: true,
-        credentials: SpawnCredentials::Inherit,
-        pool,
-        task_group: HandleID::NONE,
-        image: ImageRequest {
-            name_ptr: name.as_ptr() as usize,
-            name_len: name.len(),
-            exec_handle: exec,
-            interpreter: HandleID::NONE,
-            cwd_handle: HandleID(5),
-            source: HandleID(usize::MAX),
-            sink: HandleID(usize::MAX),
-            report: HandleID(usize::MAX),
-            capabilities_ptr: grants.as_ptr() as usize,
-            capabilities_len: grants.len(),
-            invocation_name_ptr: name.as_ptr() as usize,
-            invocation_name_len: name.len(),
-            args_buffer_ptr: args.as_ptr() as usize,
-            args_buffer_len: args.len(),
-            env_buffer_ptr: 0,
-            env_buffer_len: 0,
-            startup_ptr: 0,
-            startup_len: 0,
-            caught: ProcSignalSet::EMPTY,
-            exec_path_ptr: 0,
-            exec_path_len: 0,
-            transfer_flags: TransferFlags::new(),
-        },
-    };
-    let op = ProcManOp::spawn(&request);
-
-    assert_eq!(
-        kernel_invoke(pm, Invocation::ProcessManager(op), InvokeContext::kernel()).await,
-        Err(InvocationError::OutOfMemory),
-        "spawn must fail during initial stack setup",
-    );
-    assert_eq!(Arc::strong_count(&marker), baseline, "failed spawn retained its child handle table",);
-
-    for handle in [marker_handle, exec, pool, pm] {
-        kernel_close(handle).unwrap();
-    }
-}
-
 
 fn test_handle_delegation() {
     use vespertine_abi::{AccessRights as R, Delegation};

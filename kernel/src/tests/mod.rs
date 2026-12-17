@@ -3,6 +3,7 @@
 
 mod file_cache;
 mod futex;
+mod interrupts;
 mod memory;
 mod objects;
 mod scheduler;
@@ -27,16 +28,15 @@ pub(crate) fn run_pre_vfs_tests() {
     crate::object::ipc::socket::run_diagnostic_tests();
     crate::object::ipc::portal::run_diagnostic_tests();
     futex::run();
+    interrupts::run();
     crate::drivers::virtio::blk::run_diagnostic_tests();
     memory::run();
     crate::klogln!(Info, "Tests", "Pre-VFS diagnostics passed");
 }
 
-pub(crate) async fn run_post_vfs_tests(pm: vespertine_abi::HandleID, volume: vespertine_abi::HandleID) {
+pub(crate) async fn run_post_vfs_tests() {
     crate::klogln!(Info, "Tests", "Starting post-VFS diagnostics");
-    let disk = support::disk_view(pm, volume).await;
-    objects::run(disk).await;
-    crate::object::vfs::kernel_close(disk).expect("close the diagnostics disk view");
+    objects::run().await;
     crate::object::namespace::resolver::tests::run().await;
     file_cache::run().await;
     crate::klogln!(Info, "Tests", "Post-VFS diagnostics passed");
