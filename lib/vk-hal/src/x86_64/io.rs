@@ -21,6 +21,27 @@ pub unsafe fn inb(port: u16) -> u8 {
     value
 }
 
+// WORD
+#[inline(always)]
+pub unsafe fn outw(port: u16, value: u16) {
+    unsafe {
+        asm!("out dx, ax",
+             in("dx") port,
+             in("ax") value)
+    }
+}
+
+#[inline(always)]
+pub unsafe fn inw(port: u16) -> u16 {
+    let value: u16;
+    unsafe {
+        asm!("in ax, dx",
+             in("dx") port,
+             out("ax") value)
+    }
+    value
+}
+
 // LONG
 #[inline(always)]
 pub unsafe fn outl(port: u16, value: u32) {

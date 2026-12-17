@@ -30,7 +30,7 @@ fn main() {
     }
 }
 
-pub const HELP: &'static str = "available tests: all, asyncio, threads, posix-packet-adapter, interrupt, keyboard, threads-probe";
+pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe";
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let args = env::args();
@@ -42,6 +42,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "all" => tests::run_all()?,
         "asyncio" => tests::async_write_read()?,
         "threads" => tests::thread_tests()?,
+        "port" => tests::port_tests()?,
         "posix-packet-adapter" => tests::posix_packet_adapter_test()?,
 
         "interrupt" => return tests::interrupt_probe(),

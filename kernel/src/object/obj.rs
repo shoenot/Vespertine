@@ -10,15 +10,7 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    Delegation,
-    FsStats,
-    Invocation,
-    ObjectType,
-    Signal,
-    TIME_NOW,
-    TIME_OMIT,
-    UserID,
+    AccessRights, Delegation, FsStats, HandleID, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID
 };
 
 use crate::executor::waiter::AsyncWaiter;
@@ -26,6 +18,8 @@ use crate::memory::vmo::{
     AnonymousVmo,
     FileVmo,
 };
+use crate::object::event::USER_SIGNALS;
+use crate::object::handle::HandleTable;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -220,4 +214,25 @@ impl HandleAuthority {
     pub const fn derived_object(self, rights: AccessRights) -> Self {
         Self::direct(rights, self.delegation)
     }
+}
+
+pub(crate) fn resolve_waitable(table: &HandleTable, handle: HandleID, signal: Signal) -> InvocationResult<KObj> {
+    if signal.bits() & !Signal::all().bits() != 0 {
+        return Err(InvocationError::InvalidArgument);
+    }
+    let mut required = AccessRights(0);
+    if signal.contains(Signal::WRITABLE) {
+        required = required.insert(AccessRights::WRITE);
+    }
+    if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED) ||
+        (signal & USER_SIGNALS).bits() != 0 || signal.bits() == 0 {
+        required = required.insert(AccessRights::READ);
+    }
+    let entry = table.resolve_entry(handle, required)?;
+    if signal.contains(Signal::PEER_CLOSED)
+        && !entry.authority.rights.contains(AccessRights::READ) 
+        && !entry.authority.rights.contains(AccessRights::WRITE) {
+        return Err(InvocationError::AccessDenied);
+    }
+    Ok(Arc::clone(&entry.object))
 }

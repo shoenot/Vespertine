@@ -1,7 +1,6 @@
 mod bootalloc;
 pub mod frame;
 pub mod heap;
-mod init_pmm;
 pub mod magazine;
 mod pmm;
 pub mod pool;

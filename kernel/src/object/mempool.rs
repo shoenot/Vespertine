@@ -1,4 +1,5 @@
 use crate::object::HandleAuthority;
+use crate::object::port::Port;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -84,6 +85,13 @@ impl KernelObject for MemPool {
                 let queue = Arc::new(IoQueue::new(entries, self.state())?);
                 let rights = AccessRights::READ | AccessRights::WRITE;
                 Ok(process.handles.write().insert(queue, rights).0)
+            },
+            Invocation::MemPool(MemPoolOp::CreatePort { capacity }) => {
+                calling_rights.err_if_no(AccessRights::CREATE)?;
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let port = Arc::new(Port::new(capacity, self.state())?);
+                let authority = HandleAuthority::local(AccessRights::READ | AccessRights::MUTATE);
+                Ok(process.handles.write().insert_with_authority(port, authority).0)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

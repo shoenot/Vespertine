@@ -23,6 +23,7 @@ pub enum Invocation {
     Volume(VolumeOp),
     TaskGroup(TaskGroupOp),
     VolumeInventory(VolumeInventoryOp),
+    Port(PortOp),
 }
 
 impl Invocation {
@@ -92,8 +93,10 @@ impl Invocation {
             Invocation::MemPool(MemPoolOp::CreateSubPool { .. }) => AccessRights::CREATE,
             Invocation::MemPool(MemPoolOp::RequestExpansion { .. }) => AccessRights::MUTATE,
             Invocation::MemPool(MemPoolOp::CreateIoQueue { .. }) => AccessRights::CREATE,
+            Invocation::MemPool(MemPoolOp::CreatePort { .. }) => AccessRights::CREATE,
             Invocation::Socket(SocketOp::TryRead { .. }) => AccessRights::READ,
             Invocation::Socket(SocketOp::PublishPacket { .. }) => AccessRights::WRITE,
+            Invocation::Socket(SocketOp::TryWrite { .. }) => AccessRights::WRITE,
             Invocation::Portal(PortalOp::Connect { .. }) => AccessRights::READ,
             Invocation::Portal(..) => AccessRights::WRITE,
             Invocation::Wait(..) => AccessRights::READ,
@@ -108,6 +111,8 @@ impl Invocation {
             Invocation::TaskGroup(TaskGroupOp::Signal { .. } | TaskGroupOp::Terminate { .. }) => AccessRights::WRITE,
             Invocation::TaskGroup(TaskGroupOp::Assign { .. }) => AccessRights::MUTATE,
             Invocation::TaskGroup(TaskGroupOp::GetInfo { .. }) => AccessRights::READ,
+            Invocation::Port(PortOp::Subscribe { .. }) => AccessRights::MUTATE,
+            Invocation::Port(PortOp::Wait { .. } | PortOp::WaitUntil { .. }) => AccessRights::READ,
         }
     }
 }

@@ -19,6 +19,7 @@ pub mod log;
 pub mod notifications;
 pub mod packet;
 pub mod payload;
+pub mod port;
 pub mod portal;
 pub mod prelude;
 pub mod proc;
@@ -32,3 +33,5 @@ pub mod volume;
 pub mod vreg;
 pub mod builtin;
 pub mod task_group;
+
+pub type StdResult<T, E = Error> = core::result::Result<T, E>;

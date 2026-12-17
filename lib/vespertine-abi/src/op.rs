@@ -21,6 +21,7 @@ pub enum LocalOp {
 pub enum SocketOp {
     TryRead { buffer_ptr: usize, len: usize },
     PublishPacket { kind: u16, flags: u16, display_ptr: usize, display_len: usize, payload_ptr: usize, payload_len: usize },
+    TryWrite { buffer_ptr: usize, len: usize },
 }
 
 #[repr(C)]
@@ -327,6 +328,7 @@ pub enum MemPoolOp {
     CreateSubPool { limit: usize },
     RequestExpansion { additional_bytes: usize },
     CreateIoQueue { entries: usize },
+    CreatePort { capacity: usize },
 }
 
 #[repr(C)]
@@ -400,4 +402,12 @@ pub enum VolumeInventoryOp {
     Describe { index: usize, buffer_ptr: usize, len: usize },
     Acquire { attachment: usize },
     CreateSystemInfo { attachment: usize },
+}
+
+#[repr(C)]
+#[derive(Debug)]
+pub enum PortOp {
+    Subscribe { source: HandleID, cookie: u64, signals: Signal },
+    Wait { events_ptr: usize, max: usize },
+    WaitUntil { events_ptr: usize, max: usize, deadline_ns: usize },
 }

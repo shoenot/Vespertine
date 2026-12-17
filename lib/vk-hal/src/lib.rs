@@ -114,6 +114,7 @@ pub mod interrupts {
         route_isa_irq,
     };
     pub use crate::x86_64::apic::lapic::compose_msi_message;
+    pub use crate::x86_64::apic::lapic::hardware_id_for_core;
     pub use crate::x86_64::interrupts::{
         RESCHEDULE_IPI_VECTOR,
         TIMER_VECTOR,

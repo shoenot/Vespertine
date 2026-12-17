@@ -4,11 +4,14 @@ mod threads;
 pub use threads::*;
 mod chunks;
 pub use chunks::*;
+mod port;
+pub use port::*;
 use vstd::Error;
 
 pub fn run_all() -> Result<(), Error> {
     asyncio::async_write_read()?;
     threads::thread_tests()?;
+    port::port_tests()?;
     Ok(())
 }
 

@@ -10,14 +10,7 @@ use vespertine_abi::{
 };
 use vpacket::packet::PacketRef;
 use vsys::{
-    sys_close,
-    sys_create_packet_pipe,
-    sys_create_socket,
-    sys_publish_packet,
-    sys_read,
-    sys_socket_try_read,
-    sys_wait,
-    sys_write,
+    sys_close, sys_create_packet_pipe, sys_create_socket, sys_publish_packet, sys_read, sys_socket_try_read, sys_socket_try_write, sys_wait, sys_write
 };
 
 use crate::Error;
@@ -82,6 +75,8 @@ impl Socket {
     }
 
     pub fn try_reader(&self) -> SocketTryReader<'_> { SocketTryReader(self) }
+
+    pub fn try_writer(&self) -> SocketTryWriter<'_> { SocketTryWriter(self) }
 }
 
 impl Read for Socket {
@@ -113,5 +108,15 @@ impl Read for SocketTryReader<'_> {
 
     fn read(&self, buf: &mut [u8]) -> Result<usize, Self::Error> {
         sys_socket_try_read(self.0.handle(), buf.as_ptr(), buf.len()).map_err(Error::from)
+    }
+}
+
+pub struct SocketTryWriter<'a>(&'a Socket);
+
+impl Write for SocketTryWriter<'_> {
+    type Error = Error;
+
+    fn write(&self, buf: &[u8]) -> Result<usize, Self::Error> {
+        sys_socket_try_write(self.0.handle(), buf.as_ptr(), buf.len()).map_err(Error::from)
     }
 }

@@ -213,7 +213,12 @@ impl Future for SocketReadFuture<'_> {
 
 impl<'a> SocketWriteFuture<'a> {
     fn new(endpoint: &'a SocketEndpoint, buffer_ptr: usize, len: usize, ctx: InvokeContext<'a>) -> Self {
-        Self { endpoint, ctx, buffer_ptr, len, waiter: AsyncWaiter::new() }
+        Self { endpoint, ctx, buffer_ptr, len, force_nonblocking: false, waiter: AsyncWaiter::new() }
+    }
+
+    fn nonblocking(mut self) -> Self {
+        self.force_nonblocking = true;
+        self
     }
 
     fn wait_for_space(&self, inner: &mut SocketBusInner, cx: &Context<'_>) -> Poll<Result<usize, InvocationError>> {
@@ -276,6 +281,7 @@ struct SocketWriteFuture<'a> {
     ctx: InvokeContext<'a>,
     buffer_ptr: usize,
     len: usize,
+    force_nonblocking: bool,
     waiter: Arc<AsyncWaiter>,
 }
 
@@ -313,6 +319,13 @@ impl KernelObject for SocketEndpoint {
                 }
                 ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, ctx).nonblocking()).await
             },
+            Invocation::Socket(SocketOp::TryWrite { buffer_ptr, len }) => {
+                calling_rights.err_if_no(AccessRights::WRITE)?;
+                if len == 0 {
+                    return Ok(0);
+                }
+                ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len, ctx).nonblocking()).await
+            },
             Invocation::Wait(WaitOp::One(signal)) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
@@ -345,9 +358,11 @@ impl Drop for SocketEndpoint {
             inner.reader_closed = true;
         }
         self.read_bus.notify_writable();
-
         self.write_bus.is_closed.store(true, Ordering::Release);
         self.write_bus.notify_readable();
+
+        self.read_bus.notify_readable();
+        self.write_bus.notify_writable();
     }
 }
 

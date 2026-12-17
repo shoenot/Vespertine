@@ -5,6 +5,7 @@ use crate::util::bitwise::check_bit;
 
 mod config;
 mod enumerate;
+pub mod msi;
 use alloc::vec::Vec;
 
 pub use config::*;
@@ -96,4 +97,16 @@ pub fn pci_get_dev(vendor_id: u16, device_id: u16) -> Option<PCIDevice> {
         }
     }
     None
+}
+
+pub fn pci_bar_base(bus: u8, slot: u8, func: u8, n: u8) -> Option<u64> {
+    if n > 5 { return None };
+    let raw = pci_config_read_32(bus, slot, func, 0x10 + n * 4);
+    if raw & 1 != 0 { return None };
+    let mut addr = u64::from(raw & !0xF);
+    if (raw >> 1) & 0b11 == 0b10 {
+        if n == 5 { return None };
+        addr |= u64::from(pci_config_read_32(bus, slot, func, 0x10 + (n + 1) * 4)) << 32;
+    }
+    Some(addr)
 }

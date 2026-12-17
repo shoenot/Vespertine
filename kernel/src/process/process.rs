@@ -1,4 +1,4 @@
-use crate::object::HandleAuthority;
+use crate::object::{HandleAuthority, resolve_waitable};
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{Arc, Weak};
@@ -142,7 +142,11 @@ impl Drop for WaitManyFuture<'_> {
 
 impl<'a> WaitManyFuture<'a> {
     pub(super) unsafe fn new(
-        owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
+        owner: &ProcessControlBlock, 
+        ctx: InvokeContext<'a>, 
+        items_ptr: usize, 
+        count: usize, 
+        timeout: Option<AsyncSleep>,
     ) -> Result<Self, InvocationError> {
         if count > 64 || (count == 0 && timeout.is_none()) {
             return Err(InvocationError::InvalidArgument);
@@ -161,28 +165,7 @@ impl<'a> WaitManyFuture<'a> {
             for item in bytes.chunks_exact(WAIT_ITEM_LEN) {
                 let handle = HandleID(usize::from_le_bytes(item[..8].try_into().unwrap()));
                 let signal = Signal(u32::from_le_bytes(item[8..12].try_into().unwrap()));
-                if signal.bits() & !Signal::all().bits() != 0 {
-                    return Err(InvocationError::InvalidArgument);
-                }
-                let mut required = AccessRights(0);
-                if signal.contains(Signal::WRITABLE) {
-                    required = required.insert(AccessRights::WRITE)
-                };
-                if signal.contains(Signal::READABLE) ||
-                    signal.contains(Signal::TERMINATED) ||
-                    (signal & crate::object::event::USER_SIGNALS).bits() != 0 ||
-                    signal.bits() == 0
-                {
-                    required = required.insert(AccessRights::READ);
-                }
-                let entry = table.resolve_entry(handle, required)?;
-                if signal.contains(Signal::PEER_CLOSED) &&
-                    !entry.authority.rights.contains(AccessRights::READ) &&
-                    !entry.authority.rights.contains(AccessRights::WRITE)
-                {
-                    return Err(InvocationError::AccessDenied);
-                }
-                objects.push((signal, Arc::clone(&entry.object)));
+                objects.push((signal, resolve_waitable(&table, handle, signal)?));
             }
         }
 

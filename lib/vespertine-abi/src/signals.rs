@@ -22,3 +22,20 @@ pub struct WaitItem {
     pub signal: Signal,
     pub pending: Signal,
 }
+
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum PortEventKind {
+    Signaled = 0,
+    Retired = 1,        // source was destroyed, subscription wont fire again
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct PortEvent {
+    pub cookie: u64,
+    pub observed: Signal,
+    pub kind: PortEventKind,
+}
+
+const _: () = assert!(size_of::<PortEvent>() == 16);

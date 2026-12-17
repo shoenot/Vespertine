@@ -9,7 +9,6 @@ use core::sync::atomic::{
 use hal::boot::{BootMemoryKind, BootMemoryRegion, for_each_memory_region};
 use hal::mmu::PageSize;
 
-use crate::memory::init_pmm::*;
 pub use crate::memory::{
     DIRECT_MAP_OFFSET,
     PAGE_SIZE_4K,

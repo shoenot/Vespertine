@@ -37,16 +37,11 @@ use memory::{
 pub use vespertine_common::define_bitflags;
 
 use crate::cpu::{
-    KernelCoreData,
-    current_core_mut,
-    hal_boot_alloc,
-    init_bootstrap_core,
-    init_smp,
+    KernelCoreData, NUM_CORES, current_core_mut, hal_boot_alloc, init_bootstrap_core, init_smp
 };
 use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci::enumerate_pci_devices;
 use crate::drivers::virtio::blk::init_block_device;
-use crate::drivers::virtio::mmio::init_virtio;
 use crate::init::BLOCK_DEVICE;
 use crate::memory::{
     GLOBAL_PMM,
@@ -99,17 +94,15 @@ pub extern "C" fn kmain() -> ! {
     BSP_CR3.store(cr3, Ordering::Release);
 
     init_smp();
+    interrupts::alloc::init(*NUM_CORES);
+
     #[cfg(feature = "diagnostics")]
     tests::run_bsp_shootdown();
 
     enumerate_pci_devices();
 
-    init_virtio();
-
     let blk = init_block_device().expect("No usable VirtIO block device");
     let blk_arc = Arc::new(blk);
-
-    let _ = blk_arc.setup_interrupts();
 
     {
         let kernel_root_phys = PAGER.lock().root_phys().0;

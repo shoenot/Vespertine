@@ -36,7 +36,8 @@ impl AsyncWaiter {
 
     pub fn deactivate(&self) {
         self.active.store(false, Ordering::Release);
-        self.waker.lock().take();
+        let old = self.waker.lock().take();
+        drop(old);
     }
 
     pub fn wake(&self) {
@@ -161,5 +162,11 @@ impl WaiterList {
 pub fn wake_all(wakers: Vec<Waker>) {
     for waker in wakers {
         waker.wake();
+    }
+}
+
+impl Drop for WaiterList {
+    fn drop(&mut self) {
+        wake_all(self.take_wakers());
     }
 }

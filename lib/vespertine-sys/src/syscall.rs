@@ -1,7 +1,7 @@
 use core::arch::asm;
 
 use vespertine_abi::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, FileStat, GrantRequest, HandleID, ImageRequest, Invocation, LocalOp, MemPoolOp, NotificationOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, TransferFlags, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, FileStat, GrantRequest, HandleID, ImageRequest, Invocation, LocalOp, MemPoolOp, NotificationOp, PortEvent, PortOp, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, TransferFlags, UserID, VmoOp, VolumeOp, WaitItem, WaitOp
 };
 
 use crate::SyscallResult;
@@ -191,6 +191,11 @@ pub fn sys_wait_many_until(handle: HandleID, items: &mut [WaitItem], count: usiz
 
 pub fn sys_socket_try_read(handle: HandleID, buffer_ptr: *const u8, len: usize) -> SyscallResult<usize> {
     let op = SocketOp::TryRead { buffer_ptr: buffer_ptr as *mut u8 as usize, len };
+    sys_invoke(handle, &Invocation::Socket(op))
+}
+
+pub fn sys_socket_try_write(handle: HandleID, buffer_ptr: *const u8, len: usize) -> SyscallResult<usize> {
+    let op = SocketOp::TryWrite { buffer_ptr: buffer_ptr as usize, len };
     sys_invoke(handle, &Invocation::Socket(op))
 }
 
@@ -490,4 +495,27 @@ pub fn sys_export_subtree(
 ) -> SyscallResult<HandleID> {
     let op = VolumeOp::ExportSubtree { namespace, path_ptr: path_ptr as usize, path_len, ceiling };
     sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))
+}
+
+//----------------------------------------------------------//
+//----------------------- PORT HELPERS ---------------------//
+//----------------------------------------------------------//
+
+pub fn sys_create_port(pool: HandleID, capacity: usize) -> SyscallResult<HandleID> {
+    sys_invoke(pool, &Invocation::MemPool(MemPoolOp::CreatePort { capacity })).map(HandleID)
+}
+
+/// returns the subscription handle, closing it ends the subscription
+pub fn sys_port_subscribe(port: HandleID, source: HandleID, signals: Signal, cookie: u64) -> SyscallResult<HandleID> {
+    sys_invoke(port, &Invocation::Port(PortOp::Subscribe { source, cookie, signals })).map(HandleID)
+}
+
+pub fn sys_port_wait(port: HandleID, events: &mut [PortEvent]) -> SyscallResult<usize> {
+    let op = PortOp::Wait { events_ptr: events.as_mut_ptr() as usize, max: events.len() };
+    sys_invoke(port, &Invocation::Port(op))
+}
+
+pub fn sys_port_wait_until(port: HandleID, events: &mut [PortEvent], deadline_ns: usize) -> SyscallResult<usize> {
+    let op = PortOp::WaitUntil { events_ptr: events.as_mut_ptr() as usize, max: events.len(), deadline_ns };
+    sys_invoke(port, &Invocation::Port(op))
 }

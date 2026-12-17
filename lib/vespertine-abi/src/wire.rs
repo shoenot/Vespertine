@@ -1,5 +1,5 @@
 use crate::{
-    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, TransferFlags, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
+    AccessRights, CapabilityID, DirectoryOp, FileOp, HandleID, IMAGE_REQUEST_LEN, ImageRequest, InfoOp, Invocation, IoQueueOp, LocalOp, MemManOp, MemPoolOp, NotificationOp, ObjectType, PortOp, PortalOp, ProcManOp, ProcOp, ProcSignalSet, SPAWN_REQUEST_LEN, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, TaskGroupOp, ThreadOp, TransferFlags, UserID, VmoOp, VolumeInventoryOp, VolumeOp, WaitOp
 };
 
 pub const INVOCATION_WIRE_LEN: usize = 64;
@@ -65,6 +65,7 @@ pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation
         16 => Invocation::Volume(decode_volume(op)?),
         17 => Invocation::TaskGroup(decode_task_group(op)?),
         18 => Invocation::VolumeInventory(decode_volume_inventory(op)?),
+        19 => Invocation::Port(decode_port(op)?),
         _ => return Err(BAD),
     })
 }
@@ -97,6 +98,7 @@ fn decode_socket(op: &[u8]) -> Result<SocketOp, SysError> {
             payload_ptr: word(body, 24)?,
             payload_len: word(body, 32)?,
         },
+        2 => SocketOp::TryWrite { buffer_ptr: word(body, 0)?, len: word(body, 8)? },
         _ => return Err(BAD),
     })
 }
@@ -288,6 +290,7 @@ fn decode_mempool(op: &[u8]) -> Result<MemPoolOp, SysError> {
         1 => MemPoolOp::CreateSubPool { limit: word(b, 0)? },
         2 => MemPoolOp::RequestExpansion { additional_bytes: word(b, 0)? },
         3 => MemPoolOp::CreateIoQueue { entries: word(b, 0)? },
+        4 => MemPoolOp::CreatePort { capacity: word(b, 0)? },
         _ => return Err(BAD),
     })
 }
@@ -427,5 +430,19 @@ pub fn decode_spawn_request(b: &[u8]) -> Result<SpawnRequest, SysError> {
         pool: handle(b, at!(pool))?,
         task_group: handle(b, at!(task_group))?,
         image: decode_image_request(&b[at!(image)..])?,
+    })
+}
+
+fn decode_port(op: &[u8]) -> Result<PortOp, SysError> {
+    let b = op.get(8..).ok_or(BAD)?;
+    Ok(match u32_at(op, 0)? {
+        0 => PortOp::Subscribe {
+            source: handle(b, 0)?,
+            cookie: u64::from_le_bytes(read(b, 8)?),
+            signals: decode_signal(b, 16)?,
+        },
+        1 => PortOp::Wait { events_ptr: word(b, 0)?, max: word(b, 8)? },
+        2 => PortOp::WaitUntil { events_ptr: word(b, 0)?, max: word(b, 8)?, deadline_ns: word(b, 16)? },
+        _ => return Err(BAD),
     })
 }

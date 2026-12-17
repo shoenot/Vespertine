@@ -1,4 +1,4 @@
-use alloc::vec::Vec;
+use alloc::boxed::Box;
 use core::sync::atomic::Ordering;
 
 use hal::cpu::halt_loop;
@@ -16,7 +16,7 @@ use vespertine_abi::{
     PROC_FAULT_PAGE,
 };
 
-use crate::cpu::current_core_mut;
+use crate::cpu::{current_core_id, current_core_mut};
 use crate::drivers::keyboard;
 use crate::interrupts::extable::{
     fixup_exception,
@@ -36,17 +36,20 @@ use crate::sched::dispatch::{
 use crate::sched::scheduler::ScheduleReason;
 use crate::sync::IrqTicketLock;
 use crate::time::get_time;
+use crate::sync::KernelOnceCell;
 
-pub static IRQ_HANDLERS: IrqTicketLock<Vec<Option<(extern "C" fn(arg: usize), usize)>>> = IrqTicketLock::new(Vec::new());
+type Slot = Option<(extern "C" fn(usize), usize)>;
 
-pub extern "C" fn register_irq_entry(vector: u8, handler: extern "C" fn(arg: usize), arg: usize) {
-    let mut table = IRQ_HANDLERS.lock();
+pub(super) static HANDLERS: KernelOnceCell<Box<[IrqTicketLock<[Slot; 256]>]>> = KernelOnceCell::new();
 
-    if vector as usize >= table.len() {
-        table.resize(vector as usize + 1, None);
+pub fn register(core: u32, vector: u8, handler: extern "C" fn(usize), arg: usize) {
+    HANDLERS.get().expect("interrupt tables not initialized")[core as usize].lock()[vector as usize] = Some((handler, arg))
+}
+
+pub fn unregister(core: u32, vector: u8) {
+    if let Some(tables) = HANDLERS.get() {
+        tables[core as usize].lock()[vector as usize] = None;
     }
-
-    table[vector as usize] = Some((handler, arg));
 }
 
 pub extern "C" fn dispatch(frame: &mut TrapFrame) {
@@ -70,18 +73,14 @@ fn dispatch_dynamic_irq(frame: &mut TrapFrame) {
         klogln!("UNHANDLED EXCEPTION: {}", frame.vector());
         return;
     }
-
-    let handlers = IRQ_HANDLERS.lock();
-    let idx = frame.vector() as usize;
-
-    if idx < handlers.len() {
-        if let Some((handler, arg)) = handlers[idx] {
-            handler(arg);
-        } else {
-            klogln!("UNHANDLED INTERRUPT: {}", frame.vector());
-        }
-    } else {
-        klogln!("UNHANDLED INTERRUPT: {}", frame.vector());
+    let Some(tables) = HANDLERS.get() else {
+        klogln!("INTERRUPT {} BEFORE TABLE INIT", frame.vector());
+        return;
+    };
+    let table = tables[current_core_id()].lock();
+    match table[frame.vector() as usize] {
+        Some((handler, arg)) => handler(arg),
+        None => klogln!("UNHANDLED INTERRUPT: {} on core {}", frame.vector(), current_core_id()),
     }
 }
 

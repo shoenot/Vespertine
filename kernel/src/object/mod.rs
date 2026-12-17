@@ -16,5 +16,6 @@ pub mod system;
 pub mod vfs;
 pub mod vmo;
 pub mod volume;
+pub mod port;
 
 pub use obj::*;
