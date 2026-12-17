@@ -67,6 +67,7 @@ pub const KERNEL_ARCHITECTURE: &str = "x86_64";
 
 #[unsafe(no_mangle)]
 pub extern "C" fn kmain() -> ! {
+    hal::boot::capture();
     LOGGER.lock().init();
 
     let boot_mode = if cfg!(feature = "diagnostics") { "diagnostic boot" } else { "normal boot" };

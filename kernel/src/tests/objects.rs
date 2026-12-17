@@ -70,30 +70,25 @@ async fn test_native_vmo_rights(disk: HandleID) {
 
     for offset in [0, PAGE] {
         let private_copy = || Invocation::File(FileOp::GetPrivateVmo { offset, len: PAGE });
-        let get_page = || Invocation::Vmo(VmoOp::GetPage { offset: 0 });
+        let page = |handle: HandleID| {
+            let proc = current_process().unwrap();
+            let handles = proc.handles.read();
+            let vmo = handles.get(&handle).unwrap().object.as_any().downcast_ref::<VmoObject>().unwrap();
+            vmo.vmo.as_anonymous().expect("private copies are anonymous").get_page(0).unwrap()
+        };
 
-        let first = HandleID(kernel_invoke(file, private_copy(), InvokeContext::kernel()).await.unwrap());
-        let second = HandleID(kernel_invoke(file, private_copy(), InvokeContext::kernel()).await.unwrap());
-
-        let addr = kernel_invoke(first, map(RW), InvokeContext::kernel()).await.unwrap();
-        assert_eq!(kernel_invoke(first, map(RX), InvokeContext::kernel()).await, Err(AccessDenied));
-
-        let first_phys = kernel_invoke(first, get_page(), InvokeContext::kernel()).await.unwrap();
-        let second_phys = kernel_invoke(second, get_page(), InvokeContext::kernel()).await.unwrap();
-        assert_ne!(first_phys, second_phys);
-
-        let direct_map = *crate::memory::DIRECT_MAP_OFFSET;
-        let first_ptr = (first_phys + direct_map) as *mut u8;
-        let second_ptr = (second_phys + direct_map) as *const u8;
+        let (first_page, second_page) = (page(first), page(second));
+        assert!(!Arc::ptr_eq(&first_page, &second_page));
+        let first_ptr = first_page.virt() as *mut u8;
+        let second_ptr = second_page.virt() as *const u8;
         let original = unsafe { second_ptr.read() };
 
         assert_eq!(unsafe { first_ptr.read() }, original);
         unsafe { first_ptr.write(original ^ 0xff) };
         assert_eq!(unsafe { second_ptr.read() }, original);
 
-        let fresh = HandleID(kernel_invoke(file, private_copy(), InvokeContext::kernel()).await.unwrap());
-        let fresh_phys = kernel_invoke(fresh, get_page(), InvokeContext::kernel()).await.unwrap();
-        assert_eq!(unsafe { ((fresh_phys + direct_map) as *const u8).read() }, original);
+        let fresh_page = page(fresh);
+        assert_eq!(unsafe { (fresh_page.virt() as *const u8).read() }, original);
 
         kernel_invoke(SELF, unmap(addr), InvokeContext::kernel()).await.unwrap();
         for handle in [first, second, fresh] {

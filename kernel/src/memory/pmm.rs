@@ -6,6 +6,7 @@ use core::sync::atomic::{
     Ordering,
 };
 
+use hal::boot::{BootMemoryKind, BootMemoryRegion, for_each_memory_region};
 use hal::mmu::PageSize;
 
 use crate::memory::init_pmm::*;
@@ -26,6 +27,9 @@ pub const PF_CACHED: u16 = 1 << 6;
 
 static PFNDB_PTR: AtomicPtr<PageFrame> = AtomicPtr::new(core::ptr::null_mut());
 static PFNDB_LEN: AtomicUsize = AtomicUsize::new(0);
+
+static BUDDY_FREE: AtomicUsize = AtomicUsize::new(0);
+pub fn buddy_free_load() -> usize { BUDDY_FREE.load(Ordering::Relaxed) }
 
 #[repr(C)]
 struct FreeBlock {
@@ -52,64 +56,45 @@ impl Allocator {
     }
 
     pub fn init(&mut self) {
-        let mut init_allocator = BitmapPMM::init();
-        let max_addr = init_allocator.max_addr;
-        let total_pages = max_addr / PAGE_SIZE_4K;
-        let pfndb_size_bytes = total_pages * size_of::<PageFrame>();
+        let mut top: usize = 0;
+        let mut largest: Option<(usize, usize)> = None;
+        for_each_memory_region(|r| {
+            if matches!(r.kind, BootMemoryKind::Usable | BootMemoryKind::BootloaderReclaimable | BootMemoryKind::ExecutableAndModules) {
+                top = top.max((r.base + r.length) as usize);
+            }
+            if r.kind == BootMemoryKind::Usable {
+                if let Some((s, e)) = page_span(&r) {
+                    if largest.is_none_or(|(ls, le)| e - s > le - ls) {
+                        largest = Some((s, e));
+                    }
+                }
+            }
+        });
 
-        let meta_frame_idx = init_allocator.alloc(pfndb_size_bytes).unwrap();
-        let meta_phys = meta_frame_idx * PAGE_SIZE_4K;
-        let meta_virt = meta_phys + *DIRECT_MAP_OFFSET;
+        let total_pages = top.div_ceil(PAGE_SIZE_4K);
+        let pfndb_bytes = (total_pages * size_of::<PageFrame>()).next_multiple_of(PAGE_SIZE_4K);
+        let (ls, le) = largest.expect("no usable memory");
+        assert!(le - ls >= pfndb_bytes, "no region fits the page frame db");
+        let pfndb_phys = le - pfndb_bytes;
 
-        let pfndb_slice = unsafe { from_raw_parts_mut(meta_virt as *mut PageFrame, total_pages) };
-
-        for frame in pfndb_slice.iter_mut() {
+        let pfndb = unsafe { from_raw_parts_mut((pfndb_phys + *DIRECT_MAP_OFFSET) as *mut PageFrame, total_pages) };
+        self.pfndb_phys_addr = pfndb_phys;
+        for frame in pfndb.iter_mut() {
             frame.flags = AtomicU16::new(PF_KERNEL);
             frame.buddy_order = AtomicU16::new(0);
         }
 
-        let shared: &'static [PageFrame] = pfndb_slice;
+        let shared: &'static [PageFrame] = pfndb;
         self.pfndb = shared;
         PFNDB_LEN.store(shared.len(), Ordering::Relaxed);
         PFNDB_PTR.store(shared.as_ptr() as *mut PageFrame, Ordering::Release);
         self.freelist = [0; ORDER_MAX + 1];
-        self.pfndb_phys_addr = meta_phys;
 
-        let mut cursor = 0;
-        while cursor < init_allocator.total_frames {
-            while cursor < init_allocator.total_frames && !init_allocator.is_free(cursor) {
-                cursor += 1; // skip used frames
-            }
-            if cursor >= init_allocator.total_frames {
-                break;
-            }
-            let mut start_frame = cursor;
-            while cursor < init_allocator.total_frames && init_allocator.is_free(cursor) {
-                cursor += 1;
-            }
-            let end_frame = cursor;
-
-            loop {
-                let mut max_order = start_frame.trailing_zeros() as usize; // max order allowed based on alignment constraints
-                max_order = if max_order > ORDER_MAX { ORDER_MAX } else { max_order };
-
-                let mut order = max_order;
-                loop {
-                    let frames_needed = 1 << order;
-                    if frames_needed > (end_frame - start_frame) {
-                        order -= 1;
-                        continue;
-                    } else {
-                        self.free_order(start_frame * PAGE_SIZE_4K, order);
-                        start_frame += 1 << order;
-                        break;
-                    }
-                }
-                if start_frame >= end_frame {
-                    break;
-                }
-            }
-        }
+        for_each_memory_region(|r| {
+            if r.kind != BootMemoryKind::Usable { return }
+            let Some((s, e)) = page_span(&r) else { return };
+            self.free_range(s, if e == le { pfndb_phys } else { e });
+        });
         self.managed_frames = self.buddy_free_frames;
     }
 
@@ -164,6 +149,7 @@ impl Allocator {
 
         self.buddy_free_frames -= 1 << target_order;
 
+        BUDDY_FREE.store(self.buddy_free_frames, Ordering::Relaxed);
         Some(block_addr)
     }
 
@@ -248,6 +234,17 @@ impl Allocator {
         }
         self.freelist[order] = block_addr;
         self.buddy_free_frames += freed_frames;
+        BUDDY_FREE.store(self.buddy_free_frames, Ordering::Relaxed);
+    }
+
+    pub fn free_range(&mut self, start: usize, end: usize) {
+        let (mut pfn, end) = (start / PAGE_SIZE_4K, end / PAGE_SIZE_4K);
+        while pfn < end {
+            let mut order = (pfn.trailing_zeros() as usize).min(ORDER_MAX);
+            while (1 << order) > end - pfn { order -= 1 };
+            self.free_order(pfn * PAGE_SIZE_4K, order);
+            pfn += 1 << order;
+        }
     }
 
     fn merge_block(&mut self, block_addr: usize, buddy_addr: usize, order: usize) -> usize {
@@ -283,4 +280,13 @@ pub fn frame_meta(addr: usize) -> &'static PageFrame {
     let len = PFNDB_LEN.load(Ordering::Relaxed);
     assert!(!base.is_null() && pfn < len, "frame_meta: bad address {:#X}", addr);
     unsafe { &*base.add(pfn) }
+}
+
+const LOW_MEMORY_END: usize = 0x10_0000;
+
+/// the whole pages of a region ignoring the first mb
+pub fn page_span(region: &BootMemoryRegion) -> Option<(usize, usize)> {
+    let start = (region.base as usize).max(LOW_MEMORY_END).next_multiple_of(PAGE_SIZE_4K);
+    let end = (region.base + region.length) as usize & !(PAGE_SIZE_4K - 1);
+    (start < end).then_some((start, end))
 }

@@ -266,20 +266,6 @@ impl FileVmo {
 }
 
 impl PagedBackingStore for FileVmo {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        block_on(Box::pin(async {
-            let _guard = self.io_lock.lock().await;
-            let node = self.node.upgrade().ok_or(())?;
-            let size = node.size();
-            if offset >= size {
-                return Err(());
-            };
-
-            let page_offset = offset - offset % PAGE_SIZE_4K;
-            Ok(self.get_frame_locked(page_offset, size).await.map_err(|_| ())?.phys())
-        }))
-    }
-
     fn page_for_mapping(&self, _offset: usize) -> Result<MappingPage, ()> { Err(()) }
 }
 

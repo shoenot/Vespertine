@@ -242,10 +242,9 @@ fn decode_file(op: &[u8]) -> Result<FileOp, SysError> {
 fn decode_vmo(op: &[u8]) -> Result<VmoOp, SysError> {
     let b = op.get(8..).ok_or(BAD)?;
     Ok(match u32_at(op, 0)? {
-        0 => VmoOp::GetPage { offset: word(b, 0)? },
-        1 => VmoOp::Resize { new_size: word(b, 0)? },
-        2 => VmoOp::Clone { offset: word(b, 0)?, len: word(b, 8)? },
-        3 => VmoOp::MapIntoProc { vaddr: word(b, 0)?, len: word(b, 8)?, vm_flags: word(b, 16)? },
+        0 => VmoOp::Resize { new_size: word(b, 0)? },
+        1 => VmoOp::Clone { offset: word(b, 0)?, len: word(b, 8)? },
+        2 => VmoOp::MapIntoProc { vaddr: word(b, 0)?, len: word(b, 8)?, vm_flags: word(b, 16)? },
         _ => return Err(BAD),
     })
 }

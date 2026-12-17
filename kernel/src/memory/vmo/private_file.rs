@@ -64,8 +64,6 @@ impl PrivateFileVmo {
 }
 
 impl PagedBackingStore for PrivateFileVmo {
-    fn request_page(&self, _offset: usize) -> Result<usize, ()> { Err(()) }
-
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
         match self.page_for_fault(offset, false)? {
             PageLookup::Ready(page) => Ok(page),

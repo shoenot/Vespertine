@@ -39,8 +39,6 @@ pub enum PageLookup {
 }
 
 pub trait PagedBackingStore: Send + Sync + Debug {
-    fn request_page(&self, offset: usize) -> Result<usize, ()>;
-
     fn clone_range(&self, _offset: usize, _len: usize, _pool: &Arc<PoolState>) -> Result<Arc<dyn PagedBackingStore>, InvocationError> {
         Err(InvocationError::UnsupportedOperation)
     }

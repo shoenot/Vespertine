@@ -1,4 +1,4 @@
-mod acpi;
+pub(super) mod acpi;
 
 extern crate alloc;
 use alloc::vec::Vec;

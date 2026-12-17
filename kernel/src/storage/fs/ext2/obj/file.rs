@@ -660,8 +660,6 @@ impl Drop for Ext2File {
 }
 
 impl PagedBackingStore for Ext2File {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> { self.file_vmo.request_page(offset) }
-
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> { self.file_vmo.page_for_mapping(offset) }
 }
 

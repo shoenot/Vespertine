@@ -61,13 +61,6 @@ impl DeviceVmo {
 }
 
 impl PagedBackingStore for DeviceVmo {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> {
-        if offset >= self.len {
-            return Err(());
-        };
-        Ok(self.base.0 + (offset - offset % PAGE_SIZE_4K))
-    }
-
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {
         if offset % PAGE_SIZE_4K != 0 || offset >= self.mapped_len {
             return Err(());

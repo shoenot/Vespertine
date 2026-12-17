@@ -15,12 +15,14 @@ use crate::cpu::{
     current_core_mut,
     hal_boot_alloc,
 };
+use crate::sched::reap::BOOT_THREADS;
 use crate::terminate_thread;
 use crate::time::callout::init_timer_daemon;
 
 pub static BSP_CR3: AtomicU64 = AtomicU64::new(0);
 
 pub extern "C" fn ap_entry(cpu_local: CpuLocalPtr) -> ! {
+    BOOT_THREADS.fetch_add(1, Ordering::AcqRel);
     load_cr3(BSP_CR3.load(Ordering::Acquire));
     hal::interrupts::load_local();
     hal::cpu::activate_core(cpu_local);

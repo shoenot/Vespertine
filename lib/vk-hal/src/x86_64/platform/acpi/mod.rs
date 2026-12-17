@@ -9,11 +9,10 @@ extern crate alloc;
 use crate::x86_64::platform::{
     InterruptOverride,
     IoApicInfo,
-    PlatformInfo,
+    PlatformInfo, acpi::rsdp::Rsdp,
 };
 
-pub fn load_platform_info(rsdp_addr: usize, direct_map_offset: usize) -> PlatformInfo {
-    let rsdp = rsdp::Rsdp::get(rsdp_addr);
+pub fn load_platform_info(rsdp: Rsdp, direct_map_offset: usize) -> PlatformInfo {
     let sdt = sdt::SDTArray::get(rsdp.get_table(direct_map_offset), direct_map_offset);
     let madt = madt::parse_madt(&sdt);
 

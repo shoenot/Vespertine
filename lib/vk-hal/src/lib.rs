@@ -79,6 +79,7 @@ pub mod boot {
         framebuffer,
         initrd,
         volume_boot_record,
+        capture,
     };
 }
 

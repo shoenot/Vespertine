@@ -2,13 +2,16 @@ use alloc::alloc::dealloc;
 use alloc::sync::Arc;
 use core::alloc::Layout;
 use core::ptr::drop_in_place;
-use core::sync::atomic::Ordering;
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use hal::context::deallocate_extended_context;
 
+use crate::memory::reclaim_boot_memory;
 use crate::sched::Thread;
 use crate::sched::scheduler::GRAVEYARD;
 use crate::time::sleep;
+
+pub static BOOT_THREADS: AtomicUsize = AtomicUsize::new(1); // kmain 
 
 pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
     loop {
@@ -76,6 +79,9 @@ fn reap_thread(thread: *mut Thread) {
         if (*thread).stack_base == 0 {
             drop_in_place(thread);
             proc.finish_thread_reap();
+            if BOOT_THREADS.fetch_sub(1, Ordering::AcqRel) == 1 {
+                reclaim_boot_memory();
+            }
             return;
         }
 

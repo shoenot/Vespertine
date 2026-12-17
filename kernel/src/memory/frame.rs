@@ -8,7 +8,8 @@ use hal::mmu::{
     PageSize,
 };
 
-use crate::memory::GLOBAL_PMM;
+use crate::memory::pmm::buddy_free_load;
+use crate::memory::{ALLOCATOR, GLOBAL_PMM};
 use crate::memory::vmo::reclaim_page_cache;
 
 /// free frames kept in reserve. below this, frame allocations give back page cache first
@@ -36,21 +37,13 @@ pub struct Frame4K {
 
 impl Frame4K {
     pub fn allocate() -> Option<Self> {
-        let (phys, free) = {
-            let mut pmm = GLOBAL_PMM.lock();
-            (pmm.alloc(PageSize::Size4K), pmm.buddy_free_frames)
-        };
-        if let Some(phys) = phys {
-            if free < LOW_WATERMARK {
-                reclaim(false);
-            }
+        if let Some(phys) = ALLOCATOR.alloc(PageSize::Size4K) {
+            if buddy_free_load() < LOW_WATERMARK { reclaim(false) };
             return Some(Self { phys });
         }
-
         // out of frames: give back page cache and try once more
         reclaim(true);
-        let phys = GLOBAL_PMM.lock().alloc(PageSize::Size4K)?;
-        Some(Self { phys })
+        ALLOCATOR.alloc(PageSize::Size4K).map(|phys| Self { phys })
     }
 
     pub fn allocate_zeroed() -> Option<Self> {
@@ -69,8 +62,7 @@ impl Frame4K {
 
 impl Drop for Frame4K {
     fn drop(&mut self) {
-        GLOBAL_PMM.lock().free(self.phys, PageSize::Size4K);
-        // only write when set, so frees don't all contend on this line
+        ALLOCATOR.free(self.phys, PageSize::Size4K);
         if RECLAIM_EXHAUSTED.load(Ordering::Relaxed) {
             RECLAIM_EXHAUSTED.store(false, Ordering::Relaxed);
         }

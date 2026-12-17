@@ -341,4 +341,34 @@ impl Pager {
 
         None
     }
+
+    pub fn adopt_kernel_half(&mut self, boot_pml4: PhysAddr, alloc: &mut impl FrameAllocator) -> Result<(), PagerError> {
+        let src = unsafe { PageTable::from_phys(boot_pml4) };
+        let dst = unsafe { PageTable::from_phys(self.pml4_phys) };
+        for i in 256..512 {
+            let entry = src.entries[i];
+            dst.entries[i] = entry;
+            if entry.is_present() && !entry.is_huge() {
+                let copy = copy_table(entry.get_frame(), 1, alloc)?;
+                dst.entries[i].set(copy, entry.flags());
+            }
+        }
+        Ok(())
+    }
+}
+
+// level 1 = PDPT, level 2 = PD, level 3 = PT
+fn copy_table(table: PhysAddr, level: usize, alloc: &mut impl FrameAllocator) -> Result<PhysAddr, PagerError> {
+    let frame = PhysAddr(alloc.allocate_frame().ok_or(PagerError::OutOfMemory)?);
+    let src = unsafe { PageTable::from_phys(table) };
+    let dst = unsafe { PageTable::from_phys(frame) };
+    for j in 0..512 {
+        let entry = src.entries[j];
+        dst.entries[j] = entry;
+        if level < 3 && entry.is_present() && !entry.is_huge() {
+            let child = copy_table(entry.get_frame(), level + 1, alloc)?;
+            dst.entries[j].set(child, entry.flags());
+        }
+    }
+    Ok(frame)
 }

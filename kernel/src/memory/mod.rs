@@ -18,7 +18,7 @@ use core::sync::atomic::{
 
 pub use bootalloc::*;
 pub use frame::Frame4K;
-use hal::boot::direct_map_offset;
+use hal::boot::{BootMemoryKind, direct_map_offset, for_each_memory_region};
 use hal::interrupts::{
     disable_interrupts,
     enable_interrupts,
@@ -198,7 +198,9 @@ impl PCAllocator {
             PageSize::Size4K => {
                 let int_state = interrupts_enabled();
                 disable_interrupts();
-                current_core_mut().magazine.free(addr);
+                let core = current_core_mut();
+                core.magazine.free(addr);
+                MAGAZINE_CACHED[core.logical_id].0.store(core.magazine.len(), Ordering::Relaxed);
                 if int_state {
                     enable_interrupts();
                 }
@@ -216,6 +218,12 @@ impl FrameAllocator for PCAllocator {
     fn allocate_frame(&mut self) -> Option<usize> { self.alloc(PageSize::Size4K) }
 
     fn deallocate_frame(&mut self, phys_addr: usize) { self.free(phys_addr, PageSize::Size4K) }
+}
+
+struct BuddyFrames<'a>(&'a mut Allocator);
+impl FrameAllocator for BuddyFrames<'_> {
+    fn allocate_frame(&mut self) -> Option<usize> { self.0.alloc(PageSize::Size4K) }
+    fn deallocate_frame(&mut self, phys_addr: usize) { self.0.free(phys_addr, PageSize::Size4K); }
 }
 
 pub fn init() {
@@ -236,7 +244,8 @@ pub fn init() {
         }
         let mut kernel_pager = Pager::new(PhysAddr(new_root));
 
-        kernel_pager.sync_kernel_mappings(PhysAddr(boot_cr3 as usize));
+        kernel_pager.adopt_kernel_half(PhysAddr(boot_cr3 as usize), &mut BuddyFrames(&mut GLOBAL_PMM.lock()))
+            .expect("cannot copy boot page tables");
 
         load_cr3(new_root as u64);
 
@@ -306,4 +315,20 @@ pub fn mem_stats() -> MemStats {
     };
     let cached_frames: usize = MAGAZINE_CACHED.iter().map(|c| c.0.load(Ordering::Relaxed)).sum();
     MemStats { total_frames, free_frames: buddy_free + cached_frames, cached_frames }
+}
+
+pub fn reclaim_boot_memory() {
+    let freed = {
+        let mut pmm = GLOBAL_PMM.lock();
+        let before = pmm.buddy_free_frames;
+        for_each_memory_region(|r| {
+            if r.kind == BootMemoryKind::BootloaderReclaimable {
+                if let Some((s, e)) = page_span(&r) { pmm.free_range(s, e) };
+            }
+        });
+        let freed = pmm.buddy_free_frames - before;
+        pmm.managed_frames += freed;
+        freed
+    };
+    klogln!(Info, "Memory", "Reclaimed {} KiB of bootloader memory", freed * 4);
 }

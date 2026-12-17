@@ -1,6 +1,7 @@
-use crate::cpu::CpuLocalPtr;
+use crate::{cpu::CpuLocalPtr, x86_64::platform::acpi::rsdp::Rsdp};
 
 mod limine;
+pub use limine::capture;
 
 #[derive(Clone, Copy, Debug)]
 pub struct BootFramebuffer {
@@ -38,7 +39,7 @@ pub fn initrd() -> Option<&'static [u8]> { limine::initrd() }
 
 pub fn for_each_memory_region(f: impl FnMut(BootMemoryRegion)) { limine::for_each_memory_region(f); }
 
-pub(crate) fn acpi_rsdp_addr() -> usize { limine::acpi_rsdp_addr() }
+pub(crate) fn acpi_rsdp_addr() -> Rsdp { limine::acpi_rsdp_addr() }
 
 pub(crate) type ApplicationProcessorEntry = extern "C" fn(CpuLocalPtr) -> !;
 
@@ -53,6 +54,4 @@ pub(crate) fn start_ap(processor: ApplicationProcessor, entry: ApplicationProces
     limine::start_ap(processor, entry, cpu_local);
 }
 
-pub fn volume_boot_record() -> Option<&'static [u8]> {
-    limine::volume_boot_record()
-}
+pub fn volume_boot_record() -> Option<&'static [u8]> { limine::volume_boot_record() }

@@ -49,7 +49,6 @@ impl KernelObject for VmoObject {
         let calling_rights = authority.rights;
         if let Invocation::Vmo(vmo_op) = invocation {
             match vmo_op {
-                VmoOp::GetPage { offset } => self.vmo.request_page(offset).map_err(|_| InvocationError::InvalidArgument),
                 VmoOp::Resize { new_size: _ } => Err(InvocationError::UnsupportedOperation),
                 VmoOp::Clone { offset, len } => {
                     calling_rights.err_if_no(AccessRights::READ)?;

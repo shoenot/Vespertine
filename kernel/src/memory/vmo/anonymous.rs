@@ -1,4 +1,5 @@
 use alloc::collections::BTreeMap;
+use alloc::collections::btree_map::Entry;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -48,13 +49,12 @@ impl AnonymousVmo {
             return Err(());
         }
 
-        let page_index = offset / PAGE_SIZE_4K;
-        let mut pages = self.pages.lock();
-
-        if let Some(frame) = pages.get(&page_index) {
+        let index = offset / PAGE_SIZE_4K;
+        if let Some(frame) = self.pages.lock().get(&index) {
             return Ok(Arc::clone(frame));
         }
-
+        
+        // charge, allocate and zero without the lock held
         if let Some(pool) = &self.touch_pool {
             pool.try_allocate(PAGE_SIZE_4K).map_err(|_| ())?;
         }
@@ -65,16 +65,29 @@ impl AnonymousVmo {
             return Err(());
         };
         let frame = Arc::new(frame);
-        pages.insert(page_index, Arc::clone(&frame));
-        Ok(frame)
+
+        let mut pages = self.pages.lock();
+        match pages.entry(index) {
+            Entry::Vacant(slot) => {
+                slot.insert(Arc::clone(&frame));
+                Ok(frame)
+            },
+            Entry::Occupied(existing) => {
+                // another fault won, hand back frame and charge
+                let winner = Arc::clone(existing.get());
+                drop(pages);
+                if let Some(pool) = &self.touch_pool {
+                    pool.release(PAGE_SIZE_4K);
+                }
+                Ok(winner)
+            },
+        }
     }
 
     pub fn len(&self) -> usize { self.size }
 }
 
 impl PagedBackingStore for AnonymousVmo {
-    fn request_page(&self, offset: usize) -> Result<usize, ()> { self.get_page(offset).map(|frame| frame.phys()) }
-
     fn clone_range(&self, offset: usize, len: usize, pool: &Arc<PoolState>) -> Result<Arc<dyn PagedBackingStore>, InvocationError> {
         let page = PAGE_SIZE_4K;
         if offset % page != 0 || offset.checked_add(len).is_none() {
