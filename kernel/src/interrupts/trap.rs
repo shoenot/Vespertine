@@ -16,13 +16,15 @@ use vespertine_abi::{
     PROC_FAULT_PAGE,
 };
 
-use crate::cpu::{current_core_id, current_core_mut};
+use crate::cpu::{
+    current_core_id,
+    current_core_mut,
+};
 use crate::drivers::keyboard;
 use crate::interrupts::extable::{
     fixup_exception,
     is_usercopy_fault,
 };
-use crate::{klogln, random};
 use crate::memory::handle_page_fault;
 use crate::memory::shootdown::service_pending_shootdown;
 use crate::process::{
@@ -34,9 +36,15 @@ use crate::sched::dispatch::{
     wake_thread,
 };
 use crate::sched::scheduler::ScheduleReason;
-use crate::sync::IrqTicketLock;
+use crate::sync::{
+    IrqTicketLock,
+    KernelOnceCell,
+};
 use crate::time::get_time;
-use crate::sync::KernelOnceCell;
+use crate::{
+    klogln,
+    random,
+};
 
 type Slot = Option<(extern "C" fn(usize), usize)>;
 
@@ -53,7 +61,9 @@ pub fn unregister(core: u32, vector: u8) {
 }
 
 pub extern "C" fn dispatch(frame: &mut TrapFrame) {
-    if frame.is_irq() { random::add_interrupt_entropy(frame); }
+    if frame.is_irq() {
+        random::add_interrupt_entropy(frame);
+    }
     match frame.vector() {
         6 => invalid_opcode_handler(frame),
         8 => panic!("DOUBLE FAULT: {:#?}", frame),

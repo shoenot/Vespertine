@@ -7,9 +7,20 @@
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Ts;
 use quote::quote;
+use syn::punctuated::Punctuated;
 use syn::{
-    Attribute, Data, DeriveInput, Error, Field, Fields, Ident, Index, Path, Token, Variant, parse_macro_input,
-    punctuated::Punctuated,
+    Attribute,
+    Data,
+    DeriveInput,
+    Error,
+    Field,
+    Fields,
+    Ident,
+    Index,
+    Path,
+    Token,
+    Variant,
+    parse_macro_input,
 };
 
 /// Keep in sync with vespertine_abi::MAX_EXTRA_HANDLES.
@@ -27,9 +38,7 @@ pub fn derive_invoke(input: TokenStream) -> TokenStream {
     invoke(&input).unwrap_or_else(Error::into_compile_error).into()
 }
 
-fn find<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a Attribute> {
-    attrs.iter().find(|a| a.path().is_ident(name))
-}
+fn find<'a>(attrs: &'a [Attribute], name: &str) -> Option<&'a Attribute> { attrs.iter().find(|a| a.path().is_ident(name)) }
 
 fn variants(input: &DeriveInput) -> syn::Result<&Punctuated<Variant, Token![,]>> {
     match &input.data {
@@ -96,7 +105,7 @@ fn build(constructor: Ts, fields: &Fields, ty: &Ident, variant: Option<&Ident>) 
                 })
                 .collect::<syn::Result<Vec<_>>>()?;
             quote!(#constructor { #(#inits),* })
-        }
+        },
         Fields::Unnamed(f) => {
             let inits = f
                 .unnamed
@@ -108,7 +117,7 @@ fn build(constructor: Ts, fields: &Fields, ty: &Ident, variant: Option<&Ident>) 
                 })
                 .collect::<syn::Result<Vec<_>>>()?;
             quote!(#constructor(#(#inits),*))
-        }
+        },
     })
 }
 
@@ -119,7 +128,7 @@ fn wire(input: &DeriveInput) -> syn::Result<Ts> {
         Data::Struct(s) => {
             let value = build(quote!(Self), &s.fields, name, None)?;
             quote!(Ok(#value))
-        }
+        },
         Data::Enum(_) => {
             let tag_ty = tag_type(input)?;
             // Same rule rustc uses: an explicit discriminant, else the previous one + 1.
@@ -140,7 +149,7 @@ fn wire(input: &DeriveInput) -> syn::Result<Ts> {
                 #(#arms)*
                 Err(crate::SysError::InvalidArgument)
             }
-        }
+        },
         Data::Union(_) => return Err(Error::new_spanned(name, "unions cannot be decoded")),
     };
 
@@ -174,11 +183,11 @@ fn invoke(input: &DeriveInput) -> syn::Result<Ts> {
                 Fields::Named(f) => {
                     let ids: Vec<_> = f.named.iter().map(|f| f.ident.clone().unwrap()).collect();
                     (quote!(Self::#vname { #(#ids),* }), quote!(#(#ids),*))
-                }
+                },
                 Fields::Unnamed(f) => {
                     let ids: Vec<_> = (0..f.unnamed.len()).map(|i| quote::format_ident!("f{i}")).collect();
                     (quote!(Self::#vname(#(#ids),*)), quote!(#(#ids),*))
-                }
+                },
                 Fields::Unit => (quote!(Self::#vname), quote!()),
             };
             rights_arms.push(quote!(#pattern => #func(#args)));
@@ -192,7 +201,7 @@ fn invoke(input: &DeriveInput) -> syn::Result<Ts> {
                     rights_arms.push(quote!(Self::#vname(inner) => crate::Invoke::required_rights(inner)));
                     handle_arms.push(quote!(Self::#vname(inner) => crate::Invoke::extra_handles(inner)));
                     continue;
-                }
+                },
                 _ => return Err(Error::new_spanned(v, "needs #[rights(...)], or must wrap one interface enum")),
             }
         };

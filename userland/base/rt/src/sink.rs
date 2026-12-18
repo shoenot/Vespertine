@@ -2,7 +2,6 @@ use core::fmt;
 
 use vespertine_abi::packet::KIND_BYTES;
 use vespertine_abi::{
-    FileOp,
     HandleID,
     Invocation,
 };

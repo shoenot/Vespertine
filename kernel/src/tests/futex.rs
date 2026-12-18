@@ -23,6 +23,7 @@ use crate::memory::vmm::{
 use crate::memory::vmo::AnonymousVmo;
 use crate::object::handle::HandleTable;
 use crate::object::invoke::InvocationError;
+use crate::process::task_group::TaskGroup;
 use crate::process::{
     ProcessControlBlock,
     current_process,
@@ -39,7 +40,6 @@ use crate::time::{
     ns_to_ticks,
     sleep,
 };
-use crate::process::task_group::TaskGroup;
 
 static COMPLETE: AtomicBool = AtomicBool::new(false);
 

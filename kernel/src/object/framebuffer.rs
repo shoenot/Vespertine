@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::cmp;
@@ -10,6 +9,7 @@ use vespertine_abi::{
 };
 
 use crate::drivers::video::FramebufferInfo;
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,

@@ -11,7 +11,18 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, Delegation, FsStats, HandleID, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID, FileStat, View
+    AccessRights,
+    Delegation,
+    FileStat,
+    FsStats,
+    HandleID,
+    Invocation,
+    ObjectType,
+    Signal,
+    TIME_NOW,
+    TIME_OMIT,
+    UserID,
+    View,
 };
 
 use crate::executor::async_sleep::{
@@ -65,7 +76,7 @@ pub trait KernelFile: KernelObject {
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 
-    async fn set_times(&self, atime_s: i64, atime_ns: i64, mtime_s: i64, mtime_ns: i64) -> InvocationResult<()> {
+    async fn set_times(&self, _atime_s: i64, _atime_ns: i64, _mtime_s: i64, _mtime_ns: i64) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }
 }
@@ -95,11 +106,9 @@ pub trait KernelObject: Send + Sync + Debug {
         Err(InvocationError::UnsupportedOperation)
     }
 
-    /// return a restricted representation for transfer. 
+    /// return a restricted representation for transfer.
     /// None means the original object can be shared unchanged
-    fn project(&self, _mode: Delegation) -> InvocationResult<Option<KObj>> {
-        Ok(None)
-    }
+    fn project(&self, _mode: Delegation) -> InvocationResult<Option<KObj>> { Ok(None) }
 }
 
 pub fn matching_signals(current: Signal, requested: Signal) -> Signal { current & requested }
@@ -163,7 +172,6 @@ impl HandleEntry {
         self.derive(HandleAuthority { rights, descendant_rights, delegation: self.authority.delegation })
     }
 
-
     pub fn transferred(&self, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<Self> {
         self.for_transfer(rights, descendant_rights, Delegation::Explicit)
     }
@@ -205,7 +213,8 @@ impl HandleAuthority {
     pub fn require(self, requested: Self) -> InvocationResult<Self> {
         if !self.rights.contains(requested.rights) ||
             !self.descendant_rights.contains(requested.descendant_rights) ||
-            !self.delegation.permits(requested.delegation) {
+            !self.delegation.permits(requested.delegation)
+        {
             return Err(InvocationError::AccessDenied);
         }
         Ok(requested)
@@ -219,9 +228,7 @@ impl HandleAuthority {
         }
     }
 
-    pub const fn derived_object(self, rights: AccessRights) -> Self {
-        Self::direct(rights, self.delegation)
-    }
+    pub const fn derived_object(self, rights: AccessRights) -> Self { Self::direct(rights, self.delegation) }
 }
 
 pub(crate) fn resolve_waitable(table: &HandleTable, handle: HandleID, signal: Signal) -> InvocationResult<KObj> {
@@ -229,9 +236,10 @@ pub(crate) fn resolve_waitable(table: &HandleTable, handle: HandleID, signal: Si
         return Err(InvocationError::InvalidArgument);
     }
     let entry = table.resolve_entry(handle, vespertine_abi::wait_rights(&signal))?;
-    if signal.contains(Signal::PEER_CLOSED)
-        && !entry.authority.rights.contains(AccessRights::READ) 
-        && !entry.authority.rights.contains(AccessRights::WRITE) {
+    if signal.contains(Signal::PEER_CLOSED) &&
+        !entry.authority.rights.contains(AccessRights::READ) &&
+        !entry.authority.rights.contains(AccessRights::WRITE)
+    {
         return Err(InvocationError::AccessDenied);
     }
     Ok(Arc::clone(&entry.object))
@@ -246,9 +254,12 @@ pub(crate) unsafe fn reply(ctx: InvokeContext<'_>, buffer_ptr: usize, len: usize
     Ok(bytes.len())
 }
 
-pub(crate) async fn stat_of<O: KernelObject + ?Sized>(object: &O, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<FileStat> {
+pub(crate) async fn stat_of<O: KernelObject + ?Sized>(
+    object: &O, authority: HandleAuthority, ctx: InvokeContext<'_>,
+) -> InvocationResult<FileStat> {
     let mut stat = FileStat::zeroed();
-    let describe = Invocation::Describe { view: View::Stat, buffer_ptr: core::ptr::from_mut(&mut stat) as usize, len: size_of::<FileStat>() };
+    let describe =
+        Invocation::Describe { view: View::Stat, buffer_ptr: core::ptr::from_mut(&mut stat) as usize, len: size_of::<FileStat>() };
     object.invoke(describe, authority, ctx.with_kernel_buffers()).await?;
     Ok(stat)
 }
@@ -261,10 +272,7 @@ pub(crate) fn take_buffer(ctx: InvokeContext<'_>, buffer_ptr: usize, item_len: u
 }
 
 pub(crate) async fn take<F, Fut>(
-    object: &dyn KernelObject,
-    ctx: InvokeContext<'_>,
-    deadline_ns: u64,
-    mut try_take: F,
+    object: &dyn KernelObject, ctx: InvokeContext<'_>, deadline_ns: u64, mut try_take: F,
 ) -> InvocationResult<usize>
 where
     F: FnMut() -> Fut,
@@ -281,10 +289,15 @@ where
         }
         let ready = ObjectWaitFuture::new(object, Signal::READABLE);
         let woke = match timeout.as_mut() {
-            None => { ctx.wait(ready).await?; true },
+            None => {
+                ctx.wait(ready).await?;
+                true
+            },
             Some(t) => ctx.wait(first_of(ready, t)).await?,
         };
-        if !woke { return Ok(0) };
+        if !woke {
+            return Ok(0);
+        };
     }
 }
 

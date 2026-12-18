@@ -8,9 +8,17 @@ use alloc::sync::{
     Weak,
 };
 use alloc::vec::Vec;
-use vespertine_abi::{FilesystemFlags, FilesystemKind, FsStats};
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{
+    AtomicU64,
+    Ordering,
+};
+
+use vespertine_abi::{
+    FilesystemFlags,
+    FilesystemKind,
+    FsStats,
+};
 
 use crate::executor::async_mutex::{
     AsyncMutex,
@@ -283,7 +291,9 @@ impl Ext2FileSystem {
         }
     }
 
-    pub async fn allocate_file_block(&self, inode: &mut DiskInode, file_block_idx: usize, allocation: Allocation) -> Result<u32, Ext2Error> {
+    pub async fn allocate_file_block(
+        &self, inode: &mut DiskInode, file_block_idx: usize, allocation: Allocation,
+    ) -> Result<u32, Ext2Error> {
         let mut next = *inode;
         let staged = self.stage_file_block(&mut next, file_block_idx, None, allocation).await?;
         if let Some((table, index, child)) = staged.link {
@@ -315,7 +325,9 @@ impl Ext2FileSystem {
     }
 
     /// Build the new branch without changing an existing inode or indirect table.
-    async fn stage_file_block(&self, inode: &mut DiskInode, file_block_idx: usize, contents: Option<&PhysBuffer>, allocation: Allocation) -> Result<StagedFileBlock, Ext2Error> {
+    async fn stage_file_block(
+        &self, inode: &mut DiskInode, file_block_idx: usize, contents: Option<&PhysBuffer>, allocation: Allocation,
+    ) -> Result<StagedFileBlock, Ext2Error> {
         let (depth, indices) = self.indirect_path(file_block_idx)?;
         let mut staged = StagedFileBlock::default();
         let mut parent = None;
@@ -479,9 +491,8 @@ impl Ext2FileSystem {
 
     pub async fn allocate_block(&self, allocation: Allocation) -> Result<u32, Ext2Error> {
         let _guard = self.allocation_lock.lock().await;
-        if allocation == Allocation::Unreserved 
-            && self.free_block_total() <= self.reserved_blocks.load(Ordering::Acquire) {
-                return Err(Ext2Error::NoSpace);
+        if allocation == Allocation::Unreserved && self.free_block_total() <= self.reserved_blocks.load(Ordering::Acquire) {
+            return Err(Ext2Error::NoSpace);
         }
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
         let group_count = self.bgdt.lock().len();
@@ -618,10 +629,8 @@ impl Ext2FileSystem {
     pub fn stats(&self) -> FsStats {
         let total_blocks = self.blocks_count.saturating_sub(self.first_data_block) as u64;
         let total_inodes = self.inodes_count as u64;
-        let (free_blocks, free_inodes) = self.bgdt.lock()
-            .iter()
-            .fold((0u64, 0u64), |(blocks, inodes), desc| {
-                (blocks + u64::from(desc.free_blocks_count), inodes + u64::from(desc.free_inodes_count))
+        let (free_blocks, free_inodes) = self.bgdt.lock().iter().fold((0u64, 0u64), |(blocks, inodes), desc| {
+            (blocks + u64::from(desc.free_blocks_count), inodes + u64::from(desc.free_inodes_count))
         });
         let free_blocks = free_blocks.saturating_sub(self.reserved_blocks.load(Ordering::Acquire));
         let (uuid_low, uuid_high) = self.uuid.split_at(8);
@@ -629,7 +638,7 @@ impl Ext2FileSystem {
         FsStats {
             total_blocks,
             free_blocks,
-            available_blocks: free_blocks,  // root reserve nonexistant so available == free
+            available_blocks: free_blocks, // root reserve nonexistant so available == free
             total_inodes,
             free_inodes,
             filesystem_id,
@@ -637,7 +646,6 @@ impl Ext2FileSystem {
             maximum_name_length: 255,
             filesystem_kind: FilesystemKind::Ext2,
             flags: FilesystemFlags::new(),
-
         }
     }
 
@@ -657,7 +665,9 @@ impl Ext2FileSystem {
     fn free_block_total(&self) -> u64 { self.bgdt.lock().iter().map(|desc| u64::from(desc.free_blocks_count)).sum() }
 
     pub(super) async fn reserve_blocks(&self, count: u64) -> Result<(), Ext2Error> {
-        if count == 0 { return Ok(()) };
+        if count == 0 {
+            return Ok(());
+        };
         // try twice
         for attempt in 0..2 {
             {
@@ -668,7 +678,9 @@ impl Ext2FileSystem {
                     return Ok(());
                 }
             }
-            if attempt == 0 { self.reap_pending().await };
+            if attempt == 0 {
+                self.reap_pending().await
+            };
         }
         Err(Ext2Error::NoSpace)
     }
@@ -688,7 +700,9 @@ impl Ext2FileSystem {
         }
         let mut table = Self::get_indirect_root(inode, depth);
         for (level, &index) in indices[..depth].iter().enumerate() {
-            if table == 0 { return Ok(1 + (depth - level) as u32) };
+            if table == 0 {
+                return Ok(1 + (depth - level) as u32);
+            };
             table = self.read_pointer(table, index).await?;
         }
         Ok(u32::from(table == 0))

@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{
@@ -18,6 +17,7 @@ use vespertine_abi::{
 };
 
 use crate::executor::waiter::AsyncWaiter;
+use crate::object::HandleAuthority;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -134,7 +134,9 @@ impl PortalSession {
         self.offer_mode(handle, max_rights, max_descendant_rights, false)
     }
 
-    fn offer_mode(&self, handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights, inherit: bool) -> Result<usize, InvocationError> {
+    fn offer_mode(
+        &self, handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights, inherit: bool,
+    ) -> Result<usize, InvocationError> {
         if max_rights.is_empty() && max_descendant_rights.is_empty() {
             return Err(InvocationError::InvalidArgument);
         }
@@ -148,7 +150,9 @@ impl PortalSession {
             let entry = handles.resolve_entry(handle, max_rights)?;
             if inherit {
                 entry.authority.descendant_rights.err_if_no(max_descendant_rights)?;
-                if !entry.authority.delegation.inheritable() { return Ok(0); }
+                if !entry.authority.delegation.inheritable() {
+                    return Ok(0);
+                }
                 entry.inherited(max_rights, max_descendant_rights)?
             } else {
                 entry.transferred(max_rights, max_descendant_rights)?
@@ -268,9 +272,7 @@ impl KernelObject for PortalSession {
             Invocation::Portal(PortalOp::OfferInherited { handle, max_rights, max_descendant_rights }) => {
                 self.offer_mode(handle, max_rights, max_descendant_rights, true)
             },
-            Invocation::Portal(PortalOp::Offer { handle, max_rights }) => {
-                self.offer(handle, max_rights, AccessRights::new())
-            },
+            Invocation::Portal(PortalOp::Offer { handle, max_rights }) => self.offer(handle, max_rights, AccessRights::new()),
             Invocation::Portal(PortalOp::Accept { offer_id, requested_rights }) => {
                 self.accept(offer_id, requested_rights, AccessRights::new())
             },
@@ -280,9 +282,7 @@ impl KernelObject for PortalSession {
             Invocation::Portal(PortalOp::AcceptWithDescendants { offer_id, requested_rights, requested_descendant_rights }) => {
                 self.accept(offer_id, requested_rights, requested_descendant_rights)
             },
-            Invocation::Portal(PortalOp::Revoke { offer_id }) => {
-                self.revoke(offer_id)
-            },
+            Invocation::Portal(PortalOp::Revoke { offer_id }) => self.revoke(offer_id),
             Invocation::Portal(PortalOp::Connect { .. }) => Err(InvocationError::UnsupportedOperation),
             other => self.endpoint.invoke(other, authority, ctx).await,
         }

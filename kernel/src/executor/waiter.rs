@@ -166,7 +166,5 @@ pub fn wake_all(wakers: Vec<Waker>) {
 }
 
 impl Drop for WaiterList {
-    fn drop(&mut self) {
-        wake_all(self.take_wakers());
-    }
+    fn drop(&mut self) { wake_all(self.take_wakers()); }
 }

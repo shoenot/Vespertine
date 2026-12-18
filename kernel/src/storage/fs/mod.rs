@@ -1,5 +1,4 @@
 use alloc::boxed::Box;
-use vespertine_abi::FsStats;
 use core::fmt::Debug;
 
 use async_trait::async_trait;

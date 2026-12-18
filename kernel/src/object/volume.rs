@@ -1,22 +1,24 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::{
-    HandleAuthority,
-    HandleEntry,
-};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
-use vpacket::volume::{VolumeInfo, VOLUME_INFO_SIZE};
 use vespertine_abi::{
-    AccessRights, Delegation, FsStats, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
+    AccessRights,
+    Delegation,
+    FsStats,
+    Invocation,
+    View,
+    VolumeInventoryOp,
+    VolumeOp,
+};
+use vpacket::volume::{
+    VOLUME_INFO_SIZE,
+    VolumeInfo,
 };
 
 use crate::executor::async_mutex::AsyncMutex;
-use crate::object::InvocationResult;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -29,12 +31,18 @@ use crate::object::namespace::resolver::adapter::{
 };
 use crate::object::obj::KernelObject;
 use crate::object::system::System;
+use crate::object::{
+    HandleAuthority,
+    HandleEntry,
+    InvocationResult,
+    reply,
+};
 use crate::process::current_process;
 use crate::storage::fs::backing::{
-    DirRef, Identity, Rights, RootIssuer,
-};
-use crate::storage::fs::{
-    DiskUsage,
+    DirRef,
+    Identity,
+    Rights,
+    RootIssuer,
 };
 
 #[derive(Debug)]
@@ -69,7 +77,9 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(&self, namespace: &HandleEntry, path: &str, ceiling: AccessRights, limit: Delegation) -> InvocationResult<usize> {
+    async fn export_subtree(
+        &self, namespace: &HandleEntry, path: &str, ceiling: AccessRights, limit: Delegation,
+    ) -> InvocationResult<usize> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
@@ -139,35 +149,30 @@ pub struct VolumeInventory {
 
 impl VolumeInventory {
     pub(crate) fn new(volumes: impl IntoIterator<Item = (VolumeInfo, Arc<Volume>)>) -> Arc<Self> {
-        let entries = volumes.into_iter()
-            .map(|(info, volume)| AttachedVolume { info, volume })
-            .collect();
+        let entries = volumes.into_iter().map(|(info, volume)| AttachedVolume { info, volume }).collect();
         Arc::new(Self { entries })
     }
 
     fn attached(&self, attachment: usize) -> InvocationResult<&AttachedVolume> {
-        self.entries.iter().find(|entry| entry.info.attachment == attachment as u64)
-            .ok_or(InvocationError::NotFound)
+        self.entries.iter().find(|entry| entry.info.attachment == attachment as u64).ok_or(InvocationError::NotFound)
     }
 }
 
 #[async_trait]
 impl KernelObject for VolumeInventory {
     fn type_name(&self) -> &'static str { "VolumeInventory" }
-    
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match invocation {
             Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
-                let entry = self.entries.iter().find(|entry| entry.info.attachment == attachment as u64)
-                    .ok_or(InvocationError::NotFound)?;
+                let entry =
+                    self.entries.iter().find(|entry| entry.info.attachment == attachment as u64).ok_or(InvocationError::NotFound)?;
 
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let handle = process.handles.write().insert(entry.volume.clone(), AccessRights::READ | AccessRights::CREATE);
                 Ok(handle.0)
             },
-            Invocation::VolumeInventory(VolumeInventoryOp::Count) => {
-                Ok(self.entries.len())
-            },
+            Invocation::VolumeInventory(VolumeInventoryOp::Count) => Ok(self.entries.len()),
             Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
                 if len < VOLUME_INFO_SIZE {
                     return Err(InvocationError::InvalidArgument);
@@ -192,4 +197,3 @@ impl KernelObject for VolumeInventory {
         }
     }
 }
-

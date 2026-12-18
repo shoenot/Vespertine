@@ -1,7 +1,7 @@
 use hal::io::{
     inl,
-    outl,
     inw,
+    outl,
     outw,
 };
 
@@ -53,9 +53,13 @@ pub fn pci_find_capability(bus: u8, slot: u8, func: u8, id: u8) -> Option<u8> {
     }
     let mut ptr = (pci_config_read_16(bus, slot, func, 0x34) as u8) & 0xFC;
     for _ in 0..48 {
-        if ptr == 0 { return None };
+        if ptr == 0 {
+            return None;
+        };
         let header = pci_config_read_16(bus, slot, func, ptr);
-        if header as u8 == id { return Some(ptr) };
+        if header as u8 == id {
+            return Some(ptr);
+        };
         ptr = ((header >> 8) as u8) & 0xFC;
     }
     None

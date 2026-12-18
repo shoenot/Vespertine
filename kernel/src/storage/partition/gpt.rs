@@ -1,5 +1,6 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+
 use vespertine_abi::PartitionGuid;
 
 use crate::drivers::virtio::blk::BlockTransferFuture;
@@ -79,7 +80,9 @@ pub struct GptPartition {
 impl GptPartition {
     fn absolute_sector(&self, sector: u64, count: u32) -> Result<u64, ()> {
         let end = sector.checked_add(u64::from(count)).ok_or(())?;
-        if end > self.total_sectors { return Err(()) };
+        if end > self.total_sectors {
+            return Err(());
+        };
         self.start_sector.checked_add(sector).ok_or(())
     }
 }
@@ -121,7 +124,9 @@ impl GptTable {
         let num_entries = header.num_entries as usize;
         let entry_size = header.entry_size as usize;
 
-        if num_entries > 128 || entry_size != 128 { return Err(()) };
+        if num_entries > 128 || entry_size != 128 {
+            return Err(());
+        };
 
         let total_table_bytes = num_entries * entry_size;
         let table_sectors = (total_table_bytes + 511) / 512; // round up to sector units
@@ -145,7 +150,9 @@ impl GptTable {
             let entry_ptr = unsafe { (table_buf_virt as *const u8).add(entry_offset) as *const GptEntry };
             let entry = unsafe { entry_ptr.read_unaligned() };
             let type_guid = PartitionGuid::from(entry.part_type_guid);
-            if type_guid.0 == [0; 16] { continue };
+            if type_guid.0 == [0; 16] {
+                continue;
+            };
 
             let start = entry.starting_lba;
             let end = entry.ending_lba;
@@ -153,9 +160,7 @@ impl GptTable {
                 return Err(());
             }
 
-            let total_sectors = end.checked_sub(start)
-                .and_then(|length| length.checked_add(1))
-                .ok_or(())?;
+            let total_sectors = end.checked_sub(start).and_then(|length| length.checked_add(1)).ok_or(())?;
 
             partitions.push(GptPartition {
                 raw_device: raw_device.clone(),

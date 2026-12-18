@@ -44,9 +44,9 @@ impl Node {
         let explicit = filter(&children, Delegation::Explicit);
         let inherited = filter(explicit.as_ref().unwrap_or(&children), Delegation::Inheritable)
             .map(|children| Arc::new(Self::Synthetic { children, keep_empty, views: Views::unchanged() }));
-        let explicit = explicit.map(|children| Arc::new(Self::Synthetic {
-            children, keep_empty, views: Views { explicit: None, inherited: inherited.clone() },
-        }));
+        let explicit = explicit.map(|children| {
+            Arc::new(Self::Synthetic { children, keep_empty, views: Views { explicit: None, inherited: inherited.clone() } })
+        });
         let inherited = inherited.or_else(|| explicit.clone());
         Arc::new(Self::Synthetic { children, keep_empty, views: Views { explicit, inherited } })
     }
@@ -62,10 +62,12 @@ impl Node {
 impl Namespace {
     pub(super) fn from_root(root: Edge) -> Arc<Self> {
         let with_node = |node: &Arc<Node>| Edge { node: node.clone(), ..root.clone() };
-        let inherited = root.node.projected(Delegation::Inheritable)
-            .map(|node| Arc::new(Self { root: with_node(node), views: Views::unchanged() }));
+        let inherited =
+            root.node.projected(Delegation::Inheritable).map(|node| Arc::new(Self { root: with_node(node), views: Views::unchanged() }));
         let explicit = root.node.projected(Delegation::Explicit).map(|node| {
-            if let Some(ns) = &inherited && Arc::ptr_eq(&ns.root.node, node) {
+            if let Some(ns) = &inherited &&
+                Arc::ptr_eq(&ns.root.node, node)
+            {
                 return ns.clone();
             }
             Arc::new(Self { root: with_node(node), views: Views { explicit: None, inherited: inherited.clone() } })
@@ -82,11 +84,7 @@ impl Location {
             let edge = match out.edge().node.as_ref() {
                 Node::Synthetic { children, .. } => {
                     let child = children.get(&frame.name).ok_or(Error::AccessDenied)?;
-                    if matches!(child.node.as_ref(), Node::Slot { .. }) {
-                        frame.edge.clone()
-                    } else {
-                        child.clone()
-                    }
+                    if matches!(child.node.as_ref(), Node::Slot { .. }) { frame.edge.clone() } else { child.clone() }
                 },
                 // Preserve the original backing identity for ancestry replay.
                 Node::Backing { .. } => frame.edge.clone(),

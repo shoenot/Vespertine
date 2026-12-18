@@ -1,5 +1,3 @@
-use crate::object::{take, take_buffer};
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -27,6 +25,11 @@ use crate::object::invoke::{
 use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
+};
+use crate::object::{
+    HandleAuthority,
+    take,
+    take_buffer,
 };
 use crate::sync::IrqTicketLock;
 

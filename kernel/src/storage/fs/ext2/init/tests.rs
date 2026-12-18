@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -6,6 +5,7 @@ use super::{
     Ext2Directory,
     Ext2FileSystem,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::InvokeContext;
 
 pub(super) async fn run(root: &Ext2Directory, total_sectors: u64) {

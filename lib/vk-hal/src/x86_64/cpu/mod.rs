@@ -2,8 +2,8 @@ use core::arch::asm;
 use core::arch::x86_64::_rdtsc;
 
 pub mod cpuid;
-pub mod gdt;
 pub mod entropy;
+pub mod gdt;
 
 pub use gdt::{
     BootAllocFn,

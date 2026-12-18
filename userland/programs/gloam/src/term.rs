@@ -141,7 +141,7 @@ impl Perform for TerminalGrid {
                 // erase in display (ed)
                 let mode = params.iter().next().map(|p| p[0]).unwrap_or(0);
                 let (x, y) = (self.cursor_x, self.cursor_y);
-                let col = x.min(self.width_chars - 1); 
+                let col = x.min(self.width_chars - 1);
                 match mode {
                     0 => {
                         // cursor to end of screen
@@ -171,7 +171,7 @@ impl Perform for TerminalGrid {
                         self.cursor_x = x;
                         self.cursor_y = y;
                     },
-                    _ => {}, 
+                    _ => {},
                 }
             },
             'N' => {
@@ -257,8 +257,8 @@ impl Perform for TerminalGrid {
             'K' => {
                 // erase in line (el)
                 let mode = params.iter().next().map(|p| p[0]).unwrap_or(0);
-                let (x, y) = (self.cursor_x, self.cursor_y);
-                let max = x.min(self.width_chars - 1); 
+                let (x, _y) = (self.cursor_x, self.cursor_y);
+                let max = x.min(self.width_chars - 1);
                 match mode {
                     0 => {
                         // cursor to end of line

@@ -1,20 +1,57 @@
-use core::{any::Any, sync::atomic::{AtomicBool, Ordering}, task::Waker};
 use alloc::boxed::Box;
+use alloc::collections::vec_deque::VecDeque;
+use alloc::sync::{
+    Arc,
+    Weak,
+};
+use alloc::task::Wake;
+use alloc::vec::Vec;
+use core::any::Any;
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+use core::task::Waker;
 
-use alloc::{collections::{btree_map::BTreeMap, vec_deque::VecDeque}, sync::{Arc, Weak}, task::Wake, vec::Vec};
 use async_trait::async_trait;
-use vespertine_abi::{AccessRights, Invocation, PortEventKind, PortEvent, PortOp, Signal};
+use vespertine_abi::{
+    AccessRights,
+    Invocation,
+    PortEvent,
+    PortEventKind,
+    PortOp,
+    Signal,
+};
 
-use crate::{executor::{async_mutex::AsyncMutex, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::pool::{PoolReservation, PoolState}, object::{HandleAuthority, InvocationResult, KObj, KernelObject, ObjectWaitFuture, invoke::{InvocationError, InvokeContext}, resolve_waitable, take, take_buffer}, process::current_process, sync::IrqTicketLock};
-
-
+use crate::executor::async_mutex::AsyncMutex;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::memory::pool::{
+    PoolReservation,
+    PoolState,
+};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    KObj,
+    KernelObject,
+    ObjectWaitFuture,
+    resolve_waitable,
+    take,
+    take_buffer,
+};
+use crate::process::current_process;
+use crate::sync::IrqTicketLock;
 
 const MAX_BINDINGS: usize = 4096;
-const BINDING_CHARGE: usize = size_of::<Binding>() 
-    + size_of::<AsyncWaiter>() 
-    + size_of::<Subscription>() 
-    + size_of::<Arc<Binding>>() 
-    + 64; // + allocator overhead
+const BINDING_CHARGE: usize = size_of::<Binding>() + size_of::<AsyncWaiter>() + size_of::<Subscription>() + size_of::<Arc<Binding>>() + 64; // + allocator overhead
 const EVENT_LEN: usize = size_of::<PortEvent>();
 
 #[derive(Debug)]
@@ -50,12 +87,11 @@ impl Binding {
         wake_all(wakers);
     }
 
-
     fn arm(self: &Arc<Self>) -> InvocationResult<()> {
         self.queued.store(false, Ordering::Release);
         // check -> register -> recheck
         let Some(source) = self.source.upgrade() else {
-            self.enqueue();     // delivered as RETIRED
+            self.enqueue(); // delivered as RETIRED
             return Ok(());
         };
         if source.current_signals() & self.requested != Signal(0) {
@@ -137,12 +173,7 @@ impl Port {
         ready.try_reserve_exact(capacity).map_err(|_| InvocationError::OutOfMemory)?;
         let state = PortState { live: 0, ready, waiters: WaiterList::new() };
         Ok(Self {
-            inner: Arc::new(PortInner {
-                capacity,
-                state: IrqTicketLock::new(state),
-                consumer: AsyncMutex::new(()),
-                _memory: memory,
-            }),
+            inner: Arc::new(PortInner { capacity, state: IrqTicketLock::new(state), consumer: AsyncMutex::new(()), _memory: memory }),
         })
     }
 
@@ -244,9 +275,7 @@ impl KernelObject for Port {
 
     fn as_any(&self) -> &dyn Any { self }
 
-    fn current_signals(&self) -> Signal {
-        if self.inner.state.lock().ready.is_empty() { Signal(0) } else { Signal::READABLE }
-    }
+    fn current_signals(&self) -> Signal { if self.inner.state.lock().ready.is_empty() { Signal(0) } else { Signal::READABLE } }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> InvocationResult<()> {
         if requested != Signal::READABLE {
@@ -270,11 +299,10 @@ impl KernelObject for Port {
                 take(self, ctx, deadline_ns, || async move {
                     let _consumer = self.inner.consumer.lock().await;
                     self.deliver(buffer_ptr, max, ctx)
-                }).await
+                })
+                .await
             },
-            Invocation::Wait(signal) if signal == Signal::READABLE => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Wait(signal) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

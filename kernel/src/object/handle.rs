@@ -7,7 +7,10 @@ pub use vespertine_abi::{
 
 use crate::object::invoke::InvocationError;
 use crate::object::{
-    HandleAuthority, HandleEntry, InvocationResult, KObj,
+    HandleAuthority,
+    HandleEntry,
+    InvocationResult,
+    KObj,
 };
 
 #[derive(Debug)]
@@ -77,8 +80,12 @@ impl HandleTable {
     }
 
     pub fn insert_entry_foreign(&mut self, entry: HandleEntry) -> Result<HandleID, InvocationError> {
-        if self.sealed() { return Err(InvocationError::BrokenPipe) };
-        if !entry.authority.delegation.transferable() { return Err(InvocationError::AccessDenied) };
+        if self.sealed() {
+            return Err(InvocationError::BrokenPipe);
+        };
+        if !entry.authority.delegation.transferable() {
+            return Err(InvocationError::AccessDenied);
+        };
         Ok(self.insert_entry(entry))
     }
 

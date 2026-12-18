@@ -1,6 +1,3 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::cmp::min;
@@ -8,12 +5,24 @@ use core::cmp::min;
 use async_trait::async_trait;
 use vespertine_abi::op::FileOp;
 use vespertine_abi::{
-    AccessRights, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD, STAT_DEVICE_KERNEL,
+    AccessRights,
+    FileStat,
+    FilesystemFlags,
+    FilesystemKind,
+    FsStats,
+    Invocation,
+    ObjectType,
+    STAT_DEVICE_INITRD,
+    STAT_DEVICE_KERNEL,
+    View,
 };
 
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmo::AnonymousVmo;
-use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
+use crate::object::invoke::output::{
+    encode_file_stat,
+    encode_fs_stat,
+};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -23,6 +32,10 @@ use crate::object::vmo::{
     VmoObject,
     install_private_file_vmo,
     new_private_file_vmo,
+};
+use crate::object::{
+    HandleAuthority,
+    reply,
 };
 use crate::process::current_process;
 use crate::sync::IrqTicketLock;
@@ -117,7 +130,8 @@ impl KernelObject for FileObj {
 
                 let access = AccessRights::READ | AccessRights::WRITE | AccessRights::EXECUTE;
                 let rights = AccessRights::MUTATE | AccessRights::CREATE | (calling_rights & access);
-                let handle = proc.handles.write().insert_with_authority(Arc::new(VmoObject::new(backing)), authority.derived_object(rights));
+                let handle =
+                    proc.handles.write().insert_with_authority(Arc::new(VmoObject::new(backing)), authority.derived_object(rights));
                 Ok(handle.0)
             },
             Invocation::File(FileOp::Seek { offset, whence }) => {

@@ -252,15 +252,14 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
         }
     }
 
-    let task_group = request.task_group_offer.map(|offer| {
-        accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE)
-    }.map(Owned::new)).transpose()?;
+    let task_group = request
+        .task_group_offer
+        .map(|offer| { accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE) }.map(Owned::new))
+        .transpose()?;
 
-    let invocation_name = request.invocation_name.unwrap_or_else(|| {
-        match &prepared.program {
-            Program::App { app, .. } => app.binary.clone(),
-            Program::File { name, .. } => name.clone(),
-        }
+    let invocation_name = request.invocation_name.unwrap_or_else(|| match &prepared.program {
+        Program::App { app, .. } => app.binary.clone(),
+        Program::File { name, .. } => name.clone(),
     });
 
     let inputs = Inputs {

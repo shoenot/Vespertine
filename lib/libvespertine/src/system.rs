@@ -1,4 +1,3 @@
-use crate::Status;
 use core::mem::size_of;
 use core::ptr;
 
@@ -14,6 +13,7 @@ use vespertine_abi::{
 };
 use vsys::sys_invoke;
 
+use crate::Status;
 use crate::service::{
     resolve_path,
     with_service,
@@ -24,7 +24,10 @@ fn read_snapshot(handle: HandleID) -> Result<SysInfoSnapshot, SysError> {
     let op = Invocation::Describe { view: View::System, buffer_ptr: ptr::from_mut(&mut snapshot) as usize, len: SYSINFO_SNAPSHOT_SIZE };
 
     let written = sys_invoke(handle, &op)?;
-    if written != SYSINFO_SNAPSHOT_SIZE || snapshot.struct_size as usize != SYSINFO_SNAPSHOT_SIZE || snapshot.abi_version != crate::VESPERTINE_SYSINFO_ABI {
+    if written != SYSINFO_SNAPSHOT_SIZE ||
+        snapshot.struct_size as usize != SYSINFO_SNAPSHOT_SIZE ||
+        snapshot.abi_version != crate::VESPERTINE_SYSINFO_ABI
+    {
         return Err(SysError::Io);
     }
 

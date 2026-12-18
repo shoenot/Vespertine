@@ -1,7 +1,20 @@
-use vespertine_abi::{HandleID, PortEvent, Signal};
-use vsys::{NO_DEADLINE, sys_close, sys_create_port, sys_port_subscribe, sys_take};
+use vespertine_abi::{
+    HandleID,
+    PortEvent,
+    Signal,
+};
+use vsys::{
+    NO_DEADLINE,
+    sys_close,
+    sys_create_port,
+    sys_port_subscribe,
+    sys_take,
+};
 
-use crate::{StdResult, env};
+use crate::{
+    StdResult,
+    env,
+};
 
 pub struct Port {
     handle: HandleID,
@@ -17,9 +30,7 @@ impl Drop for Subscription {
 }
 
 impl Port {
-    pub fn new(capacity: usize) -> StdResult<Self> {
-        Ok(Self { handle: sys_create_port(env::memory_pool(), capacity)? })
-    }
+    pub fn new(capacity: usize) -> StdResult<Self> { Ok(Self { handle: sys_create_port(env::memory_pool(), capacity)? }) }
 
     pub fn handle(&self) -> HandleID { self.handle }
 

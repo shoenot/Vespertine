@@ -1,10 +1,14 @@
 use core::any::Any;
 use core::num::NonZeroUsize;
 
-use vespertine_abi::{Delegation, FsStats};
+use vespertine_abi::{
+    Delegation,
+    FsStats,
+};
 
 use super::*;
-use crate::{object::FileMetadataChange, storage::fs::backing::{
+use crate::object::FileMetadataChange;
+use crate::storage::fs::backing::{
     AncestryClock,
     BackingDirectory,
     BackingOpened,
@@ -19,7 +23,7 @@ use crate::{object::FileMetadataChange, storage::fs::backing::{
     Page,
     RemoveKind,
     Rights,
-}};
+};
 
 #[derive(Debug)]
 pub(in crate::storage::fs::ext2) struct Ext2BackingDir {

@@ -16,9 +16,7 @@ fn selftest_seq(out: &mut [u8], seed: u32) {
 
 /// Exercise a particular digest length.
 fn selftest<const N: usize>(ctx: &mut Blake2s<32>) {
-    const INPUT_LENGTHS: [usize; 6] = [
-        0, 3, 64, 65, 255, 1024,
-    ];
+    const INPUT_LENGTHS: [usize; 6] = [0, 3, 64, 65, 255, 1024];
 
     let mut input = [0u8; 1024];
     let mut key = [0u8; N];
@@ -35,8 +33,7 @@ fn selftest<const N: usize>(ctx: &mut Blake2s<32>) {
         // Keyed hash.
         selftest_seq(&mut key, N as u32);
 
-        let digest = Blake2s::<N>::keyed_hash(&key, input)
-            .unwrap();
+        let digest = Blake2s::<N>::keyed_hash(&key, input).unwrap();
 
         ctx.update(&digest);
     }
@@ -46,10 +43,8 @@ fn selftest<const N: usize>(ctx: &mut Blake2s<32>) {
 #[test]
 fn rfc7693_selftest() {
     const EXPECTED: [u8; 32] = [
-        0x6A, 0x41, 0x1F, 0x08, 0xCE, 0x25, 0xAD, 0xCD,
-        0xFB, 0x02, 0xAB, 0xA6, 0x41, 0x45, 0x1C, 0xEC,
-        0x53, 0xC5, 0x98, 0xB2, 0x4F, 0x4F, 0xC7, 0x87,
-        0xFB, 0xDC, 0x88, 0x79, 0x7F, 0x4C, 0x1D, 0xFE,
+        0x6A, 0x41, 0x1F, 0x08, 0xCE, 0x25, 0xAD, 0xCD, 0xFB, 0x02, 0xAB, 0xA6, 0x41, 0x45, 0x1C, 0xEC, 0x53, 0xC5, 0x98, 0xB2, 0x4F, 0x4F,
+        0xC7, 0x87, 0xFB, 0xDC, 0x88, 0x79, 0x7F, 0x4C, 0x1D, 0xFE,
     ];
 
     let mut ctx = Blake2s::<32>::new();
@@ -59,9 +54,5 @@ fn rfc7693_selftest() {
     selftest::<28>(&mut ctx);
     selftest::<32>(&mut ctx);
 
-    assert_eq!(
-        ctx.finalize(),
-        EXPECTED,
-        "RFC 7693 BLAKE2s self-test failed"
-    );
+    assert_eq!(ctx.finalize(), EXPECTED, "RFC 7693 BLAKE2s self-test failed");
 }

@@ -1,8 +1,10 @@
 #![no_std]
 #![no_main]
-
 #![feature(offset_of_enum)]
-pub use vespertine_abi_derive::{Invoke, Wire};
+pub use vespertine_abi_derive::{
+    Invoke,
+    Wire,
+};
 
 mod wire_field;
 pub use wire_field::*;
@@ -12,8 +14,8 @@ pub mod op;
 pub mod packet;
 pub mod tag;
 
-pub use vespertine_common::bitflags;
 pub use op::*;
+pub use vespertine_common::bitflags;
 
 mod invocations;
 pub use invocations::*;

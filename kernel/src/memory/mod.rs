@@ -17,7 +17,11 @@ use core::sync::atomic::{
 
 pub use bootalloc::*;
 pub use frame::Frame4K;
-use hal::boot::{BootMemoryKind, direct_map_offset, for_each_memory_region};
+use hal::boot::{
+    BootMemoryKind,
+    direct_map_offset,
+    for_each_memory_region,
+};
 use hal::interrupts::{
     disable_interrupts,
     enable_interrupts,
@@ -243,7 +247,8 @@ pub fn init() {
         }
         let mut kernel_pager = Pager::new(PhysAddr(new_root));
 
-        kernel_pager.adopt_kernel_half(PhysAddr(boot_cr3 as usize), &mut BuddyFrames(&mut GLOBAL_PMM.lock()))
+        kernel_pager
+            .adopt_kernel_half(PhysAddr(boot_cr3 as usize), &mut BuddyFrames(&mut GLOBAL_PMM.lock()))
             .expect("cannot copy boot page tables");
 
         load_cr3(new_root as u64);
@@ -322,7 +327,9 @@ pub fn reclaim_boot_memory() {
         let before = pmm.buddy_free_frames;
         for_each_memory_region(|r| {
             if r.kind == BootMemoryKind::BootloaderReclaimable {
-                if let Some((s, e)) = page_span(&r) { pmm.free_range(s, e) };
+                if let Some((s, e)) = page_span(&r) {
+                    pmm.free_range(s, e)
+                };
             }
         });
         let freed = pmm.buddy_free_frames - before;

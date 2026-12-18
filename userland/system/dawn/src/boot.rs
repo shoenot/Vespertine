@@ -9,6 +9,7 @@ use vespertine_abi::{
     DirectoryOp,
     Invocation,
     MemManOp,
+    PartitionGuid,
     Signal,
 };
 use vstd::Process;
@@ -26,7 +27,11 @@ use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::time::get_monotonic_time;
-use vstd::volume::Volume;
+use vstd::volume::{
+    Volume,
+    VolumeInfo,
+    VolumeInventory,
+};
 use vsys::{
     sys_create_event,
     sys_duplicate,
@@ -46,23 +51,14 @@ use crate::construct::{
 };
 use crate::handle::Owned;
 use crate::issue;
-use vespertine_abi::PartitionGuid;
-use vstd::volume::{VolumeInfo, VolumeInventory};
 
-const DISK: R = R::TRAVERSE
-    .union(R::LIST)
-    .union(R::READ)
-    .union(R::EXECUTE)
-    .union(R::WRITE)
-    .union(R::CREATE)
-    .union(R::REMOVE)
-    .union(R::MUTATE);
+const DISK: R =
+    R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 
 const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
 const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
 const READY_TIMEOUT_NS: usize = 10_000_000_000;
 const MIB: usize = 1024 * 1024;
-
 
 pub struct Attached {
     pub info: VolumeInfo,
@@ -90,8 +86,7 @@ impl BootVolumes {
             let info = inventory.describe(index)?;
             println!(
                 "[INFO] [dawn] volume {} guid={} start={} sectors={}",
-                info.attachment, info.unique_guid,
-                info.start_sector, info.total_sectors,
+                info.attachment, info.unique_guid, info.start_sector, info.total_sectors,
             );
 
             if info.unique_guid == wanted {
@@ -105,15 +100,12 @@ impl BootVolumes {
             entries.push(Attached { info, handle });
         }
 
-        let root_index = root_index
-            .ok_or_else(|| Error::io(format!("configured root GUID {wanted} is absent")))?;
+        let root_index = root_index.ok_or_else(|| Error::io(format!("configured root GUID {wanted} is absent")))?;
 
         Ok(Self { entries, root_index })
     }
 
-    pub fn root(&self) -> &Attached {
-        &self.entries[self.root_index]
-    }
+    pub fn root(&self) -> &Attached { &self.entries[self.root_index] }
 }
 
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
@@ -157,9 +149,7 @@ impl BootCaps {
 /// dawn's own view: the persistent volume plus the live publication trees
 /// dawn resolves through this handle explicitly: its startup root is the empty bootstrap view
 pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Error> {
-    let disk = Volume::borrow_handle(root)
-        .mount(DISK)
-        .map_err(|error| error.context("mounting the system volume"))?;
+    let disk = Volume::borrow_handle(root).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
     Namespace::create_with_manager(
         caps.procman,
         &[
@@ -260,7 +250,13 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
         pool: create_pool(caps.memory, provider.memory)?,
         view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
         slots: alloc::vec![
-            Slot { delegation: Delegation::Inheritable, tag: CAP_SERVICE_PUBLISH, handle: publisher, rights: R::CREATE, descendant_rights: R::new() },
+            Slot {
+                delegation: Delegation::Inheritable,
+                tag: CAP_SERVICE_PUBLISH,
+                handle: publisher,
+                rights: R::CREATE,
+                descendant_rights: R::new()
+            },
             Slot { delegation: Delegation::Inheritable, tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
         ],
         stdio: Stdio { source: None, sink: Owned::duplicate(env::sink(), R::WRITE)?, report: Owned::duplicate(env::report(), R::WRITE)? },
@@ -325,14 +321,20 @@ pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
     let path = format!("/Services/{name}");
     let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, R::READ)
         .map_err(|error| error.context(format_args!("binding service '{name}'")))?;
-    Ok(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&path)?, source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ } })
+    Ok(Binding {
+        delegation: Delegation::Inheritable,
+        at: AbsPath::new(&path)?,
+        source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ },
+    })
 }
 
 pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Result<Binding, Error> {
     let path = format!("/Devices/{name}");
     let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, rights)
         .map_err(|error| error.context(format_args!("binding device '{name}'")))?;
-    Ok(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(at)?, source: BindingSource::Object { handle: Owned::new(handle), rights } })
+    Ok(Binding {
+        delegation: Delegation::Inheritable,
+        at: AbsPath::new(at)?,
+        source: BindingSource::Object { handle: Owned::new(handle), rights },
+    })
 }
-
-

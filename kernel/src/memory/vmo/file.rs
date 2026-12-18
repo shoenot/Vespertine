@@ -1,4 +1,3 @@
-use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{
     Arc,
@@ -14,7 +13,6 @@ use core::task::Poll;
 
 use crate::executor::Executor;
 use crate::executor::async_mutex::AsyncMutex;
-use crate::executor::syscall_bridge::block_on;
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,

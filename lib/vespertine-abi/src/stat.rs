@@ -90,13 +90,13 @@ pub struct FsStats {
     pub filesystem_id: u64,
     pub block_size: u32,
     pub maximum_name_length: u32,
-    pub filesystem_kind: FilesystemKind, 
+    pub filesystem_kind: FilesystemKind,
     pub flags: FilesystemFlags,
 }
 
 impl FsStats {
     pub const fn zeroed() -> Self {
-        Self { 
+        Self {
             total_blocks: 0,
             free_blocks: 0,
             available_blocks: 0,
@@ -138,7 +138,7 @@ pub enum FilesystemKind {
     Btrfs = 13,
     Xfs = 14,
 
-    // apple 
+    // apple
     Apfs = 15,
     HfsPlus = 16,
 

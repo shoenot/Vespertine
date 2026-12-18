@@ -10,10 +10,10 @@ use vsys::{
     sys_change_owner,
     sys_change_permissions,
     sys_close,
+    sys_describe,
     sys_file_sync,
     sys_read,
     sys_seek,
-    sys_describe,
     sys_write,
 };
 
@@ -57,9 +57,7 @@ impl File {
 
     pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
 
-    pub fn stat(&self) -> Result<FileStat, Error> {
-        Ok(sys_describe::<FileStat>(self.handle)?)
-    }
+    pub fn stat(&self) -> Result<FileStat, Error> { Ok(sys_describe::<FileStat>(self.handle)?) }
 
     pub fn seek(&self, from: SeekFrom) -> Result<usize, Error> {
         let (offset, whence) = match from {

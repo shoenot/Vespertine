@@ -1,7 +1,43 @@
 use core::arch::asm;
 
 use vespertine_abi::{
-    AccessRights, CapabilityID, ChannelGrant, DirectoryOp, DiskUsage, FileOp, FileStat, FsStats, GrantRequest, HandleID, ImageRequest, Invocation, IoCompletion, LocalOp, MemPoolOp, NotificationOp, PortEvent, PortOp, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcSignalSet, RootMode, Signal, SocketOp, SpawnCredentials, SpawnRequest, SysError, SysInfoSnapshot, TaskGroupInfo, TaskGroupOp, UserID, View, VmoOp, VolumeOp, WaitItem
+    AccessRights,
+    CapabilityID,
+    ChannelGrant,
+    DirectoryOp,
+    DiskUsage,
+    FileOp,
+    FileStat,
+    FsStats,
+    GrantRequest,
+    HandleID,
+    ImageRequest,
+    Invocation,
+    IoCompletion,
+    LocalOp,
+    MemPoolOp,
+    NotificationOp,
+    PortEvent,
+    PortOp,
+    ProcInfo,
+    ProcManOp,
+    ProcOp,
+    ProcSignal,
+    ProcSignalSet,
+    RootMode,
+    Signal,
+    SocketOp,
+    SpawnCredentials,
+    SpawnRequest,
+    SysError,
+    SysInfoSnapshot,
+    TaskGroupInfo,
+    TaskGroupOp,
+    UserID,
+    View,
+    VmoOp,
+    VolumeOp,
+    WaitItem,
 };
 
 use crate::SyscallResult;
@@ -194,9 +230,7 @@ pub fn sys_wait_many_until(items: &mut [WaitItem], count: usize, deadline_ns: u6
     sys_invoke(HandleID::LOCAL, &Invocation::Local(op))
 }
 
-pub fn sys_wait_many(items: &mut [WaitItem], count: usize) -> SyscallResult<usize> {
-    sys_wait_many_until(items, count, NO_DEADLINE)
-}
+pub fn sys_wait_many(items: &mut [WaitItem], count: usize) -> SyscallResult<usize> { sys_wait_many_until(items, count, NO_DEADLINE) }
 
 /// Like sys_wait_many_until, with the deadline `timeout_ns` from now.
 pub fn sys_wait_many_timeout(items: &mut [WaitItem], count: usize, timeout_ns: u64) -> SyscallResult<usize> {
@@ -260,13 +294,9 @@ pub fn sys_write(handle: HandleID, buffer_ptr: *const u8, len: usize, offset: us
     sys_invoke(handle, &Invocation::Write { offset, buffer_ptr: buffer_ptr as usize, len })
 }
 
-pub fn sys_set_size(handle: HandleID, size: usize) -> SyscallResult<()> {
-    sys_invoke(handle, &Invocation::SetSize { size }).map(|_| ())
-}
+pub fn sys_set_size(handle: HandleID, size: usize) -> SyscallResult<()> { sys_invoke(handle, &Invocation::SetSize { size }).map(|_| ()) }
 
-pub fn sys_kill(handle: HandleID, reason: u32) -> SyscallResult<()> {
-    sys_invoke(handle, &Invocation::Terminate { reason }).map(|_| ())
-}
+pub fn sys_kill(handle: HandleID, reason: u32) -> SyscallResult<()> { sys_invoke(handle, &Invocation::Terminate { reason }).map(|_| ()) }
 
 pub unsafe trait ViewReply: Sized {
     const VIEW: View;
@@ -560,4 +590,3 @@ pub fn sys_create_port(pool: HandleID, capacity: usize) -> SyscallResult<HandleI
 pub fn sys_port_subscribe(port: HandleID, source: HandleID, signals: Signal, cookie: u64) -> SyscallResult<HandleID> {
     sys_invoke(port, &Invocation::Port(PortOp::Subscribe { source, cookie, signals })).map(HandleID)
 }
-

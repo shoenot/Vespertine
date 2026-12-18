@@ -6,7 +6,11 @@ use core::sync::atomic::{
     Ordering,
 };
 
-use hal::boot::{BootMemoryKind, BootMemoryRegion, for_each_memory_region};
+use hal::boot::{
+    BootMemoryKind,
+    BootMemoryRegion,
+    for_each_memory_region,
+};
 use hal::mmu::PageSize;
 
 pub use crate::memory::{
@@ -90,7 +94,9 @@ impl Allocator {
         self.freelist = [0; ORDER_MAX + 1];
 
         for_each_memory_region(|r| {
-            if r.kind != BootMemoryKind::Usable { return }
+            if r.kind != BootMemoryKind::Usable {
+                return;
+            }
             let Some((s, e)) = page_span(&r) else { return };
             self.free_range(s, if e == le { pfndb_phys } else { e });
         });
@@ -240,7 +246,9 @@ impl Allocator {
         let (mut pfn, end) = (start / PAGE_SIZE_4K, end / PAGE_SIZE_4K);
         while pfn < end {
             let mut order = (pfn.trailing_zeros() as usize).min(ORDER_MAX);
-            while (1 << order) > end - pfn { order -= 1 };
+            while (1 << order) > end - pfn {
+                order -= 1
+            }
             self.free_order(pfn * PAGE_SIZE_4K, order);
             pfn += 1 << order;
         }

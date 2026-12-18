@@ -1,10 +1,30 @@
-use core::{ptr::{null, null_mut}, sync::atomic::{AtomicUsize, Ordering}};
-
 use alloc::sync::Arc;
-use hal::interrupts::{disable_interrupts, enable_interrupts};
+use core::ptr::null_mut;
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 
-use crate::{cpu::{KernelCoreData, current_core_mut}, impl_queue_methods, object::interrupt::InterruptInner, process::KERNEL_PROCESS, sched::{ThreadState, dispatch::{cancel_block_if_awoken, create_tcb, wake_thread}, priority::ThreadPriority, scheduler::ScheduleReason}};
+use hal::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+};
 
+use crate::cpu::{
+    KernelCoreData,
+    current_core_mut,
+};
+use crate::impl_queue_methods;
+use crate::object::interrupt::InterruptInner;
+use crate::process::KERNEL_PROCESS;
+use crate::sched::ThreadState;
+use crate::sched::dispatch::{
+    cancel_block_if_awoken,
+    create_tcb,
+    wake_thread,
+};
+use crate::sched::priority::ThreadPriority;
+use crate::sched::scheduler::ScheduleReason;
 
 const DEFERRED_SLOTS: usize = 256;
 
@@ -38,7 +58,9 @@ pub extern "C" fn interrupt_worker(_arg: usize) -> ! {
 
         loop {
             let item = current_core_mut().deferred_interrupts.lock().pop();
-            if item.is_null() { break };
+            if item.is_null() {
+                break;
+            };
             let inner = unsafe { Arc::from_raw(item) }; // the queue's reference, released after delivery
             inner.deliver();
         }

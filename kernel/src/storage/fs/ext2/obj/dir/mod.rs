@@ -41,7 +41,9 @@ use crate::storage::fs::ext2::structs::{
     DiskInode,
 };
 use crate::storage::fs::ext2::{
-    Allocation, Ext2Error, Ext2FileSystem,
+    Allocation,
+    Ext2Error,
+    Ext2FileSystem,
 };
 use crate::sync::RwLock;
 use crate::time::get_realtime;

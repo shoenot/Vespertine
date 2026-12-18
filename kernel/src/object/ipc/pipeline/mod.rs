@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -35,6 +34,7 @@ use crate::executor::waiter::{
     wake_all,
 };
 use crate::memory::pool::PoolReservation;
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -370,11 +370,9 @@ impl PacketPipeEnd {
 impl KernelObject for PacketPipeEnd {
     fn type_name(&self) -> &'static str { "PacketPipe" }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match (self.side, invocation) {
-            (Side::Source, Invocation::Read { buffer_ptr, len, .. }) => {
-                read(&self.queue, ctx, buffer_ptr, len, false).await
-            },
+            (Side::Source, Invocation::Read { buffer_ptr, len, .. }) => read(&self.queue, ctx, buffer_ptr, len, false).await,
             (Side::Source, Invocation::Socket(SocketOp::TryRead { buffer_ptr, len })) => {
                 read(&self.queue, ctx, buffer_ptr, len, true).await
             },
@@ -396,9 +394,7 @@ impl KernelObject for PacketPipeEnd {
                 )
                 .await
             },
-            (_, Invocation::Wait(signal)) => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            (_, Invocation::Wait(signal)) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

@@ -18,6 +18,7 @@ use crate::cpu::{
 };
 use crate::object::handle::HandleTable;
 use crate::object::invoke::InvokeContext;
+use crate::process::task_group::TaskGroup;
 use crate::process::{
     ProcTermination,
     Process,
@@ -36,7 +37,6 @@ use crate::time::{
     ns_to_ticks,
     sleep,
 };
-use crate::process::task_group::TaskGroup;
 
 const NO_TARGET: usize = usize::MAX;
 const DEFERRED: u8 = 1;

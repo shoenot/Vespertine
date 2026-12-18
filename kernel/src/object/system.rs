@@ -1,15 +1,13 @@
-use crate::object::reply;
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::ptr;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    View,
     Invocation,
     SYSINFO_SNAPSHOT_SIZE,
     SysInfoSnapshot,
+    View,
 };
 
 use crate::memory::mem_stats;
@@ -19,6 +17,10 @@ use crate::object::invoke::{
 };
 use crate::object::obj::KernelObject;
 use crate::object::volume::Volume;
+use crate::object::{
+    HandleAuthority,
+    reply,
+};
 use crate::time::get_uptime_ns;
 use crate::{
     KERNEL_ARCHITECTURE,
@@ -49,7 +51,7 @@ fn encode_string<const N: usize>(value: &str) -> Option<([u8; N], u32)> {
 impl KernelObject for System {
     fn type_name(&self) -> &'static str { "SysInfo" }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Describe { view: View::System, buffer_ptr, len } => {
                 let (kernel_version, kernel_version_len) = encode_string::<64>(KERNEL_VERSION).unwrap();

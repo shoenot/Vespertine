@@ -29,8 +29,11 @@ pub mod cpu {
 
 #[cfg(target_arch = "x86_64")]
 pub mod entropy {
-    pub use crate::x86_64::cpu::entropy::{rdrand, rdseed};
     pub use crate::x86_64::cpu::cycles;
+    pub use crate::x86_64::cpu::entropy::{
+        rdrand,
+        rdseed,
+    };
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -73,13 +76,13 @@ pub mod boot {
         BootFramebuffer,
         BootMemoryKind,
         BootMemoryRegion,
+        capture,
         check,
         direct_map_offset,
         for_each_memory_region,
         framebuffer,
         initrd,
         volume_boot_record,
-        capture,
     };
 }
 
@@ -113,8 +116,10 @@ pub mod interrupts {
         init_ioapic as init_platform_interrupts,
         route_isa_irq,
     };
-    pub use crate::x86_64::apic::lapic::compose_msi_message;
-    pub use crate::x86_64::apic::lapic::hardware_id_for_core;
+    pub use crate::x86_64::apic::lapic::{
+        compose_msi_message,
+        hardware_id_for_core,
+    };
     pub use crate::x86_64::interrupts::{
         RESCHEDULE_IPI_VECTOR,
         TIMER_VECTOR,

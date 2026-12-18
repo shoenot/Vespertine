@@ -20,8 +20,12 @@ use vespertine_abi::tag::{
     CAP_FRAMEBUFFER,
     CAP_TERM_CONNECT,
 };
-use vespertine_abi::{ProcSignal, Signal};
+use vespertine_abi::{
+    ProcSignal,
+    Signal,
+};
 use vrt::thread as rt_thread;
+use vstd::Exec;
 use vstd::fb::Framebuffer;
 use vstd::log::SystemLog;
 use vstd::packet::{
@@ -33,7 +37,9 @@ use vstd::packet::{
     encode_reply,
 };
 use vstd::portal::{
-    accept_handle, create_portal, offer_handle
+    accept_handle,
+    create_portal,
+    offer_handle,
 };
 use vstd::prelude::*;
 use vstd::proc::Waiter;
@@ -51,7 +57,6 @@ use vstd::term::control::{
 };
 use vstd::time::Time;
 use vstd::vreg::VRegistryClient;
-use vstd::Exec;
 use vsys::{
     sys_read,
     sys_write_bytes,
@@ -222,7 +227,9 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
                     });
 
                     if !check_flag(grid.termios.c_lflag, ICANON) {
-                        if let [byte] = translated[..] && let Some(signal) = isig_signal(&grid.termios, byte) {
+                        if let [byte] = translated[..] &&
+                            let Some(signal) = isig_signal(&grid.termios, byte)
+                        {
                             signal_job(job.as_ref(), signal, &log)?;
                         } else if !translated.is_empty() {
                             grid.input.enqueue(&translated);
@@ -501,8 +508,8 @@ fn accept_job_input(accept: &Socket) -> Result<JobInput, Error> {
 }
 
 fn interrupt_job(job: &Option<JobInput>, log: &SystemLog) -> Result<(), Error> {
-    if let Some(group) = job.as_ref().and_then(|job| job.group.as_ref())
-        && let Err(e) = group.interrupt()
+    if let Some(group) = job.as_ref().and_then(|job| job.group.as_ref()) &&
+        let Err(e) = group.interrupt()
     {
         log.write_string(format!("Could not send interrupt: {e}"))?;
     }
@@ -523,8 +530,8 @@ fn isig_signal(termios: &Termios, byte: u8) -> Option<ProcSignal> {
 }
 
 fn signal_job(job: Option<&JobInput>, signal: ProcSignal, log: &SystemLog) -> Result<(), Error> {
-    if let Some(group) = job.and_then(|job| job.group.as_ref())
-        && let Err(e) = group.signal(signal)
+    if let Some(group) = job.and_then(|job| job.group.as_ref()) &&
+        let Err(e) = group.signal(signal)
     {
         log.write_string(format!("Could not send {}: {e}", signal.name()))?;
     }

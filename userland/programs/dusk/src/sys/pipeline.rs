@@ -3,7 +3,12 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::AccessRights;
-use vespertine_abi::tag::{CAP_APP_TERM_REPLY, CAP_APP_TERM_REQUEST, CAP_TERM_CONNECT, is_attachment};
+use vespertine_abi::tag::{
+    CAP_APP_TERM_REPLY,
+    CAP_APP_TERM_REQUEST,
+    CAP_TERM_CONNECT,
+    is_attachment,
+};
 use vrt::thread::{
     self,
     JoinHandle,
@@ -13,12 +18,30 @@ use vstd::fs::{
     Path,
     resolve_from,
 };
-use vstd::launcher::{Designated, Launcher, MAX_DESIGNATED, designate, grant};
-use vstd::portal::{accept_handle, offer_handle};
+use vstd::launcher::{
+    Designated,
+    Launcher,
+    MAX_DESIGNATED,
+    designate,
+    grant,
+};
+use vstd::portal::{
+    accept_handle,
+    offer_handle,
+};
 use vstd::socket::Socket;
 use vstd::task_group::TaskGroup;
 use vstd::vreg::VRegistryClient;
-use vstd::{Error, ErrorKind, Exec, Process, Read, SuspendedProcess, Write, env};
+use vstd::{
+    Error,
+    ErrorKind,
+    Exec,
+    Process,
+    Read,
+    SuspendedProcess,
+    Write,
+    env,
+};
 
 use crate::error::{
     launch_error,
@@ -145,15 +168,21 @@ fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: 
 }
 
 fn spawn_stages(
-    stages: Vec<Stage>, context: &ShellContext, mut input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>,
+    stages: Vec<Stage>,
+    context: &ShellContext,
+    mut input: Socket,
+    group: &TaskGroup,
+    reports: &mut Vec<JoinHandle>,
 ) -> Result<(Vec<Pending>, Socket), ShellResult> {
     let mut launcher = Launcher::connect().map_err(pipeline_launch_error)?;
     let mut registry = VRegistryClient::connect().map_err(pipeline_launch_error)?;
     let mut pending = Vec::with_capacity(stages.len());
 
-    let capabilities: Vec<_> = env::capabilities().iter().copied().filter(|grant| {
-        matches!(grant.capability, CAP_APP_TERM_REQUEST | CAP_APP_TERM_REPLY) || is_attachment(grant.capability)
-    }).collect();
+    let capabilities: Vec<_> = env::capabilities()
+        .iter()
+        .copied()
+        .filter(|grant| matches!(grant.capability, CAP_APP_TERM_REQUEST | CAP_APP_TERM_REPLY) || is_attachment(grant.capability))
+        .collect();
 
     for Stage { name, args, grants } in stages {
         let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
@@ -169,7 +198,8 @@ fn spawn_stages(
         };
 
         let designated = designations(&name, &args, &grants, context)?;
-        let exec = exec.args(args)
+        let exec = exec
+            .args(args)
             .source(&input)
             .sink(&child_output)
             .report(&child_report)

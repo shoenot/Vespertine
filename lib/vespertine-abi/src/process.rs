@@ -189,15 +189,8 @@ pub enum ProcSignal {
 }
 
 impl ProcSignal {
-    pub const KINDS: [Self; 7] = [
-        Self::Kill, 
-        Self::Interrupt, 
-        Self::Terminate, 
-        Self::Hangup, 
-        Self::Quit, 
-        Self::ChildExited, 
-        Self::WindowChanged,
-    ];
+    pub const KINDS: [Self; 7] =
+        [Self::Kill, Self::Interrupt, Self::Terminate, Self::Hangup, Self::Quit, Self::ChildExited, Self::WindowChanged];
 
     pub const fn from_raw(code: u32) -> Option<Self> {
         match code {
@@ -262,9 +255,5 @@ impl ProcSignalSet {
 
     pub const fn is_empty(self) -> bool { self.0 == 0 }
 
-    pub fn iter(self) -> impl Iterator<Item = ProcSignal> {
-        ProcSignal::KINDS.into_iter().filter(move |signal| self.contains(*signal))
-    }
+    pub fn iter(self) -> impl Iterator<Item = ProcSignal> { ProcSignal::KINDS.into_iter().filter(move |signal| self.contains(*signal)) }
 }
-
-

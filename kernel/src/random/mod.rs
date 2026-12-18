@@ -1,11 +1,37 @@
-use core::{future::poll_fn, mem, pin::pin, sync::atomic::{AtomicBool, AtomicU64, Ordering}, task::Poll};
+use core::future::poll_fn;
+use core::mem;
+use core::pin::pin;
+use core::sync::atomic::{
+    AtomicBool,
+    AtomicU64,
+    Ordering,
+};
+use core::task::Poll;
 
-use hal::{entropy::{cycles, rdrand, rdseed}, interrupts::{TrapFrame, disable_interrupts, enable_interrupts, interrupts_enabled}, timer::ns_to_ticks};
-use vrand::{Blake2s, Blake2s256, ChaCha20, secure_zero};
+use hal::entropy::{
+    cycles,
+    rdrand,
+    rdseed,
+};
+use hal::interrupts::TrapFrame;
+use hal::timer::ns_to_ticks;
+use vrand::{
+    Blake2s256,
+    ChaCha20,
+    secure_zero,
+};
 
-use crate::{cpu::current_core_mut, executor::async_sleep::sleep_until_ticks, interrupts::IrqGuard, klogln, object::{InvocationResult, invoke::InvokeContext}, sync::SpinLock, time::{get_rtc_unix_timestamp, get_time}};
-
-
+use crate::cpu::current_core_mut;
+use crate::executor::async_sleep::sleep_until_ticks;
+use crate::interrupts::IrqGuard;
+use crate::klogln;
+use crate::object::InvocationResult;
+use crate::object::invoke::InvokeContext;
+use crate::sync::SpinLock;
+use crate::time::{
+    get_rtc_unix_timestamp,
+    get_time,
+};
 
 const READY_BITS: usize = 256;
 const SMALL_REQUEST: usize = 128;
@@ -17,7 +43,7 @@ struct Pool {
 
 static POOL: SpinLock<Pool> = SpinLock::new(Pool { hasher: Blake2s256::new(), credited: 0 });
 static BASE_KEY: SpinLock<[u8; 32]> = SpinLock::new([0; 32]);
-static GENERATION: AtomicU64 = AtomicU64::new(0);   // only written while holding BASE_KEY
+static GENERATION: AtomicU64 = AtomicU64::new(0); // only written while holding BASE_KEY
 static READY: AtomicBool = AtomicBool::new(false);
 
 pub fn mix(data: &[u8]) { POOL.lock().hasher.update(data); }
@@ -50,7 +76,9 @@ pub fn reseed(force: bool) {
         return;
     }
 
-    if let Some(v) = rdrand() { mix(&v.to_le_bytes()) };
+    if let Some(v) = rdrand() {
+        mix(&v.to_le_bytes())
+    };
     let (mut key, credited) = extract();
     {
         let mut base = BASE_KEY.lock();
@@ -101,12 +129,18 @@ fn with_core<R>(f: impl FnOnce(&mut ChaCha20) -> R) -> R {
 
 pub fn fill_bytes(dest: &mut [u8]) {
     if dest.len() <= SMALL_REQUEST {
-        with_core(|g| { g.fill_bytes(dest); g.ratchet(); });
+        with_core(|g| {
+            g.fill_bytes(dest);
+            g.ratchet();
+        });
         return;
     }
 
     let mut key = [0u8; 32];
-    with_core(|g| { g.fill_bytes(&mut key); g.ratchet(); });
+    with_core(|g| {
+        g.fill_bytes(&mut key);
+        g.ratchet();
+    });
     let mut bulk = ChaCha20::new(&key, &[0; 12]);
     secure_zero(&mut key);
     bulk.fill_bytes(dest);
@@ -131,10 +165,20 @@ impl InterruptPool {
 
 #[inline(always)]
 fn sipround(v: &mut [u64; 4]) {
-    v[0] = v[0].wrapping_add(v[1]); v[1] = v[1].rotate_left(13); v[1] ^= v[0]; v[0] = v[0].rotate_left(32);
-    v[2] = v[2].wrapping_add(v[3]); v[3] = v[3].rotate_left(16); v[3] ^= v[2];
-    v[0] = v[0].wrapping_add(v[3]); v[3] = v[3].rotate_left(21); v[3] ^= v[0];
-    v[2] = v[2].wrapping_add(v[1]); v[1] = v[1].rotate_left(17); v[1] ^= v[2]; v[2] = v[2].rotate_left(32);
+    v[0] = v[0].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(13);
+    v[1] ^= v[0];
+    v[0] = v[0].rotate_left(32);
+    v[2] = v[2].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(16);
+    v[3] ^= v[2];
+    v[0] = v[0].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(21);
+    v[3] ^= v[0];
+    v[2] = v[2].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(17);
+    v[1] ^= v[2];
+    v[2] = v[2].rotate_left(32);
 }
 
 pub fn add_interrupt_entropy(frame: &TrapFrame) {
@@ -143,8 +187,12 @@ pub fn add_interrupt_entropy(frame: &TrapFrame) {
 
     let a = cycles();
     let b = frame.instruction_pointer ^ (frame.vector() as u64).rotate_left(56);
-    p.state[3] ^= a; sipround(&mut p.state); p.state[0] ^= a;
-    p.state[3] ^= b; sipround(&mut p.state); p.state[0] ^= b;
+    p.state[3] ^= a;
+    sipround(&mut p.state);
+    p.state[0] ^= a;
+    p.state[3] ^= b;
+    sipround(&mut p.state);
+    p.state[0] ^= b;
 
     p.count += 1;
     if p.count >= 64 {
@@ -162,17 +210,24 @@ pub fn add_interrupt_entropy(frame: &TrapFrame) {
 pub fn init() {
     let mut credited = 0;
     for _ in 0..4 {
-        if let Some(v) = rdseed() { mix_credited(&v.to_le_bytes(), 64); credited += 64; }
+        if let Some(v) = rdseed() {
+            mix_credited(&v.to_le_bytes(), 64);
+            credited += 64;
+        }
     }
     for _ in 0..4 {
-        if let Some(v) = rdrand() { mix(&v.to_le_bytes()); }
+        if let Some(v) = rdrand() {
+            mix(&v.to_le_bytes());
+        }
     }
 
     // these make each boot and each machine different
     mix(&cycles().to_le_bytes());
     mix(&get_rtc_unix_timestamp().to_le_bytes());
     mix(&(hal::cpu::current_hardware_id() as u64).to_le_bytes());
-    if let Some(brand) = hal::cpu::cpu_brand_bytes() { mix(&brand); }
+    if let Some(brand) = hal::cpu::cpu_brand_bytes() {
+        mix(&brand);
+    }
     hal::boot::for_each_memory_region(|r| {
         mix(&r.base.to_le_bytes());
         mix(&r.length.to_le_bytes());
@@ -189,9 +244,13 @@ pub async fn reseed_task() {
     let mut interval_s: usize = 1;
     loop {
         crate::executor::async_sleep::sleep_async(interval_s * 1000).await;
-        if let Some(v) = rdseed() { mix_credited(&v.to_le_bytes(), 64); }
+        if let Some(v) = rdseed() {
+            mix_credited(&v.to_le_bytes(), 64);
+        }
         reseed(false);
-        if is_ready() { interval_s = (interval_s * 2).min(60); }
+        if is_ready() {
+            interval_s = (interval_s * 2).min(60);
+        }
     }
 }
 
@@ -202,7 +261,11 @@ async fn jitter_round() {
     let deadline = get_time().saturating_add(ns_to_ticks(JITTER_NS));
 
     let mut sleep = pin!(sleep_until_ticks(deadline));
-    poll_fn(|cx| { let _ = sleep.as_mut().poll(cx); Poll::Ready(()) }).await;
+    poll_fn(|cx| {
+        let _ = sleep.as_mut().poll(cx);
+        Poll::Ready(())
+    })
+    .await;
 
     let mut state = [cycles(), 0, 0, 0];
     let mut spins: u64 = 0;
@@ -224,11 +287,14 @@ async fn jitter_round() {
 async fn yield_now() {
     let mut yielded = false;
     poll_fn(|cx| {
-        if yielded { return Poll::Ready(()); }
+        if yielded {
+            return Poll::Ready(());
+        }
         yielded = true;
         cx.waker().wake_by_ref();
         Poll::Pending
-    }).await
+    })
+    .await
 }
 
 pub async fn wait_ready() {

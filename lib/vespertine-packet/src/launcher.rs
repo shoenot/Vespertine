@@ -10,6 +10,7 @@ use vespertine_abi::{
 };
 
 use crate::Error;
+use crate::packet::RecordDescriptor;
 use crate::packet::record::Field::*;
 use crate::packet::record::{
     BYTES,
@@ -18,7 +19,6 @@ use crate::packet::record::{
     TEXT,
     encode_record,
 };
-use crate::packet::RecordDescriptor;
 
 type PortalOfferId = usize;
 pub const MAX_CAPABILITY_OFFERS: usize = 288;
@@ -123,9 +123,7 @@ pub fn positive(value: u64) -> Result<usize, Error> {
 impl ExecuteRequest {
     pub fn validate(&self) -> Result<(), Error> {
         let invalid = || Error::invalid_argument("invalid launch options".into());
-        if self.adapter_data.len() > 4096 || self.startup.len() > STARTUP_MAX ||
-            (self.bundle_only && self.executable_offer.is_none())
-        {
+        if self.adapter_data.len() > 4096 || self.startup.len() > STARTUP_MAX || (self.bundle_only && self.executable_offer.is_none()) {
             return Err(invalid());
         }
         if let Some(entry) = &self.entrypoint {
@@ -146,7 +144,8 @@ impl ExecuteRequest {
             self.app_name.len() > MAX_APP_NAME ||
             self.arguments.len() > MAX_ARGUMENTS ||
             self.arguments.iter().any(|arg| arg.len() > MAX_ARGUMENT_LENGTH) ||
-            self.capability_offers.len() > MAX_CAPABILITY_OFFERS {
+            self.capability_offers.len() > MAX_CAPABILITY_OFFERS
+        {
             return Err(Error::invalid_argument("launch request exceeds service limits".into()));
         }
         if self.designated.len() > MAX_DESIGNATED || self.designated.iter().any(|d| d.path.len() > MAX_DESIGNATED_PATH) {
@@ -218,7 +217,7 @@ impl ExecuteRequest {
                 Number(self.bundle_only as u64),
                 Text(&self.runtime),
                 Number(self.caught.bits()),
-                List(self.entrypoint.iter().map(|s| Text(s)).collect())
+                List(self.entrypoint.iter().map(|s| Text(s)).collect()),
             ],
         )?)
     }
@@ -347,16 +346,8 @@ impl ExecuteRequest {
             sink_offer: *sink as usize,
             executable_offer: optional(*executable)?,
             report_offer: optional(*report)?,
-            root: PlaceOffer {
-                offer: positive(*root_offer)?,
-                rights: decode_rights(*root_rights)?,
-                below: decode_rights(*root_below)?,
-            },
-            cwd: PlaceOffer {
-                offer: positive(*cwd_offer)?,
-                rights: decode_rights(*cwd_rights)?,
-                below: decode_rights(*cwd_below)?,
-            },
+            root: PlaceOffer { offer: positive(*root_offer)?, rights: decode_rights(*root_rights)?, below: decode_rights(*root_below)? },
+            cwd: PlaceOffer { offer: positive(*cwd_offer)?, rights: decode_rights(*cwd_rights)?, below: decode_rights(*cwd_below)? },
             designated,
             capability_offers,
             task_group_offer: optional(*task_group)?,

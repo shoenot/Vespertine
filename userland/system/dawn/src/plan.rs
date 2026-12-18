@@ -13,10 +13,11 @@ use vconfig::policy::{
     BindRule,
     Grants,
 };
-use vespertine_abi::{Delegation, tag::*};
+use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
     CapabilityID,
+    Delegation,
 };
 use vstd::prelude::*;
 
@@ -41,33 +42,19 @@ pub const CATALOG: &[CapSpec] = &[
     CapSpec { name: "term-connect", supplier: Supplier::Caller, slots: &[(CAP_TERM_CONNECT, R::READ)] },
     CapSpec { name: "term-control", supplier: Supplier::Caller, slots: &[(CAP_APP_TERM_REQUEST, R::WRITE), (CAP_APP_TERM_REPLY, R::READ)] },
     CapSpec { name: "launch-unrestricted", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
-    CapSpec { name: "launch", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)]},
+    CapSpec { name: "launch", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
 ];
-
 
 #[derive(Debug)]
 pub enum PlannedBind {
     Service(String),
-    Capability {
-        spec: &'static CapSpec,
-        scope: Scope,
-    },
-    Device {
-        name: String,
-        at: String,
-        rights: R,
-    },
-    Tree {
-        path: String,
-        at: String,
-        rights: R,
-        scope: Scope,
-    },
+    Capability { spec: &'static CapSpec, scope: Scope },
+    Device { name: String, at: String, rights: R },
+    Tree { path: String, at: String, rights: R, scope: Scope },
     Home { rights: R },
     System { rights: R },
     Account { rights: R },
 }
-
 
 #[derive(Debug)]
 pub struct PlannedAccept {
@@ -128,9 +115,10 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
         };
         if want.optional {
             match &key {
-                BindKey::Device(_) if (rights(&want.rights)? & rights(&allow.rights)?) .is_empty() => continue,
+                BindKey::Device(_) if (rights(&want.rights)? & rights(&allow.rights)?).is_empty() => continue,
                 BindKey::Tree(_) | BindKey::Home | BindKey::Account | BindKey::System
-                    if !(rights(&want.rights)? & rights(&allow.rights)?).contains(R::TRAVERSE) => {
+                    if !(rights(&want.rights)? & rights(&allow.rights)?).contains(R::TRAVERSE) =>
+                {
                     continue;
                 },
                 _ => {},
@@ -140,7 +128,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
             match &key {
                 BindKey::Tree(_) => {},
                 BindKey::Capability(name) if name == "procman-list" => {},
-                _ => return Err(Error::invalid_argument(format!( "unsupported independent binding {key:?}"))),
+                _ => return Err(Error::invalid_argument(format!("unsupported independent binding {key:?}"))),
             }
             Scope::Independent
         } else {
@@ -168,7 +156,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
                 };
                 let rights = tree_rights(want, allow)?;
                 if scope == Scope::Independent && !(R::READ | R::LIST | R::TRAVERSE).contains(rights) {
-                    return Err(Error::access_denied(format!("independent tree {path} must be read only")))
+                    return Err(Error::access_denied(format!("independent tree {path} must be read only")));
                 }
                 PlannedBind::Tree { path, at, rights, scope }
             },
@@ -186,16 +174,27 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
                 false => Err(Error::invalid_argument(format!("duplicate binding {key:?} at {at}"))),
             };
         }
-        if let Some(parent) = caller && !parent.permits(&mut bind, account) {
-            if want.optional { continue };
+        if let Some(parent) = caller &&
+            !parent.permits(&mut bind, account)
+        {
+            if want.optional {
+                continue;
+            };
             return Err(Error::access_denied(format!("caller cannot supply {key:?}")));
         }
         placed.push((key, at));
         binds.push(bind);
     }
 
-    if binds.iter().filter(|b| matches!(b, PlannedBind::Capability { spec, .. }
-        if matches!(spec.name, "launch" | "launch-unrestricted"))).count() > 1 {
+    if binds
+        .iter()
+        .filter(|b| {
+            matches!(b, PlannedBind::Capability { spec, .. }
+        if matches!(spec.name, "launch" | "launch-unrestricted"))
+        })
+        .count() >
+        1
+    {
         return Err(Error::invalid_argument("multiple launcher grants".into()));
     }
 
@@ -205,7 +204,9 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
             return Err(Error::invalid_argument(format!("duplicate accept '{}'", want.capability)));
         }
         if !allows.accepts.iter().any(|allow| allow.capability == want.capability) {
-            if want.optional { continue };
+            if want.optional {
+                continue;
+            };
             return Err(Error::access_denied(format!("policy does not allow accepting '{}'", want.capability)));
         }
         accepts.push(PlannedAccept { spec: spec(&want.capability, Supplier::Caller)?, optional: want.optional });
@@ -230,7 +231,10 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
         (false, _) => None,
         (true, false) => return Err(Error::access_denied("policy does not allow inheriting the caller's view".into())),
         (true, true) => {
-            if has(|bind| !matches!(bind, PlannedBind::Capability { .. })) || !wants.cwd.rights.is_empty() || !wants.arguments.rights.is_empty() {
+            if has(|bind| !matches!(bind, PlannedBind::Capability { .. })) ||
+                !wants.cwd.rights.is_empty() ||
+                !wants.arguments.rights.is_empty()
+            {
                 return Err(Error::invalid_argument(
                     "an app that inherits its view cannot declare namespace binds, [cwd], or [arguments]".into(),
                 ));
@@ -250,8 +254,10 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
 }
 
 fn allowed_bind<'a>(allows: &'a [BindRule], key: &BindKey, independent: bool) -> Result<&'a BindRule, Error> {
-    allows.iter().find(|rule| rule.independent == independent && rule.key().ok().as_ref() == Some(key))
-        .ok_or_else(|| Error::access_denied(format!( "policy does not allow binding {key:?} with independent={independent}").into()))
+    allows
+        .iter()
+        .find(|rule| rule.independent == independent && rule.key().ok().as_ref() == Some(key))
+        .ok_or_else(|| Error::access_denied(format!("policy does not allow binding {key:?} with independent={independent}").into()))
 }
 
 fn spec(name: &str, supplier: Supplier) -> Result<&'static CapSpec, Error> {
@@ -346,17 +352,16 @@ impl LaunchPlan {
                 });
                 limit.is_some_and(|held| narrow_tree(rights, held))
             },
-            PlannedBind::Service(name) => self.binds.iter().any(|bind| { 
-                matches!(bind, PlannedBind::System { .. }) || matches!(bind, PlannedBind::Service(held) if held == name) 
-            }),
+            PlannedBind::Service(name) => self
+                .binds
+                .iter()
+                .any(|bind| matches!(bind, PlannedBind::System { .. }) || matches!(bind, PlannedBind::Service(held) if held == name)),
             PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted" => false,
-            PlannedBind::Capability { spec, .. } => {
-                self.binds.iter().any(|bind| {
-                    matches!(bind,
-                        PlannedBind::Capability { spec: held, scope: Scope::Shared } if held.name == spec.name
-                    )
-                })
-            },
+            PlannedBind::Capability { spec, .. } => self.binds.iter().any(|bind| {
+                matches!(bind,
+                    PlannedBind::Capability { spec: held, scope: Scope::Shared } if held.name == spec.name
+                )
+            }),
             PlannedBind::Device { name, rights, .. } => {
                 let mut limit = R::new();
                 for bind in &self.binds {

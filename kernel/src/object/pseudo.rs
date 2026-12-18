@@ -1,12 +1,25 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::HandleAuthority;
-use async_trait::async_trait;
 use alloc::boxed::Box;
-use vespertine_abi::{FileOp, FileStat, Invocation, ObjectType, STAT_DEVICE_KERNEL};
-use vespertine_common::slab::PAGE_SIZE_4K;
 
-use crate::{object::{InvocationResult, KernelObject, fs::file::device_stat, invoke::{InvocationError, InvokeContext, output::encode_file_stat}}, random};
+use async_trait::async_trait;
+use vespertine_abi::{
+    FileOp,
+    Invocation,
+    View,
+};
+
+use crate::object::fs::file::device_stat;
+use crate::object::invoke::output::encode_file_stat;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    KernelObject,
+    reply,
+};
+use crate::random;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Random;
@@ -57,7 +70,6 @@ impl KernelObject for Random {
     }
 }
 
-
 #[derive(Debug, Clone, Copy)]
 pub struct Null;
 
@@ -68,15 +80,9 @@ impl KernelObject for Null {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let calling_rights = authority.rights;
         match invocation {
-            Invocation::Read { .. } => {
-                Ok(0)
-            },
-            Invocation::Write { len, .. } => {
-                Ok(len)
-            },
-            Invocation::SetSize { .. } | Invocation::File(FileOp::SetAppend { .. }) => {
-                Ok(0)
-            },
+            Invocation::Read { .. } => Ok(0),
+            Invocation::Write { len, .. } => Ok(len),
+            Invocation::SetSize { .. } | Invocation::File(FileOp::SetAppend { .. }) => Ok(0),
             Invocation::File(FileOp::Seek { .. }) | Invocation::File(FileOp::Sync) => Ok(0),
             Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let stat = device_stat(calling_rights);

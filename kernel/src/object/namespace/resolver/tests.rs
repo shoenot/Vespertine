@@ -1,7 +1,6 @@
 //! Resolver diagnostics for authority that a refactor could quietly widen:
 //! create slots and the empty directory bindings that hold a child's cwd.
 
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -25,8 +24,11 @@ use vespertine_abi::{
 
 use super::*;
 use crate::klogln;
-use crate::object::KernelObject;
 use crate::object::invoke::InvokeContext;
+use crate::object::{
+    HandleAuthority,
+    KernelObject,
+};
 use crate::storage::fs::backing::{
     AncestryClock,
     BackingDirectory,
@@ -107,7 +109,10 @@ impl MemDir {
         let files = self.0.files.read();
         let (id, object) = files.get(name).ok_or(Error::PathNotFound)?;
         let rights = request.authorize(ObjectType::File, Authority::new(available.below & RW, NONE))?;
-        Ok(BackingOpened { value: OpenValue::Object { id: id.clone(), description: object.clone(), delegation: Delegation::Inheritable }, rights })
+        Ok(BackingOpened {
+            value: OpenValue::Object { id: id.clone(), description: object.clone(), delegation: Delegation::Inheritable },
+            rights,
+        })
     }
 }
 

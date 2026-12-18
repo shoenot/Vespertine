@@ -28,9 +28,7 @@ impl SystemService {
         Ok(Self { handle })
     }
 
-    pub fn get_snapshot(&self) -> Result<SysInfoSnapshot, Error> {
-        Ok(sys_describe::<SysInfoSnapshot>(self.handle)?)
-    }
+    pub fn get_snapshot(&self) -> Result<SysInfoSnapshot, Error> { Ok(sys_describe::<SysInfoSnapshot>(self.handle)?) }
 }
 
 impl Drop for SystemService {

@@ -15,7 +15,12 @@ use vstd::typed::{
     DATETIME_HAS_OFFSET,
     DateTimeValue,
 };
-use vstd::{Error, Exec, Process, Read};
+use vstd::{
+    Error,
+    Exec,
+    Process,
+    Read,
+};
 
 fn sample_date() -> DateTimeValue {
     DateTimeValue {
@@ -33,7 +38,11 @@ fn next_packet(reader: &mut ServicePacketReader, source: &Socket) -> Result<Pack
 }
 
 fn wait_for_probe(child: &Process, mode: &str) -> Result<(), Error> {
-    use vespertine_abi::{ProcTermReason, Signal, WaitItem};
+    use vespertine_abi::{
+        ProcTermReason,
+        Signal,
+        WaitItem,
+    };
 
     let mut item = WaitItem { handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0) };
     if vsys::sys_wait_many_timeout(core::slice::from_mut(&mut item), 1, 5_000_000_000)? == 0 {

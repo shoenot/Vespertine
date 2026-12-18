@@ -60,10 +60,7 @@ pub const APP_QUERY: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD,
     name: "vespertine.vreg.ApplicationQuery",
     version: 1,
-    fields: &[
-        ("id", TEXT),
-        ("entrypoint", TEXT),
-    ],
+    fields: &[("id", TEXT), ("entrypoint", TEXT)],
 };
 
 pub fn decode_app_query(bytes: &[u8]) -> Result<(&str, Option<&str>), Error> {
@@ -147,20 +144,9 @@ impl ResolvedApplication {
         })
     }
 
+    pub fn target(&self) -> LaunchTarget { LaunchTarget { application: self.app_id.clone(), entrypoint: self.entrypoint.clone() } }
 
-    pub fn target(&self) -> LaunchTarget {
-        LaunchTarget {
-            application: self.app_id.clone(),
-            entrypoint: self.entrypoint.clone(),
-        }
-    }
-
-    pub fn into_target(self) -> LaunchTarget {
-        LaunchTarget {
-            application: self.app_id,
-            entrypoint: self.entrypoint,
-        }
-    }
+    pub fn into_target(self) -> LaunchTarget { LaunchTarget { application: self.app_id, entrypoint: self.entrypoint } }
 }
 
 fn validate_lengths(values: &[Field<'_>]) -> Result<(), Error> {
@@ -229,7 +215,9 @@ impl VRegistryClient {
     }
 
     pub fn resolve_app(&mut self, id: &str, entry: Option<&str>) -> Result<ResolvedApplication, Error> {
-        if entry == Some("") { return Err(Error::invalid_argument("empty entrypoint".into())) };
+        if entry == Some("") {
+            return Err(Error::invalid_argument("empty entrypoint".into()));
+        };
         let argument = encode_record(APP_QUERY, &[Field::Text(id), Field::Text(entry.unwrap_or_default())])?;
         let value = self.session.call(VREG_RESOLVE_APP_REQUEST, Some(&argument)).map_err(vreg_call_error)?;
         ResolvedApplication::decode(&value)
@@ -267,8 +255,5 @@ pub struct LaunchTarget {
 }
 
 impl LaunchTarget {
-    pub(crate) fn into_parts(self) -> (String, String) {
-        (self.application, self.entrypoint)
-    }
+    pub(crate) fn into_parts(self) -> (String, String) { (self.application, self.entrypoint) }
 }
-

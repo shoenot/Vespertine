@@ -3,10 +3,10 @@ use vespertine_abi::{
     ProcSignalSet,
 };
 use vsys::{
+    NO_DEADLINE,
     sys_claim_notifications,
     sys_close,
     sys_set_notification_mask,
-    NO_DEADLINE,
     sys_take,
 };
 

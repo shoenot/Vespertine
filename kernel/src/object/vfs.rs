@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::sync::atomic::{
@@ -23,15 +22,25 @@ use crate::memory::vmo::{
     AnonymousVmo,
     FileVmo,
 };
-use crate::object::invoke::output::encode_fs_stat;
 use crate::object::handle::HandleTable;
+use crate::object::invoke::output::encode_fs_stat;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
     ResolvedHandles,
 };
 use crate::object::{
-    FileMetadataChange, HandleEntry, InvocationResult, KObj, KernelFile, KernelObject, TimeSet, local, reply, stat_of
+    FileMetadataChange,
+    HandleAuthority,
+    HandleEntry,
+    InvocationResult,
+    KObj,
+    KernelFile,
+    KernelObject,
+    TimeSet,
+    local,
+    reply,
+    stat_of,
 };
 use crate::process::{
     Process,
@@ -208,11 +217,7 @@ impl KernelObject for FileDescription {
             },
             Invocation::File(FileOp::Seek { offset, whence }) => {
                 let current = self.cursor.load(Ordering::SeqCst) as i64;
-                let file_size = if *whence == 2 {
-                    stat_of(self.inner.as_ref(), authority, ctx).await?.size as i64
-                } else {
-                    0
-                };
+                let file_size = if *whence == 2 { stat_of(self.inner.as_ref(), authority, ctx).await?.size as i64 } else { 0 };
 
                 let new_cursor = match *whence {
                     0 => *offset,             // SEEK_SET
@@ -228,9 +233,7 @@ impl KernelObject for FileDescription {
                 self.cursor.store(new_cursor as usize, Ordering::SeqCst);
                 Ok(new_cursor as usize)
             },
-            Invocation::File(FileOp::ChangePermissions { new }) => {
-                self.change_metadata(FileMetadataChange::Permissions(*new)).await
-            },
+            Invocation::File(FileOp::ChangePermissions { new }) => self.change_metadata(FileMetadataChange::Permissions(*new)).await,
             Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new)).await,
             Invocation::Describe { view: View::FsStats, buffer_ptr, len } => {
                 let stat = self.inner.fs_stats().await?;

@@ -4,7 +4,10 @@ use core::mem::{
 };
 
 use vespertine_abi::{
-    FileStat, FsStats, IoCompletion, ProcInfo,
+    FileStat,
+    FsStats,
+    IoCompletion,
+    ProcInfo,
 };
 
 macro_rules! field {

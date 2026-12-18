@@ -9,8 +9,8 @@ use hal::mmu::{
 };
 
 use crate::memory::pmm::buddy_free_load;
-use crate::memory::{ALLOCATOR, GLOBAL_PMM};
 use crate::memory::vmo::reclaim_page_cache;
+use crate::memory::ALLOCATOR;
 
 /// free frames kept in reserve. below this, frame allocations give back page cache first
 /// so that the kernel heap can still finds pages.
@@ -38,7 +38,9 @@ pub struct Frame4K {
 impl Frame4K {
     pub fn allocate() -> Option<Self> {
         if let Some(phys) = ALLOCATOR.alloc(PageSize::Size4K) {
-            if buddy_free_load() < LOW_WATERMARK { reclaim(false) };
+            if buddy_free_load() < LOW_WATERMARK {
+                reclaim(false)
+            };
             return Some(Self { phys });
         }
         // out of frames: give back page cache and try once more

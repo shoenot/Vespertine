@@ -1,5 +1,3 @@
-use crate::object::HandleAuthority;
-use crate::object::port::Port;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -12,12 +10,14 @@ use vespertine_abi::{
 
 use crate::memory::pool::PoolState;
 use crate::memory::vmo::AnonymousVmo;
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::object::io_queue::IoQueue;
 use crate::object::obj::KernelObject;
+use crate::object::port::Port;
 use crate::object::vmo::VmoObject;
 use crate::process::current_process;
 
@@ -49,9 +49,7 @@ impl KernelObject for MemPool {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(
-        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -71,9 +69,7 @@ impl KernelObject for MemPool {
 
                 Ok(handle.0)
             },
-            Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes }) => {
-                self.state.request_expansion(additional_bytes)
-            },
+            Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes }) => self.state.request_expansion(additional_bytes),
             Invocation::MemPool(MemPoolOp::CreateIoQueue { entries }) => {
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let queue = Arc::new(IoQueue::new(entries, self.state())?);

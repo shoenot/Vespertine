@@ -1,10 +1,18 @@
-use crate::object::reply;
-use vespertine_abi::View;
 use alloc::boxed::Box;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    Delegation, DirEntryType, DirectoryOp, FileOp, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation
+    Delegation,
+    DirEntryType,
+    DirectoryOp,
+    FileOp,
+    FileStat,
+    FilesystemFlags,
+    FilesystemKind,
+    FsStats,
+    HandleID,
+    Invocation,
+    View,
 };
 
 use super::*;
@@ -14,22 +22,31 @@ use crate::object::fs::directory::{
     start_directory_list,
     validate_child_name,
 };
-use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
+use crate::object::invoke::output::{
+    encode_file_stat,
+    encode_fs_stat,
+};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::object::namespace::copy_path;
 use crate::object::{
-    FileMetadataChange, HandleAuthority, HandleEntry, InvocationResult, KernelObject, TimeSet
+    FileMetadataChange,
+    HandleAuthority,
+    HandleEntry,
+    InvocationResult,
+    KernelObject,
+    TimeSet,
+    reply,
 };
 use crate::process::current_process;
+use crate::read_consistently;
 use crate::storage::fs::backing::{
     CommitAt,
     RemoveKind,
     RootIssuer,
 };
-use crate::read_consistently;
 
 #[derive(Debug)]
 pub(crate) struct ProcessNamespace(Arc<Namespace>);
@@ -44,28 +61,22 @@ impl BackingGrant {
     pub(crate) async fn issued(issuer: &dyn RootIssuer, volume: Option<Identity>, rights: Authority) -> InvocationResult<Self> {
         let (id, dir) = issuer.issue();
         dir.authorize_directory(rights, directory_request(rights.here, rights.below)).await?;
-        Ok(Self(TreeGrant(Edge { node: Arc::new(Node::Backing { id, dir }), binding: None, volume, ceiling: rights, delegation: Delegation::Inheritable })))
+        Ok(Self(TreeGrant(Edge {
+            node: Arc::new(Node::Backing { id, dir }),
+            binding: None,
+            volume,
+            ceiling: rights,
+            delegation: Delegation::Inheritable,
+        })))
     }
 
-    pub(crate) fn into_entry(self) -> HandleEntry {
-        self.into_entry_with(Delegation::Inheritable)
-    }
+    pub(crate) fn into_entry(self) -> HandleEntry { self.into_entry_with(Delegation::Inheritable) }
 
-    pub(crate) fn into_entry_with(
-        self,
-        limit: Delegation,
-    ) -> HandleEntry {
+    pub(crate) fn into_entry_with(self, limit: Delegation) -> HandleEntry {
         let delegation = self.0.0.delegation.min(limit);
         let held = self.0.0.ceiling;
 
-        HandleEntry::new(
-            Arc::new(self),
-            HandleAuthority::new(
-                held.here,
-                held.below,
-                delegation,
-            ),
-        )
+        HandleEntry::new(Arc::new(self), HandleAuthority::new(held.here, held.below, delegation))
     }
 }
 
@@ -82,12 +93,7 @@ impl KernelObject for BackingGrant {
     fn project(&self, mode: Delegation) -> InvocationResult<Option<KObj>> {
         let edge = &self.0.0;
 
-        Ok(edge.node.projected(mode).map(|node| {
-            Arc::new(Self(TreeGrant(Edge {
-                node: node.clone(),
-                ..edge.clone()
-            }))) as KObj
-        }))
+        Ok(edge.node.projected(mode).map(|node| Arc::new(Self(TreeGrant(Edge { node: node.clone(), ..edge.clone() }))) as KObj))
     }
 }
 
@@ -139,7 +145,9 @@ impl CheckedBinding {
         entry.attenuated(wanted.here, wanted.below)?;
         let parent = grant.0.0.ceiling.require(wanted)?;
         let Node::Backing { dir, .. } = grant.0.0.node.as_ref() else { return Err(InvocationError::InvalidArgument) };
-        Ok(Self(Binding { at: AbsolutePathBuf::new(path)?, source: BindingSource::Slot(SlotGrant(Edge {
+        Ok(Self(Binding {
+            at: AbsolutePathBuf::new(path)?,
+            source: BindingSource::Slot(SlotGrant(Edge {
                 node: Arc::new(Node::Slot { dir: dir.clone(), parent }),
                 volume: grant.0.0.volume.clone(),
                 binding: None,
@@ -163,13 +171,7 @@ impl ProcessNamespace {
             descendants = descendants | edge.ceiling.here | edge.ceiling.below;
         }
         let namespace = Namespace::build(bindings.into_iter().map(|binding| binding.0))?;
-        Ok(HandleEntry::new(Arc::new(Self(namespace)),
-            HandleAuthority::new(
-                SYNTHETIC_OPS,
-                descendants,
-                Delegation::Inheritable,
-            ),
-        ))
+        Ok(HandleEntry::new(Arc::new(Self(namespace)), HandleAuthority::new(SYNTHETIC_OPS, descendants, Delegation::Inheritable)))
     }
 
     pub(crate) fn bootstrap() -> InvocationResult<(HandleEntry, HandleEntry)> {
@@ -236,9 +238,7 @@ fn opened_entry(opened: Opened, limit: Delegation) -> InvocationResult<HandleEnt
             Arc::new(DirectoryLocation(directory.location)),
             HandleAuthority::new(directory.held.here, directory.held.below, delegation),
         )),
-        Opened::Object { description, rights, .. } => {
-            Ok(HandleEntry::new(description, HandleAuthority::direct(rights, delegation)))
-        },
+        Opened::Object { description, rights, .. } => Ok(HandleEntry::new(description, HandleAuthority::direct(rights, delegation))),
     }
 }
 
@@ -361,7 +361,7 @@ impl KernelObject for DirectoryLocation {
                 stat.filesystem_kind = FilesystemKind::Unknown;
                 stat.flags = FilesystemFlags::READ_ONLY;
                 unsafe { reply(ctx, buffer_ptr, len, &encode_fs_stat(&stat)) }
-            }
+            },
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
                 let entries = match node {
                     Node::Synthetic { children, .. } => children
@@ -376,7 +376,9 @@ impl KernelObject for DirectoryLocation {
                             (name.clone(), kind)
                         })
                         .collect(),
-                    Node::Backing { dir, .. } => return start_backing_list(ctx.handle(sink)?.object.clone(), request_id, dir.clone(), held, offset).await,
+                    Node::Backing { dir, .. } => {
+                        return start_backing_list(ctx.handle(sink)?.object.clone(), request_id, dir.clone(), held, offset).await;
+                    },
                     _ => return Err(InvocationError::UnsupportedOperation),
                 };
                 start_directory_list(ctx.handle(sink)?.object.clone(), request_id, entries)

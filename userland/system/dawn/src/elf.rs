@@ -49,7 +49,8 @@ pub fn metadata(image: &File) -> Result<(Option<String>, Option<String>), Error>
         let mut path = vec![0u8; len];
         read_exact(image, &mut path, offset)?;
         path.truncate(path.iter().position(|&byte| byte == 0).unwrap_or(len));
-        interpreter = Some(String::from_utf8(path).map_err(|_| Error::new(ErrorKind::NotExecutable, "ELF interpreter path is not UTF-8".into()))?);
+        interpreter =
+            Some(String::from_utf8(path).map_err(|_| Error::new(ErrorKind::NotExecutable, "ELF interpreter path is not UTF-8".into()))?);
     }
     Ok((interpreter, runtime))
 }
@@ -82,9 +83,10 @@ fn read_notes(mut bytes: &[u8], runtime: &mut Option<String>) -> Result<(), Erro
 fn read_exact(file: &File, buf: &mut [u8], offset: usize) -> Result<(), Error> {
     let mut done = 0;
     while done < buf.len() {
-        match file
-            .read_at(&mut buf[done..], offset.checked_add(done).ok_or_else(|| Error::new(ErrorKind::NotExecutable, "ELF offset overflow".into()))?)?
-        {
+        match file.read_at(
+            &mut buf[done..],
+            offset.checked_add(done).ok_or_else(|| Error::new(ErrorKind::NotExecutable, "ELF offset overflow".into()))?,
+        )? {
             0 => return Err(Error::new(ErrorKind::NotExecutable, "truncated ELF image".into())),
             n => done += n,
         }

@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 
@@ -9,6 +8,7 @@ use vespertine_abi::{
     Invocation,
 };
 
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -24,9 +24,7 @@ pub struct MemoryManager;
 impl KernelObject for MemoryManager {
     fn type_name(&self) -> &'static str { "Memory Manager" }
 
-    async fn invoke(
-        &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
-    ) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, _ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::MemoryManager(MemManOp::CreatePool { limit }) => {
                 // 0 = unlimited

@@ -4,13 +4,12 @@ use vespertine_abi::{
 };
 
 use super::*;
+use crate::read_consistently;
 use crate::storage::fs::backing::{
     CommitAt,
     CreateKind,
     RemoveKind,
 };
-
-use crate::read_consistently;
 
 struct Target<'a> {
     parent: Location,

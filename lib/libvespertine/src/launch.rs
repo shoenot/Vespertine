@@ -1,4 +1,3 @@
-use crate::Status;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{
@@ -27,6 +26,7 @@ use vpacket::packet::{
 };
 use vsys::sys_invoke;
 
+use crate::Status;
 use crate::service::{
     ServiceTransport,
     TransportError,

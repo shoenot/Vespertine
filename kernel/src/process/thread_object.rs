@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::task::Waker;
@@ -16,6 +15,7 @@ use crate::executor::waiter::{
     WaiterList,
     wake_all,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -86,7 +86,7 @@ impl ThreadObject {
 
 #[async_trait]
 impl KernelObject for ThreadObject {
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Terminate { .. } => {
                 self.request_kill();
@@ -102,12 +102,8 @@ impl KernelObject for ThreadObject {
                 let code = self.completion.lock().exit_code.expect("ready thread has no exit code");
                 Ok(code as usize)
             },
-            Invocation::Thread(ThreadOp::GetID) => {
-                Ok(self.tid)
-            },
-            Invocation::Wait(signal) if signal == Signal::TERMINATED => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Thread(ThreadOp::GetID) => Ok(self.tid),
+            Invocation::Wait(signal) if signal == Signal::TERMINATED => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

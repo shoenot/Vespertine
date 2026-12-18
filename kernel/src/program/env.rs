@@ -63,12 +63,7 @@ fn bytes_of<T>(values: &[T]) -> &[u8] {
 
 impl ProcessEnvironment {
     pub fn stack_size(
-        capabilities: &[CapabilityGrant],
-        args_buffer: &[u8],
-        argc: usize,
-        env_buffer: &[u8],
-        exec_path: &[u8],
-        startup: &[u8],
+        capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize, env_buffer: &[u8], exec_path: &[u8], startup: &[u8],
     ) -> usize {
         let layout = Layout::new(
             core::mem::size_of_val(capabilities),
@@ -81,20 +76,9 @@ impl ProcessEnvironment {
     }
 
     pub fn inject(
-        stack_vmo: &AnonymousVmo,
-        stack_vaddr: usize,
-        stack_size: usize,
-        capabilities: &[CapabilityGrant],
-        args_buffer: &[u8],
-        argc: usize,
-        env_buffer: &[u8],
-        exec_path: &[u8],
-        startup: &[u8],
-        mut initpkg: ProcessInitPackage,
-        entry_point: usize,
-        phdr_addr: usize,
-        phnum: usize,
-        base_addr: usize,
+        stack_vmo: &AnonymousVmo, stack_vaddr: usize, stack_size: usize, capabilities: &[CapabilityGrant], args_buffer: &[u8], argc: usize,
+        env_buffer: &[u8], exec_path: &[u8], startup: &[u8], mut initpkg: ProcessInitPackage, entry_point: usize, phdr_addr: usize,
+        phnum: usize, base_addr: usize,
     ) -> Result<(usize, usize), InvocationError> {
         let envc = count_strings(env_buffer);
         let layout = Layout::new(
@@ -122,7 +106,8 @@ impl ProcessEnvironment {
         let exec_path_at = layout.strings + args_buffer.len() + env_buffer.len();
         put(&mut payload, exec_path_at, exec_path);
         put(&mut payload, layout.capabilities, bytes_of(capabilities));
-        put(&mut payload, layout.startup, startup);        let mut at = 0;
+        put(&mut payload, layout.startup, startup);
+        let mut at = 0;
         let mut word = |payload: &mut [u8], value: usize| {
             put_word(payload, at, value);
             at += size_of::<usize>();

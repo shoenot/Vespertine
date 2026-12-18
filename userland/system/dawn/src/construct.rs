@@ -7,12 +7,12 @@ use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
     CapabilityID,
+    ChannelGrant,
     Delegation,
     GrantMode,
     GrantRequest,
     HandleID,
     ProcSignalSet,
-    ChannelGrant,
     RootMode,
 };
 use vstd::Process;

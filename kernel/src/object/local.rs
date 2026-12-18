@@ -6,7 +6,6 @@ use vespertine_abi::{
     LocalOp,
 };
 
-use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::{
     sleep_async_ns,
     sleep_until_ticks,
@@ -75,15 +74,14 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
                 ctx.wait(async {
                     random::wait_ready().await;
                     Ok(())
-                }).await?;
+                })
+                .await?;
             }
             let len = len.min(random::MAX_REQUEST);
             random::fill_user(ctx, buffer_ptr, len)?;
             Ok(len)
         },
-        LocalOp::CreateTaskGroup => {
-            Ok(process.handles.write().insert(TaskGroup::new(), R::READ | R::WRITE | R::MUTATE).0)
-        },
+        LocalOp::CreateTaskGroup => Ok(process.handles.write().insert(TaskGroup::new(), R::READ | R::WRITE | R::MUTATE).0),
         LocalOp::WaitMany { items_ptr, count, deadline_ns } => {
             let timeout = match deadline_ns {
                 u64::MAX => None,

@@ -1,6 +1,7 @@
 use core::fmt::Debug;
 
-use crate::object::{TimeSet, invoke::InvocationError};
+use crate::object::TimeSet;
+use crate::object::invoke::InvocationError;
 
 #[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]

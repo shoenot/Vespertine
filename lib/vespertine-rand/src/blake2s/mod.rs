@@ -3,10 +3,7 @@ use crate::secure_zero;
 #[cfg(test)]
 mod tests;
 
-const IV: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
-];
+const IV: [u32; 8] = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19];
 
 #[rustfmt::skip]
 const SIGMA: [[usize; 16]; 10] = [
@@ -45,19 +42,16 @@ impl<const N: usize> Blake2s<N> {
         let mut state = IV;
         state[0] ^= 0x0101_0000 | N as u32;
 
-        Self {
-            state,
-            buffer: [0; 64],
-            buffered: 0,
-            count: 0,
-        }
+        Self { state, buffer: [0; 64], buffered: 0, count: 0 }
     }
 
     /// new keyed hasher
     /// returns None if the key exceeds 32 bytes
     /// an empty key is equivalent to unkeyed hashing
     pub fn new_keyed(key: &[u8]) -> Option<Self> {
-        if key.len() > DIGEST_SIZE { return None };
+        if key.len() > DIGEST_SIZE {
+            return None;
+        };
 
         let mut hasher = Self::new();
         if !key.is_empty() {
@@ -117,13 +111,10 @@ impl<const N: usize> Blake2s<N> {
         hasher.update(data);
         Some(hasher.finalize())
     }
-
 }
 
 impl Default for Blake2s {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl<const N: usize> Drop for Blake2s<N> {
@@ -167,15 +158,15 @@ fn compress(last: bool, count: u64, state: &mut [u32; 8], buffer: [u8; 64]) {
     }
 
     for s in &SIGMA {
-        mix(&mut v, 0, 4,  8, 12, m[s[0]],  m[s[1]]);
-        mix(&mut v, 1, 5,  9, 13, m[s[2]],  m[s[3]]);
-        mix(&mut v, 2, 6, 10, 14, m[s[4]],  m[s[5]]);
-        mix(&mut v, 3, 7, 11, 15, m[s[6]],  m[s[7]]);
+        mix(&mut v, 0, 4, 8, 12, m[s[0]], m[s[1]]);
+        mix(&mut v, 1, 5, 9, 13, m[s[2]], m[s[3]]);
+        mix(&mut v, 2, 6, 10, 14, m[s[4]], m[s[5]]);
+        mix(&mut v, 3, 7, 11, 15, m[s[6]], m[s[7]]);
 
-        mix(&mut v, 0, 5, 10, 15, m[s[8]],  m[s[9]]);
+        mix(&mut v, 0, 5, 10, 15, m[s[8]], m[s[9]]);
         mix(&mut v, 1, 6, 11, 12, m[s[10]], m[s[11]]);
-        mix(&mut v, 2, 7,  8, 13, m[s[12]], m[s[13]]);
-        mix(&mut v, 3, 4,  9, 14, m[s[14]], m[s[15]]);
+        mix(&mut v, 2, 7, 8, 13, m[s[12]], m[s[13]]);
+        mix(&mut v, 3, 4, 9, 14, m[s[14]], m[s[15]]);
     }
 
     for i in 0..8 {

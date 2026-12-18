@@ -1,4 +1,3 @@
-use crate::Status;
 use alloc::boxed::Box;
 use core::cell::Cell;
 use core::ffi::c_int;
@@ -25,6 +24,7 @@ use vpacket::packet::{
     PipelineReader,
 };
 
+use crate::Status;
 use crate::service::{
     BorrowedSocket,
     TransportError,

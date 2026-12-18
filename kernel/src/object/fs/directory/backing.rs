@@ -7,12 +7,15 @@ use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, DirEntryType, FileStat, FsStats, ObjectType, UserID,
+    AccessRights,
+    DirEntryType,
+    FileStat,
+    FsStats,
+    ObjectType,
+    UserID,
 };
 
-use super::{
-    Directory,
-};
+use super::Directory;
 use crate::object::InvocationResult;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError;
@@ -48,7 +51,10 @@ impl BackingDirectory for ServiceBackingDir {
         let published = self.0.published(name)?;
         let available = Rights::new(parent.below & published.rights, AccessRights::new());
         let rights = request.authorize(published.object.object_type(), available)?;
-        Ok(BackingOpened { value: OpenValue::Object { id: published.id, description: published.object, delegation: published.delegation }, rights })
+        Ok(BackingOpened {
+            value: OpenValue::Object { id: published.id, description: published.object, delegation: published.delegation },
+            rights,
+        })
     }
     async fn stat(&self, _: Rights) -> InvocationResult<FileStat> { Ok(self.0.stat_value()) }
     async fn list(&self, held: Rights, offset: usize, limit: NonZeroUsize) -> InvocationResult<Page> {

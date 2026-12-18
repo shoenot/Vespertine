@@ -8,7 +8,11 @@ mod registry;
 use core::num::NonZeroU32;
 
 use vespertine_abi::app::vreg::{
-    VREG_COUNT_REQUEST, VREG_LIST_REQUEST, VREG_RELOAD_REQUEST, VREG_RESOLVE_APP_REQUEST, VREG_RESOLVE_REQUEST
+    VREG_COUNT_REQUEST,
+    VREG_LIST_REQUEST,
+    VREG_RELOAD_REQUEST,
+    VREG_RESOLVE_APP_REQUEST,
+    VREG_RESOLVE_REQUEST,
 };
 use vespertine_abi::tag::{
     CAP_SERVICE_PUBLISH,
@@ -30,7 +34,10 @@ use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::sync::RwLock;
 use vstd::vreg::{
-    APPLICATION_RECORD, MAX_APP_NAME, decode_app_query, status_from_error
+    APPLICATION_RECORD,
+    MAX_APP_NAME,
+    decode_app_query,
+    status_from_error,
 };
 
 use crate::registry::AppRegistry;
@@ -48,7 +55,12 @@ fn recv_vreg_accept(socket: &Socket) -> Result<HandleID, Error> {
     Ok(HandleID(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize))
 }
 
-fn handle_request(replies: &mut ReplyWriter<'_, Socket>, request: Request<'_>, registry: &SharedRegistry, log: &SystemLog) -> Result<(), Error> {
+fn handle_request(
+    replies: &mut ReplyWriter<'_, Socket>,
+    request: Request<'_>,
+    registry: &SharedRegistry,
+    log: &SystemLog,
+) -> Result<(), Error> {
     let id = request.id;
     if !matches!(request.operation, VREG_RESOLVE_REQUEST | VREG_RESOLVE_APP_REQUEST) && !request.arguments.is_empty() {
         return failure(replies, id, Error::invalid_argument("unexpected request argument".into()));
@@ -61,13 +73,11 @@ fn handle_request(replies: &mut ReplyWriter<'_, Socket>, request: Request<'_>, r
         },
         VREG_RESOLVE_REQUEST | VREG_RESOLVE_APP_REQUEST => {
             let result = if request.operation == VREG_RESOLVE_APP_REQUEST {
-                decode_app_query(request.arguments)
-                    .and_then(|(id, entry)| registry.read().resolve_application(id, entry))
+                decode_app_query(request.arguments).and_then(|(id, entry)| registry.read().resolve_application(id, entry))
             } else {
-                decode_text(request.arguments, MAX_APP_NAME)
-                    .map_err(Error::from)
-                    .and_then(|name| registry.read().resolve(&name))
-            }.and_then(|app| app.encode());
+                decode_text(request.arguments, MAX_APP_NAME).map_err(Error::from).and_then(|name| registry.read().resolve(&name))
+            }
+            .and_then(|app| app.encode());
 
             match result {
                 Ok(bytes) => {

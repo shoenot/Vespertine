@@ -1,4 +1,5 @@
-use crate::{cpu::CpuLocalPtr, x86_64::platform::acpi::rsdp::Rsdp};
+use crate::cpu::CpuLocalPtr;
+use crate::x86_64::platform::acpi::rsdp::Rsdp;
 
 mod limine;
 pub use limine::capture;

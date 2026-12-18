@@ -14,7 +14,9 @@ use crate::object::volume::{
 use crate::storage::fs::ext2::Ext2FileSystem;
 use crate::storage::fs::ext2::mount::Ext2MountError;
 use crate::storage::fs::ext2::obj::{
-    Ext2BackingDir, Ext2Directory, Ext2File,
+    Ext2BackingDir,
+    Ext2Directory,
+    Ext2File,
 };
 use crate::storage::partition::gpt::GptPartition;
 

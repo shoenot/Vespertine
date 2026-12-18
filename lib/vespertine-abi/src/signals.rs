@@ -1,5 +1,7 @@
 use crate::{
-    AccessRights, HandleID, bitflags
+    AccessRights,
+    HandleID,
+    bitflags,
 };
 
 bitflags! {
@@ -27,7 +29,7 @@ pub struct WaitItem {
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum PortEventKind {
     Signaled = 0,
-    Retired = 1,        // source was destroyed, subscription wont fire again
+    Retired = 1, // source was destroyed, subscription wont fire again
 }
 
 #[repr(C)]
@@ -44,7 +46,9 @@ pub const fn wait_rights(signal: &Signal) -> AccessRights {
     let s = *signal;
     let user = Signal::USER_0.0 | Signal::USER_1.0 | Signal::USER_2.0;
     let mut r = AccessRights::new();
-    if s.contains(Signal::WRITABLE) { r = r.union(AccessRights::WRITE) }
+    if s.contains(Signal::WRITABLE) {
+        r = r.union(AccessRights::WRITE)
+    }
     if s.contains(Signal::READABLE) || s.contains(Signal::TERMINATED) || s.0 & user != 0 || s.0 == 0 {
         r = r.union(AccessRights::READ)
     }

@@ -1,6 +1,3 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
 use alloc::sync::{
@@ -22,13 +19,13 @@ use vespertine_abi::{
     Signal,
     TaskGroupInfo,
     TaskGroupOp,
+    View,
 };
 
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,
 };
-use crate::object::InvocationResult;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -37,10 +34,15 @@ use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
 };
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    reply,
+};
 use crate::process::{
+    ProcTermination,
     Process,
     ProcessControlBlock,
-    ProcTermination,
     current_process,
     find_process,
 };
@@ -69,12 +71,7 @@ impl TaskGroup {
         Arc::new_cyclic(|this| Self {
             id: NEXT_GROUP_ID.fetch_add(1, Ordering::Relaxed),
             this: this.clone(),
-            state: IrqTicketLock::new(GroupState {
-                leader: None,
-                members: BTreeMap::new(),
-                closed: false,
-                waiters: WaiterList::new(),
-            }),
+            state: IrqTicketLock::new(GroupState { leader: None, members: BTreeMap::new(), closed: false, waiters: WaiterList::new() }),
         })
     }
 
@@ -84,7 +81,9 @@ impl TaskGroup {
 
     pub(super) fn admit(&self, process: &Process) -> InvocationResult<()> {
         let mut state = self.state.lock();
-        if state.closed { return Err(InvocationError::InvalidArgument) };
+        if state.closed {
+            return Err(InvocationError::InvalidArgument);
+        };
         state.leader.get_or_insert(process.proc_id);
         state.members.insert(process.proc_id, Arc::downgrade(process));
         Ok(())
@@ -161,9 +160,7 @@ impl KernelObject for TaskGroup {
                 bytes[16..24].copy_from_slice(&(info.members as u64).to_le_bytes());
                 unsafe { reply(ctx, buffer_ptr, len, &bytes) }
             },
-            Invocation::Wait(signal) => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Wait(signal) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

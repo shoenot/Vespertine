@@ -11,6 +11,7 @@ mod object;
 mod panic;
 mod process;
 mod program;
+mod random;
 mod sched;
 mod security;
 mod storage;
@@ -20,7 +21,6 @@ mod syscall;
 mod tests;
 mod time;
 mod util;
-mod random;
 
 use alloc::sync::Arc;
 
@@ -36,7 +36,12 @@ use memory::{
 };
 
 use crate::cpu::{
-    KernelCoreData, NUM_CORES, current_core_mut, hal_boot_alloc, init_bootstrap_core, init_smp
+    KernelCoreData,
+    NUM_CORES,
+    current_core_mut,
+    hal_boot_alloc,
+    init_bootstrap_core,
+    init_smp,
 };
 use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci::enumerate_pci_devices;

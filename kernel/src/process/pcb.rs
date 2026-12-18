@@ -1,5 +1,8 @@
 use alloc::string::String;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::{
+    Arc,
+    Weak,
+};
 use alloc::vec::Vec;
 use core::pin::Pin;
 use core::ptr::null;
@@ -21,7 +24,19 @@ use hal::interrupts::{
 };
 use hal::mmu::load_cr3;
 use vespertine_abi::{
-    AccessRights, ChannelGrant, HandleID, IMAGE_REQUEST_LEN, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage, TASK_GROUP_SLOT, decode_image_request
+    AccessRights,
+    ChannelGrant,
+    HandleID,
+    IMAGE_REQUEST_LEN,
+    ProcInfo,
+    ProcOp,
+    ProcSignal,
+    ProcSignalSet,
+    ProcState,
+    ProcTermReason,
+    ProcessInitPackage,
+    TASK_GROUP_SLOT,
+    decode_image_request,
 };
 
 use crate::cpu::current_core_mut;
@@ -49,14 +64,19 @@ use crate::object::invoke::{
 use crate::object::mempool::MemPool;
 use crate::object::namespace::resolver::adapter::ProcessNamespace;
 use crate::object::{
-    HandleAuthority, HandleEntry, KObj
+    HandleAuthority,
+    HandleEntry,
+    KObj,
 };
 use crate::process::notifications::{
     NotificationClaim,
     NotificationReceiver,
 };
 use crate::process::procman::{
-    StartupBuffers, copy_request, resolve_channel, resolve_grants
+    StartupBuffers,
+    copy_request,
+    resolve_channel,
+    resolve_grants,
 };
 use crate::process::task_group::TaskGroup;
 use crate::process::{
@@ -186,11 +206,7 @@ fn inherit_group(entry: &HandleEntry) -> Result<HandleEntry, InvocationError> {
 
 impl ProcessControlBlock {
     pub fn new_unregistered(
-        mut init_table: HandleTable,
-        name: String,
-        credentials: Credentials,
-        default_pool: Arc<MemPool>,
-        task_group: Arc<TaskGroup>,
+        mut init_table: HandleTable, name: String, credentials: Credentials, default_pool: Arc<MemPool>, task_group: Arc<TaskGroup>,
     ) -> Result<Process, VmError> {
         init_table.insert_at(HandleID(4), default_pool.clone(), AccessRights::WRITE | AccessRights::CREATE | AccessRights::MUTATE);
 
@@ -232,7 +248,8 @@ impl ProcessControlBlock {
     pub fn new(init_table: HandleTable, name: String, credentials: Credentials) -> Process {
         let pool = Arc::new(MemPool::new_expandable(DEFAULT_PROCESS_MEMORY_LIMIT, DEFAULT_PROCESS_MEMORY_MAXIMUM, None));
         let group = TaskGroup::new();
-        let proc = Self::new_unregistered(init_table, name, credentials, pool, group.clone()).expect("cannot create kernel process address space");
+        let proc =
+            Self::new_unregistered(init_table, name, credentials, pool, group.clone()).expect("cannot create kernel process address space");
         group.admit(&proc).expect("a new group was just opened");
         register_process(&proc);
         proc
@@ -365,7 +382,9 @@ impl ProcessControlBlock {
     }
 
     pub(super) fn claim_initial_notifications(&self, caught: ProcSignalSet) -> HandleID {
-        if caught.is_empty() { return HandleID::NONE };
+        if caught.is_empty() {
+            return HandleID::NONE;
+        };
         let receiver = Arc::new(NotificationReceiver::new(caught));
         let owner_handle = self.handles.write().insert(receiver.clone(), AccessRights::READ);
         self.lifecycle.lock().notification_claim = Some(NotificationClaim { owner_handle, receiver });
@@ -378,11 +397,13 @@ impl ProcessControlBlock {
         if lifecycle.phase != ProcLifecycle::Running {
             return Err(InvocationError::InvalidArgument);
         }
-        if Arc::ptr_eq(&lifecycle.task_group, &group) { return Ok(()) };
+        if Arc::ptr_eq(&lifecycle.task_group, &group) {
+            return Ok(());
+        };
 
         group.admit(self)?;
         let old = core::mem::replace(&mut lifecycle.task_group, group.clone());
-        handles.insert_entry_at(TASK_GROUP_SLOT, HandleEntry::new( group, authority.derived_object(authority.rights)));
+        handles.insert_entry_at(TASK_GROUP_SLOT, HandleEntry::new(group, authority.derived_object(authority.rights)));
         drop(lifecycle);
         drop(handles);
 

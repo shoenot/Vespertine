@@ -6,10 +6,11 @@ pub mod sdt;
 
 extern crate alloc;
 
+use crate::x86_64::platform::acpi::rsdp::Rsdp;
 use crate::x86_64::platform::{
     InterruptOverride,
     IoApicInfo,
-    PlatformInfo, acpi::rsdp::Rsdp,
+    PlatformInfo,
 };
 
 pub fn load_platform_info(rsdp: Rsdp, direct_map_offset: usize) -> PlatformInfo {

@@ -17,12 +17,15 @@ use vespertine_abi::{
     Delegation,
     STAT_DEVICE_EXT2,
 };
+use vrt::mutex::Mutex;
+use vstd::Process;
 use vstd::exec::Namespace;
 use vstd::fs::{
     EntryKind,
     open_directory_from,
     resolve_from,
 };
+use vstd::launch_adapter::AdapterClient;
 use vstd::launcher::cwd_rights;
 use vstd::log::SystemLog;
 use vstd::packet::PacketReader;
@@ -31,9 +34,6 @@ use vstd::vreg::{
     ResolvedApplication,
     VRegistryClient,
 };
-use vrt::mutex::Mutex;
-use vstd::Process;
-use vstd::launch_adapter::AdapterClient;
 use vsys::sys_duplicate;
 
 use crate::boot::{
@@ -162,12 +162,20 @@ impl Launcher {
         self.prepare_app(app, None, caller)
     }
 
-    pub fn prepare_file(&self, name: &str, image: Owned, caller: Option<&LaunchPlan>, bundle_only: bool) -> Result<Option<Prepared>, Error> {
+    pub fn prepare_file(
+        &self,
+        name: &str,
+        image: Owned,
+        caller: Option<&LaunchPlan>,
+        bundle_only: bool,
+    ) -> Result<Option<Prepared>, Error> {
         validate_component(name, "program name").map_err(config_error)?;
         if let Some(app) = self.owning_app(name, &image)? {
             return self.prepare_app(app, Some(image), caller).map(Some);
         }
-        if bundle_only { return Ok(None) };
+        if bundle_only {
+            return Ok(None);
+        };
         let policy = match self.read(UNBUNDLED_POLICY) {
             Err(error) if error.kind == ErrorKind::NotFound => {
                 return Err(Error::access_denied("no launch policy for programs outside a bundle".into()));

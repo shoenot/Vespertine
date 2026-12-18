@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -24,6 +23,7 @@ use crate::executor::waiter::{
     TerminationToken,
     wake_all,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,

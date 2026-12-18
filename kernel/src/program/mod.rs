@@ -1,34 +1,43 @@
 pub mod env;
 pub mod parser;
-use crate::object::stat_of;
-use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
 
 use hal::mmu::PageSize;
 use parser::*;
-use vespertine_abi::{
-    AccessRights,
-    Invocation,
-};
+use vespertine_abi::AccessRights;
 
 use crate::klogln;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmm::{
-    CachePolicy, MapBehavior, USER_IMAGE_BASE, USER_INTERPRETER_BASE, USER_NULL_GUARD_END, USER_SPACE_LIMIT, VirtMemManager, VmOptions, VmPermissions, VmaBacking, VmaChargeKind
+    CachePolicy,
+    MapBehavior,
+    USER_IMAGE_BASE,
+    USER_INTERPRETER_BASE,
+    USER_NULL_GUARD_END,
+    USER_SPACE_LIMIT,
+    VirtMemManager,
+    VmOptions,
+    VmPermissions,
+    VmaBacking,
+    VmaChargeKind,
 };
 use crate::memory::vmo::{
     AnonymousVmo,
     PagedBackingStore,
     PrivateFileVmo,
 };
-use crate::object::KObj;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
 use crate::object::obj::KernelObject;
+use crate::object::{
+    HandleAuthority,
+    KObj,
+    stat_of,
+};
 use crate::sync::RwLock;
 
 #[derive(Debug)]
@@ -96,15 +105,13 @@ pub struct ElfLoadResult {
 }
 
 async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_>) -> Result<(Vec<u8>, Elf64_Ehdr), LoaderError> {
-    let stat = stat_of(file_obj.as_ref(), HandleAuthority::local(AccessRights::READ), ctx)
-        .await
-        .map_err(|error| {
-            if error == InvocationError::Terminating {
-                return LoaderError::Terminating;
-            }
-            klogln!("[ERROR] read_elf_header: Stat failed: {:?}", error);
-            LoaderError::FileReadError
-        })?;
+    let stat = stat_of(file_obj.as_ref(), HandleAuthority::local(AccessRights::READ), ctx).await.map_err(|error| {
+        if error == InvocationError::Terminating {
+            return LoaderError::Terminating;
+        }
+        klogln!("[ERROR] read_elf_header: Stat failed: {:?}", error);
+        LoaderError::FileReadError
+    })?;
 
     let file_size = stat.size as usize;
     let header_len = file_size.min(PAGE_SIZE_4K);
@@ -241,7 +248,9 @@ pub async fn load_elf(
     file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
 ) -> Result<ElfLoadResult, LoaderError> {
     let result = load_elf_inner(file_obj, interpreter, vmm, ctx).await;
-    if let Err(error) = &result && !matches!(error, LoaderError::Terminating) {
+    if let Err(error) = &result &&
+        !matches!(error, LoaderError::Terminating)
+    {
         klogln!(Warn, "loader", "{}", error);
     }
     result

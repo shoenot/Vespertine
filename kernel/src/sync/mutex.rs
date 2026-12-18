@@ -60,7 +60,9 @@ impl<T> Mutex<T> {
             // check if someone unlocked it while we were grabbing locks
             if !self.is_locked.load(Ordering::Relaxed) {
                 drop(wq);
-                if int_state { enable_interrupts() };
+                if int_state {
+                    enable_interrupts()
+                };
                 continue;
             }
 
@@ -74,7 +76,9 @@ impl<T> Mutex<T> {
             sched.schedule(crate::sched::scheduler::ScheduleReason::Blocked);
 
             // continues here when unlocked
-            if int_state { enable_interrupts() };
+            if int_state {
+                enable_interrupts()
+            };
         }
     }
 

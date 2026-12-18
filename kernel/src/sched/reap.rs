@@ -2,7 +2,10 @@ use alloc::alloc::dealloc;
 use alloc::sync::Arc;
 use core::alloc::Layout;
 use core::ptr::drop_in_place;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
 
 use hal::context::deallocate_extended_context;
 

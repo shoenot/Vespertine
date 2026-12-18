@@ -15,8 +15,8 @@ use vsys::{
     sys_wait_many_until,
 };
 
-use crate::time::get_monotonic_time;
 use crate::Error;
+use crate::time::get_monotonic_time;
 
 pub fn push_handle(target: HandleID, handle: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
     push_handle_with_descendants(target, handle, rights, AccessRights::new())

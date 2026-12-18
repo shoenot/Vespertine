@@ -1,4 +1,13 @@
-use crate::{AccessRights, GrantMode, HandleID, ProcSignalSet, SpawnCredentials, SysError, Wire, WireField};
+use crate::{
+    AccessRights,
+    GrantMode,
+    HandleID,
+    ProcSignalSet,
+    SpawnCredentials,
+    SysError,
+    Wire,
+    WireField,
+};
 
 pub const PROC_NAME_LEN_MAX: usize = 128;
 pub const SPAWN_ARGS_MAX: usize = 2 * 1024 * 1024;
@@ -107,7 +116,6 @@ const _: () = {
     assert!(offset_of!(SpawnRequest, image) == 48);
     assert!(SPAWN_REQUEST_LEN == 240);
 };
-
 
 /// Decode an ImageRequest copied in from the caller. The buffer must be exactly IMAGE_REQUEST_LEN bytes.
 pub fn decode_image_request(b: &[u8]) -> Result<ImageRequest, SysError> {

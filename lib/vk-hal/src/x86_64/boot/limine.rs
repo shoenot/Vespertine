@@ -166,9 +166,7 @@ fn boot_modules() -> Option<(&'static [u8], &'static [u8])> {
     Some((dawn.data(), config.data()))
 }
 
-pub fn initrd() -> Option<&'static [u8]> {
-    snapshot().modules.map(|(dawn, _)| dawn)
-}
+pub fn initrd() -> Option<&'static [u8]> { snapshot().modules.map(|(dawn, _)| dawn) }
 
 pub fn volume_boot_record() -> Option<&'static [u8]> {
     let (_, record) = snapshot().modules.expect("could not get boot volume record from bootloader");

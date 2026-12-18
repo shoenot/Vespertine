@@ -53,7 +53,7 @@ impl AnonymousVmo {
         if let Some(frame) = self.pages.lock().get(&index) {
             return Ok(Arc::clone(frame));
         }
-        
+
         // charge, allocate and zero without the lock held
         if let Some(pool) = &self.touch_pool {
             pool.try_allocate(PAGE_SIZE_4K).map_err(|_| ())?;

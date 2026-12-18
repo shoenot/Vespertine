@@ -164,36 +164,28 @@ async fn test_pool_reservation_lifetime() {
 }
 
 fn test_handle_delegation() {
-    use vespertine_abi::{AccessRights as R, Delegation};
+    use vespertine_abi::{
+        AccessRights as R,
+        Delegation,
+    };
 
     use crate::object::handle::HandleTable;
     use crate::object::invoke::InvocationError;
-    use crate::object::{HandleAuthority, HandleEntry};
+    use crate::object::{
+        HandleAuthority,
+        HandleEntry,
+    };
     use crate::process::current_process;
 
     let process = current_process().expect("test process");
     let mut table = HandleTable::new();
 
-    let original = HandleEntry::new(
-        process.clone(),
-        HandleAuthority::new(
-            R::TRAVERSE | R::LIST,
-            R::READ | R::WRITE,
-            Delegation::Inheritable,
-        ),
-    );
+    let original =
+        HandleEntry::new(process.clone(), HandleAuthority::new(R::TRAVERSE | R::LIST, R::READ | R::WRITE, Delegation::Inheritable));
 
-    let explicit = original.derive(HandleAuthority::new(
-        R::TRAVERSE,
-        R::READ,
-        Delegation::Explicit,
-    )).unwrap();
+    let explicit = original.derive(HandleAuthority::new(R::TRAVERSE, R::READ, Delegation::Explicit)).unwrap();
 
-    let local = explicit.derive(HandleAuthority::new(
-        R::TRAVERSE,
-        R::READ,
-        Delegation::Local,
-    )).unwrap();
+    let local = explicit.derive(HandleAuthority::new(R::TRAVERSE, R::READ, Delegation::Local)).unwrap();
 
     // Narrowing delegation must preserve the other restrictions.
     assert_eq!(local.authority.rights, R::TRAVERSE);
@@ -206,19 +198,12 @@ fn test_handle_delegation() {
         HandleAuthority::new(R::TRAVERSE | R::LIST, R::READ, Delegation::Local),
         HandleAuthority::new(R::TRAVERSE, R::READ | R::WRITE, Delegation::Local),
     ] {
-        assert_eq!(
-            local.derive(requested).unwrap_err(),
-            InvocationError::AccessDenied,
-        );
+        assert_eq!(local.derive(requested).unwrap_err(), InvocationError::AccessDenied,);
     }
 
     // Ordinary duplication must preserve local delegation.
     let source = table.insert_entry(local);
-    let duplicate = table.duplicate_with_descendants(
-        source,
-        R::TRAVERSE,
-        R::READ,
-    ).unwrap();
+    let duplicate = table.duplicate_with_descendants(source, R::TRAVERSE, R::READ).unwrap();
 
     let copied = table.get(&duplicate).unwrap();
 

@@ -34,6 +34,4 @@ pub const CAP_SERVICE_PUBLISH: CapabilityID = CapabilityID(0x9000);
 pub const CAP_DEVICE_PUBLISH: CapabilityID = CapabilityID(0x9001);
 
 /// Generic launch attachments. Higher tags include private image-replacement state.
-pub fn is_attachment(tag: CapabilityID) -> bool {
-    (0x1_0000..0x1_3000).contains(&tag.0)
-}
+pub fn is_attachment(tag: CapabilityID) -> bool { (0x1_0000..0x1_3000).contains(&tag.0) }

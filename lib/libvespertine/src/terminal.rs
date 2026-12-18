@@ -1,4 +1,3 @@
-use crate::Status;
 use vespertine_abi::app::termios::{
     Termios,
     WinSize,
@@ -9,6 +8,7 @@ use vespertine_abi::{
 };
 use vpacket::terminal::*;
 
+use crate::Status;
 use crate::service::{
     BorrowedSocket,
     TransportError,

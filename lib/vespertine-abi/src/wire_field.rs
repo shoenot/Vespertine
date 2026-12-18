@@ -1,4 +1,12 @@
-use crate::{AccessRights, CapabilityID, HandleID, ProcSignalSet, Signal, SysError, UserID};
+use crate::{
+    AccessRights,
+    CapabilityID,
+    HandleID,
+    ProcSignalSet,
+    Signal,
+    SysError,
+    UserID,
+};
 
 const BAD: SysError = SysError::InvalidArgument;
 
@@ -15,7 +23,7 @@ fn read<const N: usize>(bytes: &[u8], at: usize) -> Result<[u8; N], SysError> {
 macro_rules! int_field {
     ($($t:ty),*) => {$(
         impl WireField for $t {
-            fn decode(b: &[u8], at: usize) -> Result<Self, SysError> { 
+            fn decode(b: &[u8], at: usize) -> Result<Self, SysError> {
                 Ok(<$t>::from_le_bytes(read(b, at)?))
             }
         }
@@ -24,9 +32,7 @@ macro_rules! int_field {
 int_field!(u8, u16, u32, u64, i64);
 
 impl WireField for usize {
-    fn decode(b: &[u8], at: usize) -> Result<Self, SysError> {
-        usize::try_from(u64::decode(b, at)?).map_err(|_| BAD)
-    }
+    fn decode(b: &[u8], at: usize) -> Result<Self, SysError> { usize::try_from(u64::decode(b, at)?).map_err(|_| BAD) }
 }
 
 impl WireField for bool {
@@ -49,14 +55,14 @@ impl WireField for UserID {
     fn decode(b: &[u8], at: usize) -> Result<Self, SysError> { Ok(UserID(u16::decode(b, at)?)) }
 }
 impl WireField for AccessRights {
-    fn decode(b: &[u8], at: usize) -> Result<Self, SysError> {
-        Ok(AccessRights(u8::decode(b, at)?))
-    }
+    fn decode(b: &[u8], at: usize) -> Result<Self, SysError> { Ok(AccessRights(u8::decode(b, at)?)) }
 }
 impl WireField for Signal {
     fn decode(b: &[u8], at: usize) -> Result<Self, SysError> {
         let bits = u32::decode(b, at)?;
-        if bits & !Signal::all().bits() != 0 { return Err(BAD) }
+        if bits & !Signal::all().bits() != 0 {
+            return Err(BAD);
+        }
         Ok(Signal(bits))
     }
 }

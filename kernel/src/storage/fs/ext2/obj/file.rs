@@ -1,6 +1,3 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::sync::{
@@ -12,7 +9,17 @@ use alloc::vec::Vec;
 use async_trait::async_trait;
 use hal::usercopy::copy_mapped_bytes;
 use vespertine_abi::{
-    AccessRights, FileOp, FileStat, FsStats, HandleID, Invocation, IoCompletion, ObjectType, STAT_DEVICE_EXT2, SysError,
+    AccessRights,
+    FileOp,
+    FileStat,
+    FsStats,
+    HandleID,
+    Invocation,
+    IoCompletion,
+    ObjectType,
+    STAT_DEVICE_EXT2,
+    SysError,
+    View,
 };
 
 use crate::executor::Executor;
@@ -31,7 +38,6 @@ use crate::memory::{
     PAGE_SIZE_4K,
     PageSize,
 };
-use crate::object::TimeSet;
 use crate::object::invoke::output::encode_file_stat;
 use crate::object::invoke::{
     InvocationError,
@@ -52,18 +58,27 @@ use crate::object::vmo::{
     install_private_file_vmo,
     reserve_private_file_mapping,
 };
+use crate::object::{
+    HandleAuthority,
+    reply,
+};
 use crate::process::current_process;
 use crate::storage::blockdev::BlockFlushError;
 use crate::storage::fs::ext2::structs::DiskInode;
 use crate::storage::fs::ext2::{
-    Allocation, Ext2Error, Ext2FileSystem,
+    Allocation,
+    Ext2Error,
+    Ext2FileSystem,
 };
 use crate::storage::fs::{
     VfsNode,
     VfsNodeType,
     VfsReadError,
 };
-use crate::sync::{Mutex, RwLock};
+use crate::sync::{
+    Mutex,
+    RwLock,
+};
 use crate::time::get_realtime;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
@@ -201,13 +216,14 @@ impl Ext2File {
 
         let file = Arc::new_cyclic(|me: &Weak<Self>| {
             let node = me.clone() as Weak<dyn VfsNode>;
-            Self { 
-                fs: Arc::clone(fs), 
-                inode_num, 
-                inode_data: RwLock::new(inode), 
-                file_vmo: FileVmo::new(node), 
+            Self {
+                fs: Arc::clone(fs),
+                inode_num,
+                inode_data: RwLock::new(inode),
+                file_vmo: FileVmo::new(node),
                 reservations: Mutex::new(BTreeMap::new()),
-                self_ref: me.clone() }
+                self_ref: me.clone(),
+            }
         });
         active.insert(inode_num, Arc::downgrade(&file));
         file
@@ -277,7 +293,8 @@ impl Ext2File {
     }
 
     fn submit_read_at(
-        &self, ctx: InvokeContext<'_>, queue_handle: HandleID, file_offset: usize, buffer_handle: HandleID, buffer_offset: usize, len: usize, cookie: usize,
+        &self, ctx: InvokeContext<'_>, queue_handle: HandleID, file_offset: usize, buffer_handle: HandleID, buffer_offset: usize,
+        len: usize, cookie: usize,
     ) -> Result<usize, InvocationError> {
         if len == 0 || len > MAX_ASYNC_IO || file_offset.checked_add(len).is_none() {
             return Err(InvocationError::InvalidArgument);
@@ -382,7 +399,6 @@ impl Ext2File {
             }
             .await;
 
-
             if let Err(error) = chunk {
                 if let Some(charge) = charge {
                     self.uncharge(charge);
@@ -416,7 +432,8 @@ impl Ext2File {
     }
 
     fn submit_write_at(
-        &self, ctx: InvokeContext<'_>, queue: HandleID, file_offset: usize, buffer: HandleID, buffer_offset: usize, len: usize, cookie: usize,
+        &self, ctx: InvokeContext<'_>, queue: HandleID, file_offset: usize, buffer: HandleID, buffer_offset: usize, len: usize,
+        cookie: usize,
     ) -> Result<usize, InvocationError> {
         if len == 0 || len > MAX_ASYNC_IO {
             return Err(InvocationError::InvalidArgument);
@@ -765,8 +782,6 @@ impl VfsNode for Ext2File {
     fn size(&self) -> usize { self.inode_data.read().size as usize }
 
     fn node_type(&self) -> VfsNodeType { VfsNodeType::File }
-
-
 }
 
 struct IoBufferRange {

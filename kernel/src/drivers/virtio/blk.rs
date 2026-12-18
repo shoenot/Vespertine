@@ -28,16 +28,22 @@ use hal::interrupts::{
 };
 
 use crate::cpu::{
-    NUM_CORES, current_core_id, current_core_mut
+    NUM_CORES,
+    current_core_id,
+    current_core_mut,
 };
 use crate::drivers::pci::msi::MsixTable;
 use crate::drivers::virtio::mmio::{
     VirtioBlockDriver,
     init_virtio,
 };
-use crate::executor::EXECUTOR_THREAD_PTR;
 use crate::executor::waiter::AsyncWaiter;
-use crate::interrupts::alloc::{Affinity, VectorBlock, allocate, free};
+use crate::interrupts::alloc::{
+    Affinity,
+    VectorBlock,
+    allocate,
+    free,
+};
 use crate::interrupts::trap::register;
 use crate::memory::{
     ALLOCATOR,
@@ -46,7 +52,9 @@ use crate::memory::{
 };
 use crate::process::KERNEL_PROCESS;
 use crate::sched::dispatch::{
-    cancel_block_if_awoken, spawn_kernel_thread, wake_thread
+    cancel_block_if_awoken,
+    spawn_kernel_thread,
+    wake_thread,
 };
 use crate::sched::priority::ThreadPriority;
 use crate::sched::{
@@ -59,10 +67,13 @@ use crate::storage::blockdev::{
     DmaBuffer,
 };
 use crate::sync::IrqTicketLock;
-use crate::{klogln, time};
 use crate::util::bitwise::{
     set_bit,
     unset_bit,
+};
+use crate::{
+    klogln,
+    time,
 };
 
 #[repr(C, packed)]
@@ -157,7 +168,9 @@ pub const RESULT_ERROR: u8 = 2;
 
 unsafe fn bind_queue_vector(drv: &VirtioBlockDriver, msix: &MsixTable, i: usize, state: &VirtqueueState) -> Option<VectorBlock> {
     unsafe {
-        if i >= msix.len() { return None };
+        if i >= msix.len() {
+            return None;
+        };
         let cores = *NUM_CORES;
         // fall back if core fails
         let block = allocate(1, 1, Affinity::Core((i % cores) as u32)).or_else(|()| allocate(1, 1, Affinity::Any)).ok()?;
@@ -397,9 +410,9 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
             write_volatile(addr_of_mut!((*cfg).queue_enable), 1);
 
             let worker = spawn_kernel_thread(
-                virtio_blk_worker_thread as *const () as usize, 
-                state as *const VirtqueueState as usize, 
-                ThreadPriority::HIGH, 
+                virtio_blk_worker_thread as *const () as usize,
+                state as *const VirtqueueState as usize,
+                ThreadPriority::HIGH,
                 KERNEL_PROCESS.clone(),
             );
             state.worker_tcb.store(worker, Ordering::Release);
@@ -407,9 +420,15 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
 
         let status = read_volatile(status_ptr);
         write_volatile(status_ptr, status | 4); // DRIVER_OK
-        
-        klogln!(Info, "VirtIO", "Block device {bus:02x}:{slot:02x}.{func}, MSI-X queues {}/{}, flush {}",
-            vectors.len(), queues.len(), if flush_supported { "supported" } else { "unsupported" });
+
+        klogln!(
+            Info,
+            "VirtIO",
+            "Block device {bus:02x}:{slot:02x}.{func}, MSI-X queues {}/{}, flush {}",
+            vectors.len(),
+            queues.len(),
+            if flush_supported { "supported" } else { "unsupported" }
+        );
 
         Some(VirtioBlockDevice { driver: drv, queues, msix, vectors, flush_supported })
     }
@@ -685,7 +704,9 @@ pub extern "C" fn virtio_blk_irq_handler(arg: usize) {
     let vq_state = unsafe { &*(arg as *const VirtqueueState) };
     vq_state.awoken.store(true, Ordering::Release);
     let tcb = vq_state.worker_tcb.load(Ordering::Acquire);
-    if !tcb.is_null() { wake_thread(tcb); };
+    if !tcb.is_null() {
+        wake_thread(tcb);
+    };
 }
 
 pub extern "C" fn virtio_blk_worker_thread(arg: usize) -> ! {

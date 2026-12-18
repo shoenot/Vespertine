@@ -16,13 +16,16 @@ use hal::cpu::{
     init_bootstrap_cpu_local,
 };
 use hal::smp::start_application_cores;
-use crate::interrupts::deferred::DeferredQueue;
-use crate::random::{CoreRng, InterruptPool};
 
 use crate::cpu::ap_entry::ap_entry;
+use crate::interrupts::deferred::DeferredQueue;
 use crate::klogln;
 use crate::memory::BOOTSTRAP_ALLOC;
 use crate::memory::magazine::Magazine;
+use crate::random::{
+    CoreRng,
+    InterruptPool,
+};
 use crate::sched::Thread;
 use crate::sched::scheduler::SchedulerState;
 use crate::sched::workqueue::WorkQueue;
@@ -70,7 +73,7 @@ impl KernelCoreData {
             shootdown_generation: AtomicUsize::new(0),
             rng: CoreRng::new(),
             irq_entropy: InterruptPool::new(),
-            deferred_interrupts: IrqTicketLock::new(DeferredQueue::new())
+            deferred_interrupts: IrqTicketLock::new(DeferredQueue::new()),
         }
     }
 }

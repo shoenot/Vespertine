@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -33,6 +32,7 @@ use crate::memory::pool::{
     PoolReservation,
     PoolState,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -290,7 +290,7 @@ pub struct SocketEndpoint {
 impl KernelObject for SocketEndpoint {
     fn type_name(&self) -> &'static str { "Socket" }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Read { buffer_ptr, len, .. } => {
                 if len == 0 {

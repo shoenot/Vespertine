@@ -1,9 +1,14 @@
-use crate::object::reply;
 use vespertine_abi::View;
-use crate::object::HandleAuthority;
-use crate::object::InvocationResult;
-use crate::storage::fs::backing::CommitAt;
-use crate::storage::fs::backing::Identity;
+
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    reply,
+};
+use crate::storage::fs::backing::{
+    CommitAt,
+    Identity,
+};
 mod backing;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
@@ -13,22 +18,28 @@ use alloc::string::{
 };
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use vespertine_abi::Delegation;
 use core::borrow::Borrow;
 use core::str;
 use core::sync::atomic::AtomicU64;
 
 use async_trait::async_trait;
-use vespertine_abi::op::{
-    DirectoryOp,
-};
+use vespertine_abi::op::DirectoryOp;
 use vespertine_abi::packet::{
     KIND_ITEM,
     KIND_TYPE_DESCRIPTION,
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights, DirEntryType, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD,
+    AccessRights,
+    Delegation,
+    DirEntryType,
+    FileStat,
+    FilesystemFlags,
+    FilesystemKind,
+    FsStats,
+    Invocation,
+    ObjectType,
+    STAT_DEVICE_INITRD,
 };
 use vpacket::packet::record::{
     Field,
@@ -44,7 +55,10 @@ use vpacket::packet::{
 };
 
 use crate::memory::PAGE_SIZE_4K;
-use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
+use crate::object::invoke::output::{
+    encode_file_stat,
+    encode_fs_stat,
+};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -121,7 +135,12 @@ impl KernelObject for Directory {
                     if entry.object.object_type() == ObjectType::Directory {
                         return Err(InvocationError::UnsupportedOperation);
                     }
-                    Published { object: entry.object.clone(), rights: entry.authority.rights, delegation: entry.authority.delegation, id: Arc::new(()) }
+                    Published {
+                        object: entry.object.clone(),
+                        rights: entry.authority.rights,
+                        delegation: entry.authority.delegation,
+                        id: Arc::new(()),
+                    }
                 };
 
                 Name::new(&filename.name)?;
@@ -239,7 +258,9 @@ impl Directory {
     }
 }
 
-pub fn start_directory_list(endpoint: crate::object::KObj, request_id: u32, entries: Vec<(String, DirEntryType)>) -> Result<usize, InvocationError> {
+pub fn start_directory_list(
+    endpoint: crate::object::KObj, request_id: u32, entries: Vec<(String, DirEntryType)>,
+) -> Result<usize, InvocationError> {
     stream_directory_list(endpoint, request_id, entries, None)
 }
 

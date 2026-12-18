@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use core::fmt::{
     self,
@@ -15,9 +14,7 @@ use hal::boot::{
     BootFramebuffer,
 };
 use simple_psf::Psf;
-use vespertine_abi::{
-    Invocation,
-};
+use vespertine_abi::Invocation;
 
 use super::serial::{
     SerialTx,
@@ -25,6 +22,7 @@ use super::serial::{
     log_to_serial,
     with_serial,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -48,13 +46,8 @@ fn load_font() -> Psf<'static> {
     }
 }
 
-pub static LOGGER: IrqTicketLock<Logger> = IrqTicketLock::new(Logger {
-    screen_enabled: true,
-    current_row: 0,
-    current_col: 0,
-    max_rows: 0,
-    max_cols: 0,
-});
+pub static LOGGER: IrqTicketLock<Logger> =
+    IrqTicketLock::new(Logger { screen_enabled: true, current_row: 0, current_col: 0, max_rows: 0, max_cols: 0 });
 
 #[derive(Debug)]
 pub struct Logger {
@@ -174,7 +167,7 @@ pub struct ScreenWriter {}
 impl KernelObject for ScreenWriter {
     fn type_name(&self) -> &'static str { "ScreenWriter" }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Write { offset: _, buffer_ptr, len } => {
                 if len > 1024 {

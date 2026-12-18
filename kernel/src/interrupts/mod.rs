@@ -1,13 +1,15 @@
 pub mod alloc;
+pub mod deferred;
 pub mod extable;
 pub mod trap;
-pub mod deferred;
 
-use hal::interrupts::{disable_interrupts, enable_interrupts, interrupts_enabled};
+use hal::interrupts::{
+    disable_interrupts,
+    enable_interrupts,
+    interrupts_enabled,
+};
 
-pub fn init() {
-    hal::interrupts::init(trap::dispatch);
-}
+pub fn init() { hal::interrupts::init(trap::dispatch); }
 
 pub struct IrqGuard(bool);
 
@@ -23,6 +25,8 @@ impl IrqGuard {
 
 impl Drop for IrqGuard {
     fn drop(&mut self) {
-        if self.0 { enable_interrupts() };
+        if self.0 {
+            enable_interrupts()
+        };
     }
 }

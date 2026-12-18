@@ -7,7 +7,21 @@ use vespertine_abi::tag::{
     *,
 };
 use vespertine_abi::{
-    AccessRights as R, CapabilityGrant, Delegation, GrantMode, GrantRequest, ChannelGrant, RootMode, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
+    AccessRights as R,
+    CapabilityGrant,
+    CapabilityID,
+    ChannelGrant,
+    Delegation,
+    GrantMode,
+    GrantRequest,
+    HandleID,
+    ImageRequest,
+    Invocation,
+    ProcSignalSet,
+    RootMode,
+    SYSTEM_USER,
+    SpawnCredentials,
+    SpawnRequest,
 };
 use vespertine_common::once::KernelOnceCell;
 use vpacket::volume::VolumeInfo;
@@ -29,14 +43,19 @@ use crate::object::ipc::socket::init_ipc_pipeline;
 use crate::object::memman::MemoryManager;
 use crate::object::mempool::MemPool;
 use crate::object::namespace::resolver::adapter::BackingGrant;
-use crate::object::pseudo::{Null, Random};
-use crate::object::system::System;
+use crate::object::pseudo::{
+    Null,
+    Random,
+};
 use crate::object::vfs::{
     kernel_close,
     kernel_invoke,
     kernel_register_obj,
 };
-use crate::object::volume::{Volume, VolumeInventory};
+use crate::object::volume::{
+    Volume,
+    VolumeInventory,
+};
 use crate::process::procman::ProcessManager;
 use crate::process::{
     INIT_PID,
@@ -168,21 +187,19 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     // discover system partition
     let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
     let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
-    let inventory = VolumeInventory::new(
-        gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
-            let info = VolumeInfo {
-                attachment: index as u64 + 1,
-                unique_guid: partition.unique_guid,
-                type_guid: partition.type_guid,
-                start_sector: partition.start_sector,
-                total_sectors: partition.total_sectors,
-            };
+    let inventory = VolumeInventory::new(gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
+        let info = VolumeInfo {
+            attachment: index as u64 + 1,
+            unique_guid: partition.unique_guid,
+            type_guid: partition.type_guid,
+            start_sector: partition.start_sector,
+            total_sectors: partition.total_sectors,
+        };
 
-            let backend = Arc::new(Ext2Backend::new(partition));
-            let volume = Volume::new(backend, R::all());
-            (info, volume)
-        }),
-    );
+        let backend = Arc::new(Ext2Backend::new(partition));
+        let volume = Volume::new(backend, R::all());
+        (info, volume)
+    }));
     let services = Arc::new(Directory::new());
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;
@@ -211,9 +228,5 @@ pub fn boot_grant(capability: CapabilityID, entry: HandleEntry) -> GrantRequest 
     let rights = entry.authority.rights;
     let descendant_rights = entry.authority.descendant_rights;
     let id = current_process().expect("boot process").handles.write().insert_entry(entry);
-    GrantRequest::new(
-        CapabilityGrant { id, rights, descendant_rights, capability },
-        GrantMode::Explicit,
-        Delegation::Inheritable,
-    )
+    GrantRequest::new(CapabilityGrant { id, rights, descendant_rights, capability }, GrantMode::Explicit, Delegation::Inheritable)
 }

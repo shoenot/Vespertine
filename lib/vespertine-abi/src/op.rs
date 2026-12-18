@@ -49,15 +49,9 @@ pub enum DirectoryOp {
         handle_id: HandleID,
     },
     #[rights(REMOVE)]
-    Unlink {
-        name: usize,
-        name_len: usize,
-    },
+    Unlink { name: usize, name_len: usize },
     #[rights(TRAVERSE)]
-    Lookup {
-        name: usize,
-        name_len: usize,
-    },
+    Lookup { name: usize, name_len: usize },
     #[rights(LIST)]
     List {
         offset: usize,
@@ -66,50 +60,19 @@ pub enum DirectoryOp {
         request_id: u32,
     },
     #[rights(REMOVE)]
-    RemoveDir {
-        name: usize,
-        name_len: usize,
-    },
+    RemoveDir { name: usize, name_len: usize },
     #[rights(REMOVE)]
-    Rename {
-        name: usize,
-        name_len: usize,
-        destination_parent: HandleID,
-        destination_name: usize,
-        destination_name_len: usize,
-    },
+    Rename { name: usize, name_len: usize, destination_parent: HandleID, destination_name: usize, destination_name_len: usize },
     #[rights(TRAVERSE)]
-    OpenBeneath {
-        path_ptr: usize,
-        path_len: usize,
-        rights: AccessRights,
-        descendant_rights: AccessRights,
-    },
+    OpenBeneath { path_ptr: usize, path_len: usize, rights: AccessRights, descendant_rights: AccessRights },
     #[rights()]
-    ExportTree {
-        rights: AccessRights,
-        descendant_rights: AccessRights,
-    },
+    ExportTree { rights: AccessRights, descendant_rights: AccessRights },
     #[rights(TRAVERSE)]
-    EditPath {
-        start: HandleID,
-        path_ptr: usize,
-        path_len: usize,
-        edit: PathOp,
-    },
+    EditPath { start: HandleID, path_ptr: usize, path_len: usize, edit: PathOp },
     #[rights(TRAVERSE)]
-    RenamePath {
-        start: HandleID,
-        from_ptr: usize,
-        from_len: usize,
-        to_ptr: usize,
-        to_len: usize,
-    },
+    RenamePath { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
     #[rights(TRAVERSE)]
-    ViewPath {
-        buffer_ptr: usize,
-        buffer_len: usize,
-    },
+    ViewPath { buffer_ptr: usize, buffer_len: usize },
     /// directory rights for dirs, rights + available optional otherwise
     #[rights(TRAVERSE)]
     OpenAny {
@@ -134,7 +97,7 @@ pub enum PathOp {
     RemoveDirectory,
 }
 
-// ext2 
+// ext2
 pub const TIME_NOW: i64 = (1 << 30) - 1;
 pub const TIME_OMIT: i64 = (1 << 30) - 2;
 
@@ -144,16 +107,10 @@ pub enum FileOp {
     #[rights(READ)]
     GetVmo,
     #[rights()]
-    Seek {
-        offset: i64,
-        whence: u8,
-    },
+    Seek { offset: i64, whence: u8 },
     /// Copies the requested file range into private anonymous backing and returns a VMO handle.
     #[rights(READ)]
-    GetPrivateVmo {
-        offset: usize,
-        len: usize,
-    },
+    GetPrivateVmo { offset: usize, len: usize },
     #[rights(WRITE)]
     Sync,
     /// Queues a read into a VMO. The completion reports the byte count and status with the supplied cookie.
@@ -181,24 +138,13 @@ pub enum FileOp {
         cookie: usize,
     },
     #[rights(MUTATE)]
-    ChangePermissions {
-        new: u16,
-    },
+    ChangePermissions { new: u16 },
     #[rights(MUTATE)]
-    ChangeOwner {
-        new: UserID,
-    },
+    ChangeOwner { new: UserID },
     #[rights(WRITE)]
-    SetAppend {
-        enabled: u8,
-    },
+    SetAppend { enabled: u8 },
     #[rights(MUTATE)]
-    SetTimes {
-        accessed_time_s: i64,
-        accessed_time_ns: i64,
-        modified_time_s: i64,
-        modified_time_ns: i64,
-    }
+    SetTimes { accessed_time_s: i64, accessed_time_ns: i64, modified_time_s: i64, modified_time_ns: i64 },
 }
 
 #[repr(C)]
@@ -217,54 +163,25 @@ pub enum ProcOp {
     #[rights(WRITE)]
     Resume,
     #[rights(CREATE)]
-    SpawnThread {
-        entry: usize,
-        arg: usize,
-        stack_size: usize,
-        priority: u8,
-    },
+    SpawnThread { entry: usize, arg: usize, stack_size: usize, priority: u8 },
     #[rights(MUTATE)]
-    InsertHandle {
-        source_handle: HandleID,
-        rights: AccessRights,
-        descendant_rights: AccessRights,
-    },
+    InsertHandle { source_handle: HandleID, rights: AccessRights, descendant_rights: AccessRights },
     #[rights(WRITE)]
-    SetFsBase {
-        fs_base: usize,
-    },
+    SetFsBase { fs_base: usize },
     #[rights(MUTATE)]
-    Unmap {
-        vaddr: usize,
-        len: usize,
-    },
+    Unmap { vaddr: usize, len: usize },
     #[rights(MUTATE)]
-    Mprotect {
-        vaddr: usize,
-        len: usize,
-        prot: usize,
-    },
+    Mprotect { vaddr: usize, len: usize, prot: usize },
     #[rights(WRITE)]
-    SendSignal {
-        code: u32,
-    },
+    SendSignal { code: u32 },
     #[rights(WRITE)]
-    ClaimNotifications {
-        signals: ProcSignalSet,
-    },
+    ClaimNotifications { signals: ProcSignalSet },
     #[rights(WRITE)]
-    Exit {
-        code: u32,
-    },
+    Exit { code: u32 },
     #[rights(WRITE)]
-    Abort {
-        code: u32,
-    },
+    Abort { code: u32 },
     #[rights(MUTATE)]
-    Execute {
-        request_ptr: usize,
-        request_len: usize,
-    },
+    Execute { request_ptr: usize, request_len: usize },
     /// Start a suspended child and direct ChildExited to the caller.
     /// Only the first start can establish a recipient.
     #[rights(WRITE)]
@@ -298,20 +215,11 @@ pub enum ProcManOp {
         sink: HandleID,
     } = 1,
     #[rights(READ)]
-    Open {
-        pid: usize,
-        rights: AccessRights,
-    } = 2,
+    Open { pid: usize, rights: AccessRights } = 2,
     #[rights(CREATE)]
-    CreateNamespace {
-        bindings_ptr: usize,
-        bindings_len: usize,
-    } = 3,
+    CreateNamespace { bindings_ptr: usize, bindings_len: usize } = 3,
     #[rights(CREATE)]
-    Spawn {
-        request_ptr: usize,
-        request_len: usize,
-    } = 4,
+    Spawn { request_ptr: usize, request_len: usize } = 4,
 }
 
 impl ProcManOp {
@@ -382,7 +290,13 @@ pub enum VolumeOp {
     #[rights(CREATE)]
     Mount { ceiling: AccessRights },
     #[rights(CREATE)]
-    ExportSubtree { #[handle(TRAVERSE)] namespace: HandleID, path_ptr: usize, path_len: usize, ceiling: AccessRights },
+    ExportSubtree {
+        #[handle(TRAVERSE)]
+        namespace: HandleID,
+        path_ptr: usize,
+        path_len: usize,
+        ceiling: AccessRights,
+    },
 }
 
 #[repr(C)]
@@ -391,14 +305,17 @@ pub enum TaskGroupOp {
     #[rights(WRITE)]
     Signal { code: u32 },
     #[rights(MUTATE)]
-    Assign { #[handle(MUTATE)] process: HandleID },
+    Assign {
+        #[handle(MUTATE)]
+        process: HandleID,
+    },
 }
 
 #[repr(C)]
 #[derive(Debug, Wire, Invoke)]
 pub enum VolumeInventoryOp {
     #[rights(READ)]
-    Count, 
+    Count,
     #[rights(READ)]
     Describe { index: usize, buffer_ptr: usize, len: usize },
     #[rights(CREATE)]

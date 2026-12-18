@@ -1,9 +1,9 @@
-use crate::object::reply;
-use vespertine_abi::View;
-use crate::object::{HandleAuthority, resolve_waitable};
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::sync::{Arc, Weak};
+use alloc::sync::{
+    Arc,
+    Weak,
+};
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -26,15 +26,14 @@ use vespertine_abi::{
     ProcSignal,
     ProcTermReason,
     Signal,
+    View,
     WaitItem,
 };
 use vespertine_common::slab::PAGE_SIZE_4K;
 
 use super::current_process;
 use crate::cpu::current_core_mut;
-use crate::executor::async_sleep::{
-    AsyncSleep,
-};
+use crate::executor::async_sleep::AsyncSleep;
 use crate::executor::waiter::AsyncWaiter;
 use crate::memory::vmm::VmPermissions;
 use crate::memory::vmo::{
@@ -50,6 +49,11 @@ use crate::object::obj::{
     KernelObject,
     ObjectWaitFuture,
     matching_signals,
+};
+use crate::object::{
+    HandleAuthority,
+    reply,
+    resolve_waitable,
 };
 use crate::process::notifications::NotificationClaim;
 use crate::process::pcb::{
@@ -140,11 +144,7 @@ impl Drop for WaitManyFuture<'_> {
 
 impl<'a> WaitManyFuture<'a> {
     pub(super) unsafe fn new(
-        owner: &ProcessControlBlock, 
-        ctx: InvokeContext<'a>, 
-        items_ptr: usize, 
-        count: usize, 
-        timeout: Option<AsyncSleep>,
+        owner: &ProcessControlBlock, ctx: InvokeContext<'a>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
     ) -> Result<Self, InvocationError> {
         if count > 64 || (count == 0 && timeout.is_none()) {
             return Err(InvocationError::InvalidArgument);
@@ -224,7 +224,7 @@ impl KernelObject for ProcessControlBlock {
 
     fn as_any(&self) -> &dyn core::any::Any { self }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
             Invocation::Proc(ProcOp::Resume) => {
                 self.resume_initial_thread();
@@ -297,9 +297,7 @@ impl KernelObject for ProcessControlBlock {
                 unsafe { enqueue_new_user_thread(thread) };
                 Ok(handle.0)
             },
-            Invocation::Wait(signal) => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Wait(signal) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
                 self.require_self()?;
                 if fs_base >= USER_SPACE_LIMIT {
@@ -319,9 +317,7 @@ impl KernelObject for ProcessControlBlock {
             },
             Invocation::Proc(ProcOp::InsertHandle { source_handle, rights, descendant_rights }) => {
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let entry = caller.handles.read()
-                    .resolve_entry(source_handle, rights)?
-                    .transferred(rights, descendant_rights)?;
+                let entry = caller.handles.read().resolve_entry(source_handle, rights)?.transferred(rights, descendant_rights)?;
                 Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {
@@ -346,9 +342,7 @@ impl KernelObject for ProcessControlBlock {
                 self.send_signal(signal, sender.proc_id);
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::ClaimNotifications { signals }) => {
-                self.claim_notifications(signals)
-            },
+            Invocation::Proc(ProcOp::ClaimNotifications { signals }) => self.claim_notifications(signals),
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

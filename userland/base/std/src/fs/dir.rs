@@ -14,9 +14,9 @@ use vpacket::packet::record::{
 };
 use vsys::{
     sys_close,
+    sys_describe,
     sys_invoke,
     sys_remove_dir,
-    sys_describe,
     sys_unlink,
     sys_view_path,
 };
@@ -187,9 +187,7 @@ impl Dir {
 
     pub fn remove(path: &Path<'_>) -> Result<(), Error> { super::remove_file(path) }
 
-    pub fn stat(&self) -> Result<FileStat, Error> {
-        Ok(sys_describe::<FileStat>(self.handle())?)
-    }
+    pub fn stat(&self) -> Result<FileStat, Error> { Ok(sys_describe::<FileStat>(self.handle())?) }
 
     pub fn remove_child(&self, name: &str) -> Result<(), Error> {
         match sys_unlink(self.handle(), name).map_err(Error::from) {

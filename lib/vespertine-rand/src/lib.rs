@@ -4,10 +4,13 @@ mod chacha20;
 pub use chacha20::ChaCha20;
 
 mod blake2s;
-pub use blake2s::*;
-
 use core::ptr;
-use core::sync::atomic::{compiler_fence, Ordering};
+use core::sync::atomic::{
+    Ordering,
+    compiler_fence,
+};
+
+pub use blake2s::*;
 
 #[inline(never)]
 pub fn secure_zero<T: Copy + Default>(data: &mut [T]) {
@@ -17,7 +20,7 @@ pub fn secure_zero<T: Copy + Default>(data: &mut [T]) {
     compiler_fence(Ordering::SeqCst);
 }
 
-// get a random number below the bound 
+// get a random number below the bound
 pub fn below(bound: u64, mut next: impl FnMut() -> u64) -> u64 {
     assert!(bound != 0);
     let mut m = (next() as u128) * (bound as u128);

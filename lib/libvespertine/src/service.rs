@@ -1,4 +1,3 @@
-use crate::Status;
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -43,6 +42,8 @@ use vsys::{
     sys_read,
     sys_write,
 };
+
+use crate::Status;
 
 pub type SharedClient = Rc<RefCell<ServiceClient<ServiceTransport>>>;
 

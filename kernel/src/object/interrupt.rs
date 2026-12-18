@@ -1,18 +1,56 @@
-use crate::object::{take, take_buffer};
-use core::{any::Any, cell::UnsafeCell, future::ready, ptr::null_mut, sync::atomic::{AtomicBool, AtomicU64, Ordering}, task::Waker};
 use alloc::boxed::Box;
-
 use alloc::sync::Arc;
+use core::any::Any;
+use core::cell::UnsafeCell;
+use core::future::ready;
+use core::ptr::null_mut;
+use core::sync::atomic::{
+    AtomicBool,
+    AtomicU64,
+    Ordering,
+};
+use core::task::Waker;
+
 use async_trait::async_trait;
-use vespertine_abi::{Invocation, Signal};
+use vespertine_abi::{
+    Invocation,
+    Signal,
+};
 
-use crate::{drivers::pci::msi::MsixTable, executor::waiter::{AsyncWaiter, WaiterList, wake_all}, interrupts::{alloc::{Affinity, VectorBlock, allocate, free}, deferred::defer, trap::register}, object::{HandleAuthority, InvocationResult, KernelObject, ObjectWaitFuture, invoke::{InvocationError, InvokeContext}}, sync::IrqTicketLock};
-
-
+use crate::drivers::pci::msi::MsixTable;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::interrupts::alloc::{
+    Affinity,
+    VectorBlock,
+    allocate,
+    free,
+};
+use crate::interrupts::deferred::defer;
+use crate::interrupts::trap::register;
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    KernelObject,
+    ObjectWaitFuture,
+    take,
+    take_buffer,
+};
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 enum Source {
-    Msix { table: Arc<MsixTable>, entry: usize },
+    Msix {
+        table: Arc<MsixTable>,
+        entry: usize,
+    },
     #[cfg(feature = "diagnostics")]
     Synthetic,
 }
@@ -52,7 +90,9 @@ impl InterruptInner {
 extern "C" fn interrupt_entry(arg: usize) {
     let inner = unsafe { &*(arg as *const InterruptInner) };
     inner.pending.fetch_add(1, Ordering::AcqRel);
-    if inner.queued.swap(true, Ordering::AcqRel) { return };
+    if inner.queued.swap(true, Ordering::AcqRel) {
+        return;
+    };
     unsafe { Arc::increment_strong_count(inner) }; // the ring's refcount
     defer(inner);
 }
@@ -129,9 +169,7 @@ impl KernelObject for Interrupt {
 
     fn as_any(&self) -> &dyn Any { self }
 
-    fn current_signals(&self) -> Signal {
-        if self.inner.pending.load(Ordering::Acquire) != 0 { Signal::READABLE } else { Signal(0) }
-    }
+    fn current_signals(&self) -> Signal { if self.inner.pending.load(Ordering::Acquire) != 0 { Signal::READABLE } else { Signal(0) } }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> InvocationResult<()> {
         if requested != Signal::READABLE {
@@ -147,9 +185,7 @@ impl KernelObject for Interrupt {
                 take_buffer(ctx, buffer_ptr, item_len, size_of::<u64>(), max)?;
                 take(self, ctx, deadline_ns, || ready(self.take_count(buffer_ptr, ctx))).await
             },
-            Invocation::Wait(signal) if signal == Signal::READABLE => {
-                ctx.wait(ObjectWaitFuture::new(self, signal)).await
-            },
+            Invocation::Wait(signal) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

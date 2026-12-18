@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::sync::Arc;
@@ -14,7 +13,36 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, Delegation, EXEC_PATH_MAX, GrantMode, GrantRequest, HandleID, ImageRequest, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SPAWN_ARGS_MAX, SPAWN_GRANTS_MAX, SPAWN_REQUEST_LEN, STARTUP_MAX, ChannelGrant, RootMode, SpawnCredentials, SpawnRequest, SysError, TASK_GROUP_SLOT, decode_spawn_request
+    AccessRights,
+    CapabilityGrant,
+    CapabilityID,
+    ChannelGrant,
+    Delegation,
+    EXEC_PATH_MAX,
+    GrantMode,
+    GrantRequest,
+    HandleID,
+    ImageRequest,
+    Invocation,
+    NAMESPACE_BINDING_DIRECTORY,
+    NAMESPACE_BINDING_HEADER_LEN,
+    NAMESPACE_BINDING_OBJECT,
+    NAMESPACE_BINDING_SLOT,
+    NAMESPACE_BINDING_TREE,
+    NAMESPACE_BINDINGS_MAX_BYTES,
+    PROC_NAME_LEN_MAX,
+    ProcInfo,
+    ProcessInitPackage,
+    RootMode,
+    SPAWN_ARGS_MAX,
+    SPAWN_GRANTS_MAX,
+    SPAWN_REQUEST_LEN,
+    STARTUP_MAX,
+    SpawnCredentials,
+    SpawnRequest,
+    SysError,
+    TASK_GROUP_SLOT,
+    decode_spawn_request,
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -36,7 +64,6 @@ use crate::executor::Executor;
 use crate::executor::waiter::wake_all;
 use crate::memory::PAGE_SIZE_4K;
 use crate::memory::vmo::AnonymousVmo;
-use crate::object::HandleEntry;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
@@ -53,6 +80,10 @@ use crate::object::namespace::resolver::adapter::{
     ProcessNamespace,
 };
 use crate::object::obj::KernelObject;
+use crate::object::{
+    HandleAuthority,
+    HandleEntry,
+};
 use crate::process::task_group::TaskGroup;
 use crate::process::{
     ProcessControlBlock,
@@ -283,7 +314,8 @@ impl KernelObject for ProcessManager {
                 let load_result = load_elf(&executable, interpreter, &new_proc.vmm, ctx).await?;
 
                 // stack building: a guard page, then the stack, with the startup payload at its top
-                let stack_size = ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
+                let stack_size =
+                    ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
                 let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, new_proc.default_pool.state());
 
                 // an overflow faults in the guard page instead of running into whatever is mapped below
@@ -446,10 +478,7 @@ fn namespace_bindings_construct(bytes: &[u8], handles: &HandleTable) -> Result<V
 
         let required = if kind == NAMESPACE_BINDING_SLOT { AccessRights::TRAVERSE | AccessRights::CREATE } else { ceiling };
         let entry = handles.resolve_entry(source, required)?;
-        let entry = &entry.derive(HandleAuthority {
-            delegation: entry.authority.delegation.min(limit),
-            ..entry.authority
-        })?;
+        let entry = &entry.derive(HandleAuthority { delegation: entry.authority.delegation.min(limit), ..entry.authority })?;
 
         let binding = match kind {
             NAMESPACE_BINDING_OBJECT => CheckedBinding::object(path, entry, ceiling)?,
@@ -485,10 +514,11 @@ impl StartupBuffers {
         let exec_path = (image.exec_path_ptr, image.exec_path_len);
 
         let grant_bytes = grants.1.checked_mul(GRANT_REQUEST_LEN).ok_or(InvocationError::InvalidArgument)?;
-        if grants.1 > SPAWN_GRANTS_MAX
-            || startup.1 > STARTUP_MAX
-            || exec_path.1 > EXEC_PATH_MAX
-            || args.1.checked_add(env.1)
+        if grants.1 > SPAWN_GRANTS_MAX ||
+            startup.1 > STARTUP_MAX ||
+            exec_path.1 > EXEC_PATH_MAX ||
+            args.1
+                .checked_add(env.1)
                 .and_then(|bytes| bytes.checked_add(image.invocation_name_len))
                 .is_none_or(|bytes| bytes >= SPAWN_ARGS_MAX)
         {
@@ -544,7 +574,9 @@ impl StartupBuffers {
 }
 
 pub(crate) fn resolve_grants(from: &HandleTable, into: &mut HandleTable, records: &[u8]) -> Result<Vec<CapabilityGrant>, InvocationError> {
-    if records.len() % GRANT_REQUEST_LEN != 0 { return Err(InvocationError::InvalidArgument) };
+    if records.len() % GRANT_REQUEST_LEN != 0 {
+        return Err(InvocationError::InvalidArgument);
+    };
 
     let mut out = Vec::new();
     out.try_reserve_exact(records.len() / GRANT_REQUEST_LEN).map_err(|_| InvocationError::OutOfMemory)?;
@@ -588,8 +620,12 @@ pub(crate) fn resolve_grants(from: &HandleTable, into: &mut HandleTable, records
     Ok(out)
 }
 
-pub(crate) fn resolve_channel(handles: &HandleTable, channel: ChannelGrant, rights: AccessRights) -> Result<Option<HandleEntry>, InvocationError> {
-    if channel.id == HandleID::NONE { return Ok(None) };
+pub(crate) fn resolve_channel(
+    handles: &HandleTable, channel: ChannelGrant, rights: AccessRights,
+) -> Result<Option<HandleEntry>, InvocationError> {
+    if channel.id == HandleID::NONE {
+        return Ok(None);
+    };
     let entry = handles.resolve_entry(channel.id, rights)?;
 
     if channel.mode == GrantMode::Explicit {

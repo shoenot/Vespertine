@@ -12,7 +12,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use vespertine_abi::{
-    ACCEPT_DIRECTORY, AccessRights as R, Delegation, ObjectType,
+    ACCEPT_DIRECTORY,
+    AccessRights as R,
+    Delegation,
+    ObjectType,
 };
 
 use crate::object::help::RightsWrapper;
@@ -205,16 +208,18 @@ impl BuildDir {
         Ok(())
     }
 
-
     fn freeze(self) -> Edge {
-        let children = self.entries.into_iter()
+        let children = self
+            .entries
+            .into_iter()
             .map(|(name, entry)| {
                 let child = match entry {
                     BuildEntry::Parent(dir) => dir.freeze(),
                     BuildEntry::Bound(edge) => edge,
                 };
                 (name, child)
-            }).collect();
+            })
+            .collect();
 
         Edge {
             volume: None,
@@ -268,22 +273,13 @@ impl Location {
 
         let inherited = self.edge().ceiling.below;
 
-        let direct = if matches!(child.node.as_ref(), Node::Synthetic { .. }) && child.binding.is_none() {
-            ALL
-        } else {
-            inherited
-        };
+        let direct = if matches!(child.node.as_ref(), Node::Synthetic { .. }) && child.binding.is_none() { ALL } else { inherited };
 
         child.delegation = child.delegation.min(self.edge().delegation);
 
-        child.ceiling = child.ceiling.limited_by(
-            Authority::new(direct, inherited),
-        );
+        child.ceiling = child.ceiling.limited_by(Authority::new(direct, inherited));
 
-        self.route.push(Frame {
-            name: String::from(name),
-            edge: child,
-        });
+        self.route.push(Frame { name: String::from(name), edge: child });
     }
 
     fn same_binding(&self, other: &Location) -> bool {
@@ -441,7 +437,8 @@ impl Cursor {
 
     fn push(&mut self, name: &str, edge: Edge) {
         let below = self.current().below;
-        let direct = if matches!(edge.node.as_ref(), Node::Synthetic { .. }) && edge.binding.is_none() { self.current().here } else { below };
+        let direct =
+            if matches!(edge.node.as_ref(), Node::Synthetic { .. }) && edge.binding.is_none() { self.current().here } else { below };
         let rights = edge.ceiling.limited_by(Authority::new(direct, below));
         self.location.child(name, edge);
         self.effective.push(rights);

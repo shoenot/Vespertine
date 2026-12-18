@@ -11,12 +11,12 @@ pub mod local;
 pub mod memman;
 pub mod mempool;
 pub mod namespace;
-pub mod pseudo;
 pub mod obj;
+pub mod port;
+pub mod pseudo;
 pub mod system;
 pub mod vfs;
 pub mod vmo;
 pub mod volume;
-pub mod port;
 
 pub use obj::*;

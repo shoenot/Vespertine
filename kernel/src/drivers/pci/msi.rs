@@ -1,8 +1,20 @@
-use core::ptr::{read_volatile, write_volatile};
+use core::ptr::{
+    read_volatile,
+    write_volatile,
+};
 
-use hal::{interrupts::compose_msi_message, mmu::DIRECT_MAP_OFFSET};
+use hal::interrupts::compose_msi_message;
+use hal::mmu::DIRECT_MAP_OFFSET;
 
-use crate::{drivers::pci::{pci_bar_base, pci_config_read_16, pci_config_read_32, pci_config_write_16, pci_find_capability}, interrupts::alloc::VectorBlock, memory::hal_map_mmio};
+use crate::drivers::pci::{
+    pci_bar_base,
+    pci_config_read_16,
+    pci_config_read_32,
+    pci_config_write_16,
+    pci_find_capability,
+};
+use crate::interrupts::alloc::VectorBlock;
+use crate::memory::hal_map_mmio;
 
 const CAP_MSIX: u8 = 0x11;
 const MSIX_ENABLE: u16 = 1 << 15;

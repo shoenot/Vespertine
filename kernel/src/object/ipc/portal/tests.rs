@@ -1,4 +1,3 @@
-use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use core::task::{
     Context,
@@ -24,6 +23,7 @@ use crate::executor::waiter::{
     TerminationToken,
     wake_all,
 };
+use crate::object::HandleAuthority;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -80,11 +80,7 @@ fn assert_descendant_attenuation() {
     let (sender, receiver) = PortalSession::new_pair(client, server, caller.clone(), caller.clone());
     let source = caller.handles.write().insert_entry(HandleEntry::new(
         caller.clone(),
-        HandleAuthority::new(
-            AccessRights::TRAVERSE,
-            AccessRights::READ | AccessRights::WRITE,
-            Delegation::Explicit,
-        ),
+        HandleAuthority::new(AccessRights::TRAVERSE, AccessRights::READ | AccessRights::WRITE, Delegation::Explicit),
     ));
     let offer = sender.offer(source, AccessRights::TRAVERSE, AccessRights::READ).unwrap();
     assert_eq!(receiver.accept(offer, AccessRights::TRAVERSE, AccessRights::WRITE), Err(InvocationError::AccessDenied),);

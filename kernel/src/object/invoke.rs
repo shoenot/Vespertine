@@ -4,14 +4,14 @@ use core::{
     ptr,
 };
 
-use vespertine_abi::{
-    HandleID,
-    MAX_EXTRA_HANDLES,
-};
 use hal::usercopy::{
     copy_from_user,
     copy_to_user,
     valid_user_range,
+};
+use vespertine_abi::{
+    HandleID,
+    MAX_EXTRA_HANDLES,
 };
 
 use crate::executor::waiter::{

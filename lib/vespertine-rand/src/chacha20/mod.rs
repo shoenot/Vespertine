@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use core::ptr;
+
 use crate::secure_zero;
 
 const BLOCK_SIZE: usize = 64;
@@ -61,12 +61,9 @@ impl ChaCha20 {
         }
 
         for i in 0..16 {
-            let word = x[i]
-                .wrapping_add(self.state[i])
-                .to_le_bytes();
+            let word = x[i].wrapping_add(self.state[i]).to_le_bytes();
 
-            self.buffer[i * 4..i * 4 + 4]
-                .copy_from_slice(&word);
+            self.buffer[i * 4..i * 4 + 4].copy_from_slice(&word);
         }
 
         match self.state[12].checked_add(1) {
@@ -82,7 +79,9 @@ impl ChaCha20 {
     /// fill dest with raw keystream bytes
     pub fn fill_bytes(&mut self, mut dest: &mut [u8]) {
         while !dest.is_empty() {
-            if self.offset >= BLOCK_SIZE { self.refill() };
+            if self.offset >= BLOCK_SIZE {
+                self.refill()
+            };
 
             let available = BLOCK_SIZE - self.offset;
             let take = dest.len().min(available);
@@ -96,7 +95,9 @@ impl ChaCha20 {
     /// XOR data in place with the keystream
     pub fn apply_keystream(&mut self, mut data: &mut [u8]) {
         while !data.is_empty() {
-            if self.offset >= BLOCK_SIZE { self.refill() };
+            if self.offset >= BLOCK_SIZE {
+                self.refill()
+            };
 
             let available = BLOCK_SIZE - self.offset;
             let take = data.len().min(available);
@@ -104,7 +105,7 @@ impl ChaCha20 {
             for (d, k) in data[..take].iter_mut().zip(&self.buffer[self.offset..self.offset + take]) {
                 *d ^= *k;
             }
-            
+
             self.offset += take;
             data = &mut data[take..];
         }

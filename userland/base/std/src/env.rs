@@ -27,13 +27,17 @@ fn pkg() -> &'static ProcessInitPackage {
 /// Caller-provided spelling. Never use this for authorization.
 pub fn invocation_name() -> String {
     let p = pkg();
-    if p.argc == 0 { return String::new(); }
+    if p.argc == 0 {
+        return String::new();
+    }
     unsafe { CStr::from_ptr((*p.argv).cast()).to_string_lossy().into_owned() }
 }
 
 pub fn executable_path() -> Option<String> {
     let path = pkg().exec_path;
-    if path.is_null() { return None; }
+    if path.is_null() {
+        return None;
+    }
     Some(unsafe { CStr::from_ptr(path.cast()).to_string_lossy().into_owned() })
 }
 

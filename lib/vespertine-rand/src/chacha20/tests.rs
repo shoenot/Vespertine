@@ -1,4 +1,7 @@
-use super::{ChaCha20, quarter_round};
+use super::{
+    ChaCha20,
+    quarter_round,
+};
 
 /// RFC 8439, Section 2.1.1.
 #[test]
@@ -23,11 +26,7 @@ fn rfc8439_quarter_round() {
 fn rfc8439_block() {
     let key: [u8; 32] = core::array::from_fn(|i| i as u8);
 
-    let nonce = [
-        0x00, 0x00, 0x00, 0x09,
-        0x00, 0x00, 0x00, 0x4a,
-        0x00, 0x00, 0x00, 0x00,
-    ];
+    let nonce = [0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00];
 
     #[rustfmt::skip]
     let expected: [u8; 64] = [
@@ -78,11 +77,7 @@ fn rfc8439_zero_block() {
 fn rfc8439_encryption() {
     let key: [u8; 32] = core::array::from_fn(|i| i as u8);
 
-    let nonce = [
-        0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x4a,
-        0x00, 0x00, 0x00, 0x00,
-    ];
+    let nonce = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4a, 0x00, 0x00, 0x00, 0x00];
 
     let plaintext = b"Ladies and Gentlemen of the class of '99: \
         If I could offer you only one tip for the future, \

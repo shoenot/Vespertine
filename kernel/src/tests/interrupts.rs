@@ -1,6 +1,8 @@
 //! Interrupt object: deliveries are counted until Acknowledge, and observers are
 //! woken from the core's interrupt worker, never from the handler.
 
+use vespertine_abi::Signal;
+
 use crate::executor::waiter::AsyncWaiter;
 use crate::object::KernelObject;
 use crate::object::interrupt::Interrupt;
@@ -9,7 +11,6 @@ use crate::tests::support::{
     counting_waker,
 };
 use crate::time::sleep;
-use vespertine_abi::Signal;
 
 /// delivery goes through this core's worker; give it a bounded time
 fn wait_for(counter: &WakeCounter, at_least: usize) {

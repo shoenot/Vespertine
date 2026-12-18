@@ -7,10 +7,10 @@ mod allocator;
 pub mod dir;
 pub mod launch;
 pub mod pipeline;
+pub mod random;
 pub mod service;
 pub mod system;
 pub mod terminal;
-pub mod random;
 
 pub type Status = u32;
 
