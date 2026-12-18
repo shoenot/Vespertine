@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
@@ -15,13 +17,11 @@ use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     Invocation,
     ProcSignal,
     Signal,
     TaskGroupInfo,
     TaskGroupOp,
-    WaitOp,
 };
 
 use crate::executor::waiter::{
@@ -29,7 +29,6 @@ use crate::executor::waiter::{
     WaiterList,
 };
 use crate::object::InvocationResult;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -126,10 +125,8 @@ impl KernelObject for TaskGroup {
     }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let rights = authority.rights;
         match invocation {
             Invocation::TaskGroup(TaskGroupOp::Signal { code }) => {
-                rights.err_if_no(AccessRights::WRITE)?;
                 let signal = ProcSignal::from_raw(code).ok_or(InvocationError::InvalidArgument)?;
                 let sender = current_process().map_or(0, |process| process.proc_id);
                 for member in self.members() {
@@ -137,19 +134,16 @@ impl KernelObject for TaskGroup {
                 }
                 Ok(0)
             },
-            Invocation::TaskGroup(TaskGroupOp::Terminate { reason }) => {
-                rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Terminate { reason } => {
                 for member in self.members() {
                     member.request_terminate(ProcTermination::terminated(reason));
                 }
                 Ok(0)
             },
             Invocation::TaskGroup(TaskGroupOp::Assign { process }) => {
-                rights.err_if_no(AccessRights::MUTATE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let target = {
-                    let handles = caller.handles.read();
-                    let entry = handles.resolve_entry(process, AccessRights::MUTATE)?;
+                    let entry = ctx.handle(process)?;
                     let pcb = entry.object.as_any().downcast_ref::<ProcessControlBlock>().ok_or(InvocationError::TypeMismatch)?;
                     find_process(pcb.proc_id).ok_or(InvocationError::InvalidHandle)?
                 };
@@ -159,18 +153,15 @@ impl KernelObject for TaskGroup {
                 target.join_group(self.arc()?, authority)?;
                 Ok(0)
             },
-            Invocation::TaskGroup(TaskGroupOp::GetInfo { info_ptr }) => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::Describe { view: View::TaskGroup, buffer_ptr, len } => {
                 let info = self.info();
                 let mut bytes = [0u8; size_of::<TaskGroupInfo>()];
                 bytes[0..8].copy_from_slice(&(info.id as u64).to_le_bytes());
                 bytes[8..16].copy_from_slice(&(info.leader as u64).to_le_bytes());
                 bytes[16..24].copy_from_slice(&(info.members as u64).to_le_bytes());
-                unsafe { ctx.write_buffer(info_ptr, &bytes)? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &bytes) }
             },
-            Invocation::Wait(WaitOp::One(signal)) => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signal) => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
             _ => Err(InvocationError::UnsupportedOperation),

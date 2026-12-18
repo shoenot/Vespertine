@@ -12,6 +12,11 @@ pub mod system;
 pub mod terminal;
 pub mod random;
 
+pub type Status = u32;
+
+pub const VESPERTINE_OK: Status = 0;
+pub const VESPERTINE_SYSINFO_ABI: u32 = 1;
+
 unsafe extern "C" {
     fn abort() -> !;
 }

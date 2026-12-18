@@ -1,3 +1,4 @@
+use crate::object::{take, take_buffer};
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
@@ -15,12 +16,9 @@ use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     Invocation,
     IoCompletion,
-    IoQueueOp,
     Signal,
-    WaitOp,
 };
 
 use crate::executor::async_mutex::AsyncMutex;
@@ -33,7 +31,6 @@ use crate::memory::pool::{
     PoolReservation,
     PoolState,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_io_completion;
 use crate::object::invoke::{
     InvocationError,
@@ -122,17 +119,22 @@ impl IoQueue {
         Ok(CompletionSlot { queue: Some(Arc::downgrade(&self.inner)), _budget: Arc::clone(&self.inner.budget) })
     }
 
-    async fn pop(&self, ptr: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        ctx.validate_buffer(ptr, size_of::<IoCompletion>())?;
-
+    async fn take_completions(&self, ptr: usize, max: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         // serialize consumers across the copy, producers can still append
         let _consumer = self.inner.consumer.lock().await;
-        let completion = self.inner.state.lock().completed.front().copied().ok_or(InvocationError::WouldBlock)?;
-
-        unsafe { ctx.write_buffer(ptr, &encode_io_completion(&completion))? };
-
-        self.inner.state.lock().completed.pop_front();
-        Ok(0)
+        let mut taken = 0;
+        while taken < max {
+            let Some(completion) = self.inner.state.lock().completed.front().copied() else {
+                break;
+            };
+            let at = ptr + taken * size_of::<IoCompletion>();
+            if let Err(error) = unsafe { ctx.write_buffer(at, &encode_io_completion(&completion)) } {
+                return if taken == 0 { Err(error) } else { Ok(taken) };
+            }
+            self.inner.state.lock().completed.pop_front();
+            taken += 1;
+        }
+        Ok(taken)
     }
 }
 
@@ -179,13 +181,13 @@ impl KernelObject for IoQueue {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let rights = authority.rights;
-        rights.err_if_no(AccessRights::READ)?;
-
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::IoQueue(IoQueueOp::Pop { completion_ptr }) => self.pop(completion_ptr, ctx).await,
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
+            Invocation::Take { buffer_ptr, item_len, max, deadline_ns } => {
+                take_buffer(ctx, buffer_ptr, item_len, size_of::<IoCompletion>(), max)?;
+                take(self, ctx, deadline_ns, || self.take_completions(buffer_ptr, max, ctx)).await
+            },
+            Invocation::Wait(signal) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

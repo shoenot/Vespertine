@@ -10,7 +10,7 @@ use alloc::format;
 
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
-    AccessRights, Delegation, HandleID, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcState, ProcTermReason, Signal, UserID, WaitOp
+    AccessRights, Delegation, HandleID, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcManOp, ProcOp, ProcSignal, ProcState, ProcTermReason, Signal, UserID
 };
 use vpacket::packet::record::{
     Field,
@@ -20,7 +20,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 use vsys::{
-    SysError, sys_close, sys_invoke, sys_send_signal
+    SysError, sys_close, sys_describe, sys_invoke, sys_kill, sys_send_signal
 };
 
 use crate::packet::{
@@ -78,20 +78,17 @@ impl Process {
     pub fn handle(&self) -> HandleID { self.handle }
 
     pub fn terminate(&self) -> Result<(), Error> {
-        sys_invoke(self.handle, &Invocation::Proc(ProcOp::Terminate { reason: 0 })).map(|_| ()).map_err(Error::from)
+        sys_kill(self.handle, 0).map_err(Error::from)
     }
 
     pub fn info(&self) -> Result<ProcInfo, Error> { Self::info_from_handle(self.handle) }
 
     pub fn info_from_handle(handle: HandleID) -> Result<ProcInfo, Error> {
-        let mut info = ProcInfo::zeroed();
-        let op = Invocation::Proc(ProcOp::GetInfo { info_ptr: &mut info as *mut _ as usize });
-        sys_invoke(handle, &op).map_err(Error::from)?;
-        Ok(info)
+        sys_describe::<ProcInfo>(handle).map_err(Error::from)
     }
 
     pub fn wait(&self) -> Result<ProcInfo, Error> {
-        sys_invoke(self.handle, &Invocation::Wait(WaitOp::One(Signal::TERMINATED)))
+        sys_invoke(self.handle, &Invocation::Wait(Signal::TERMINATED))
             .map_err(|error| Error::from(error).context("waiting for termination"))?;
         self.info().map_err(|error| error.context("reading exit status"))
     }

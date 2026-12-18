@@ -340,7 +340,7 @@ fn test_smp_address_space_reap() {
         AccessRights,
         Invocation,
         ProcInfo,
-        ProcOp,
+        View,
     };
 
     use crate::executor::syscall_bridge::block_on;
@@ -441,7 +441,7 @@ fn test_smp_address_space_reap() {
             assert_eq!(byte, args[i].marker);
         }
 
-        block_on(Box::pin(kernel_invoke(handle, Invocation::Proc(ProcOp::Terminate { reason: REASON }), InvokeContext::kernel()))).unwrap();
+        block_on(Box::pin(kernel_invoke(handle, Invocation::Terminate { reason: REASON }, InvokeContext::kernel()))).unwrap();
 
         wait_for_phase(FREED); // The unpinned worker is gone.
         watch_thread(tids[0]);
@@ -463,7 +463,7 @@ fn test_smp_address_space_reap() {
         let mut info = ProcInfo::zeroed();
         block_on(Box::pin(kernel_invoke(
             handle,
-            Invocation::Proc(ProcOp::GetInfo { info_ptr: (&mut info as *mut ProcInfo) as usize }),
+            Invocation::Describe { view: View::Process, buffer_ptr: (&mut info as *mut ProcInfo) as usize, len: size_of::<ProcInfo>() },
             InvokeContext::kernel(),
         )))
         .unwrap();

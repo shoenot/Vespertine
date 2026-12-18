@@ -57,8 +57,7 @@ impl SinkWriter {
         let handle = self.handle();
         let buffer_ptr = self.buf.as_ptr() as usize;
         if sys_publish_packet(handle, KIND_BYTES, 0, 0, 0, buffer_ptr, self.pos) == Err(SysError::UnsupportedOperation) {
-            let op = FileOp::Write { offset: 0, buffer_ptr, len: self.pos };
-            let _ = sys_invoke(handle, &Invocation::File(op));
+            let _ = sys_invoke(handle, &Invocation::Write { offset: 0, buffer_ptr, len: self.pos });
         }
         self.pos = 0;
     }

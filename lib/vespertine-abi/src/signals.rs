@@ -1,17 +1,17 @@
 use crate::{
-    HandleID,
-    define_bitflags,
+    AccessRights, HandleID, bitflags
 };
 
-define_bitflags! {
-    pub struct Signal(u32) {
-        READABLE    = 1 << 0;
-        WRITABLE    = 1 << 1;
-        PEER_CLOSED = 1 << 2;
-        TERMINATED  = 1 << 3;
-        USER_0      = 1 << 4;
-        USER_1      = 1 << 5;
-        USER_2      = 1 << 6;
+bitflags! {
+    #[repr(C)]
+    pub struct Signal: u32 {
+        const READABLE    = 1 << 0;
+        const WRITABLE    = 1 << 1;
+        const PEER_CLOSED = 1 << 2;
+        const TERMINATED  = 1 << 3;
+        const USER_0      = 1 << 4;
+        const USER_1      = 1 << 5;
+        const USER_2      = 1 << 6;
     }
 }
 
@@ -39,3 +39,14 @@ pub struct PortEvent {
 }
 
 const _: () = assert!(size_of::<PortEvent>() == 16);
+
+pub const fn wait_rights(signal: &Signal) -> AccessRights {
+    let s = *signal;
+    let user = Signal::USER_0.0 | Signal::USER_1.0 | Signal::USER_2.0;
+    let mut r = AccessRights::new();
+    if s.contains(Signal::WRITABLE) { r = r.union(AccessRights::WRITE) }
+    if s.contains(Signal::READABLE) || s.contains(Signal::TERMINATED) || s.0 & user != 0 || s.0 == 0 {
+        r = r.union(AccessRights::READ)
+    }
+    r
+}

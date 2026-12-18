@@ -1,3 +1,4 @@
+use crate::Status;
 use alloc::boxed::Box;
 use core::ptr;
 
@@ -32,7 +33,7 @@ fn directory_list(directory: HandleID, offset: usize) -> Result<ServiceStream, S
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_directory_list(directory: usize, offset: usize, out: *mut *mut ServiceStream) -> u32 {
+pub unsafe extern "C" fn vespertine_directory_list(directory: usize, offset: usize, out: *mut *mut ServiceStream) -> Status {
     if out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }

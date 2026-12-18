@@ -3,6 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod abi;
 mod boot;
 mod disk;
 mod mlibc;
@@ -33,6 +34,10 @@ enum Commands {
     Ports { names: Vec<String> },
     /// bootstrap libvespertine and mlibc
     Mlibc,
+    Abi {
+        #[arg(long)]
+        check: bool,
+    },
     /// libc++ 
     Runtimes,
     /// refresh the kernel/dawn iso and the disk repository
@@ -105,6 +110,7 @@ fn run() -> Result<(), String> {
         Commands::Build => build(&root),
         Commands::Ports { names } => ports::build_ports(&root, &names),
         Commands::Mlibc => mlibc::build_mlibc(&root),
+        Commands::Abi { check } => abi::sync(&root, check),
         Commands::Runtimes => runtimes::package_runtimes(&root),
         Commands::Update => {
             build(&root)?;
@@ -131,6 +137,9 @@ fn run() -> Result<(), String> {
 }
 
 fn build(root: &Path) -> Result<(), String> {
+    if let Err(e) = abi::sync(root, true) {
+        eprintln!("[WARN] {e}. Run cargo x abi");
+    }
     build_kernel_asm(root)?;
     build_kernel(root, None)?;
     native::build(root)

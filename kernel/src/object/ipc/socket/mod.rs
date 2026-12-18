@@ -16,16 +16,12 @@ use core::task::{
 };
 
 use async_trait::async_trait;
-use vespertine_abi::op::{
-    FileOp,
-    SocketOp,
-};
+use vespertine_abi::op::SocketOp;
 use vespertine_abi::{
     AccessRights,
     HandleID,
     Invocation,
     Signal,
-    WaitOp,
 };
 
 use crate::executor::waiter::{
@@ -37,7 +33,6 @@ use crate::memory::pool::{
     PoolReservation,
     PoolState,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -296,37 +291,32 @@ impl KernelObject for SocketEndpoint {
     fn type_name(&self) -> &'static str { "Socket" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { buffer_ptr, len, .. }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Read { buffer_ptr, len, .. } => {
                 if len == 0 {
                     return Ok(0);
                 }
                 ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, ctx)).await
             },
-            Invocation::File(FileOp::Write { buffer_ptr, len, .. }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Write { buffer_ptr, len, .. } => {
                 if len == 0 {
                     return Ok(0);
                 }
                 ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len, ctx)).await
             },
             Invocation::Socket(SocketOp::TryRead { buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
                 if len == 0 {
                     return Ok(0);
                 }
                 ctx.wait(SocketReadFuture::new(self, buffer_ptr, len, ctx).nonblocking()).await
             },
             Invocation::Socket(SocketOp::TryWrite { buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 if len == 0 {
                     return Ok(0);
                 }
                 ctx.wait(SocketWriteFuture::new(self, buffer_ptr, len, ctx).nonblocking()).await
             },
-            Invocation::Wait(WaitOp::One(signal)) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
+            Invocation::Wait(signal) => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

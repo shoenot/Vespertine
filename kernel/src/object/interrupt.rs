@@ -1,11 +1,12 @@
-use core::{any::Any, cell::UnsafeCell, ptr::null_mut, sync::atomic::{AtomicBool, AtomicU64, Ordering}, task::Waker};
+use crate::object::{take, take_buffer};
+use core::{any::Any, cell::UnsafeCell, future::ready, ptr::null_mut, sync::atomic::{AtomicBool, AtomicU64, Ordering}, task::Waker};
 use alloc::boxed::Box;
 
 use alloc::sync::Arc;
 use async_trait::async_trait;
-use vespertine_abi::{AccessRights, InterruptOp, Invocation, Signal, WaitOp};
+use vespertine_abi::{Invocation, Signal};
 
-use crate::{drivers::pci::msi::MsixTable, executor::waiter::{AsyncWaiter, WaiterList, wake_all}, interrupts::{alloc::{Affinity, VectorBlock, allocate, free}, deferred::defer, trap::register}, object::{HandleAuthority, InvocationResult, KernelObject, ObjectWaitFuture, help::RightsWrapper, invoke::{InvocationError, InvokeContext}}, sync::IrqTicketLock};
+use crate::{drivers::pci::msi::MsixTable, executor::waiter::{AsyncWaiter, WaiterList, wake_all}, interrupts::{alloc::{Affinity, VectorBlock, allocate, free}, deferred::defer, trap::register}, object::{HandleAuthority, InvocationResult, KernelObject, ObjectWaitFuture, invoke::{InvocationError, InvokeContext}}, sync::IrqTicketLock};
 
 
 
@@ -91,6 +92,15 @@ impl Interrupt {
 
     pub fn acknowledge(&self) -> u64 { self.inner.pending.swap(0, Ordering::AcqRel) }
 
+    fn take_count(&self, buffer_ptr: usize, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let count = self.acknowledge();
+        if count == 0 {
+            return Ok(0);
+        }
+        unsafe { ctx.write_buffer(buffer_ptr, &count.to_le_bytes())? };
+        Ok(1)
+    }
+
     #[cfg(feature = "diagnostics")]
     pub fn synthetic() -> Self { Self { inner: Self::inner(Source::Synthetic), vector: None } }
 
@@ -131,15 +141,13 @@ impl KernelObject for Interrupt {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let rights = authority.rights;
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match invocation {
-            Invocation::Interrupt(InterruptOp::Acknowledge) => {
-                rights.err_if_no(AccessRights::WRITE)?;
-                Ok(self.acknowledge() as usize)
+            Invocation::Take { buffer_ptr, item_len, max, deadline_ns } => {
+                take_buffer(ctx, buffer_ptr, item_len, size_of::<u64>(), max)?;
+                take(self, ctx, deadline_ns, || ready(self.take_count(buffer_ptr, ctx))).await
             },
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signal) if signal == Signal::READABLE => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
             _ => Err(InvocationError::UnsupportedOperation),

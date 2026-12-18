@@ -14,7 +14,7 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights, CapabilityGrant, CapabilityID, Delegation, EXEC_PATH_MAX, GrantMode, GrantRequest, HandleID, ImageRequest, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SPAWN_ARGS_MAX, SPAWN_GRANTS_MAX, SPAWN_REQUEST_LEN, STARTUP_MAX, SpawnCredentials, SpawnRequest, SysError, TASK_GROUP_SLOT, TransferFlags, decode_spawn_request
+    AccessRights, CapabilityGrant, CapabilityID, Delegation, EXEC_PATH_MAX, GrantMode, GrantRequest, HandleID, ImageRequest, Invocation, NAMESPACE_BINDING_DIRECTORY, NAMESPACE_BINDING_HEADER_LEN, NAMESPACE_BINDING_OBJECT, NAMESPACE_BINDING_SLOT, NAMESPACE_BINDING_TREE, NAMESPACE_BINDINGS_MAX_BYTES, PROC_NAME_LEN_MAX, ProcInfo, ProcessInitPackage, SPAWN_ARGS_MAX, SPAWN_GRANTS_MAX, SPAWN_REQUEST_LEN, STARTUP_MAX, ChannelGrant, RootMode, SpawnCredentials, SpawnRequest, SysError, TASK_GROUP_SLOT, decode_spawn_request
 };
 use vpacket::packet::record::Field::{
     Number,
@@ -157,7 +157,6 @@ impl KernelObject for ProcessManager {
         let calling_rights = authority.rights;
         match invocation {
             Invocation::ProcessManager(ProcManOp::Spawn { request_ptr, request_len }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let request = unsafe { copy_request(ctx, request_ptr, request_len, SPAWN_REQUEST_LEN)? };
                 let request = decode_spawn_request(&request).map_err(|_| InvocationError::InvalidArgument)?;
                 let SpawnRequest {
@@ -167,15 +166,16 @@ impl KernelObject for ProcessManager {
                     cwd_rights,
                     cwd_descendant_rights,
                     start_suspended,
+                    root_mode,
                     credentials,
                     pool,
                     task_group,
                     image,
                 } = request;
 
-                let ImageRequest { exec_handle, interpreter, cwd_handle, source, sink, report, caught, transfer_flags: flags, .. } = image;
+                let ImageRequest { exec_handle, interpreter, cwd_handle, source, sink, report, caught, .. } = image;
                 let parent_proc = current_process().ok_or(InvocationError::OutOfMemory)?;
-                let install = flags.contains(TransferFlags::INSTALL_VIEW);
+                let install = root_mode == RootMode::Install;
                 if install {
                     calling_rights.err_if_no(AccessRights::MUTATE)?;
                     if !parent_proc.credentials.is_system() {
@@ -196,9 +196,9 @@ impl KernelObject for ProcessManager {
                     };
                     let root = view(root_handle, root_rights, root_descendant_rights)?;
                     let cwd = view(cwd_handle, cwd_rights, cwd_descendant_rights)?;
-                    let stdin = resolve_channel(&handles, source, AccessRights::READ, flags.contains(TransferFlags::EXPLICIT_SOURCE))?;
-                    let stdout = resolve_channel(&handles, sink, AccessRights::WRITE, flags.contains(TransferFlags::EXPLICIT_SINK))?;
-                    let diagnostics = resolve_channel(&handles, report, AccessRights::WRITE, flags.contains(TransferFlags::EXPLICIT_REPORT))?;
+                    let stdin = resolve_channel(&handles, source, AccessRights::READ)?;
+                    let stdout = resolve_channel(&handles, sink, AccessRights::WRITE)?;
+                    let diagnostics = resolve_channel(&handles, report, AccessRights::WRITE)?;
                     let parent_pool = handles.resolve_entry(pool, AccessRights::WRITE)?;
                     let parent_pool = parent_pool.object.as_any().downcast_ref::<MemPool>().ok_or(InvocationError::TypeMismatch)?;
                     let child_pool = Arc::new(MemPool::new(None, Some(parent_pool.state().clone())));
@@ -222,15 +222,15 @@ impl KernelObject for ProcessManager {
                 // join the group given, or start a new one led by the child
                 let (task_group, group_entry) = {
                     let handles = parent_proc.handles.read();
-                    if task_group == HandleID::NONE {
+                    if task_group.id == HandleID::NONE {
                         let group = TaskGroup::new();
                         let entry = HandleEntry::direct(group.clone(), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE);
                         (group, entry)
                     } else {
-                        let entry = handles.resolve_entry(task_group, AccessRights::MUTATE)?;
+                        let entry = handles.resolve_entry(task_group.id, AccessRights::MUTATE)?;
                         let group = entry.object.as_any().downcast_ref::<TaskGroup>().ok_or(InvocationError::TypeMismatch)?.arc()?;
                         let a = entry.authority;
-                        let child = if flags.contains(TransferFlags::EXPLICIT_GROUP) {
+                        let child = if task_group.mode == GrantMode::Explicit {
                             entry.transferred(a.rights, a.descendant_rights)?
                         } else {
                             entry.inherited(a.rights, a.descendant_rights)?
@@ -368,13 +368,10 @@ impl KernelObject for ProcessManager {
                 Ok(handle.0)
             },
             Invocation::ProcessManager(ProcManOp::List { request_id, offset, sink }) => {
-                calling_rights.err_if_no(AccessRights::LIST)?;
-
                 let processes = process_snapshot();
                 let entries: Vec<ProcInfo> = processes.iter().skip(offset).map(|process| process.snapshot_info()).collect();
 
-                let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let sink_obj = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
+                let sink_obj = ctx.handle(sink)?.object.clone();
 
                 Executor::new().spawn(async move {
                     let _ = write_process_list(sink_obj.as_ref(), &entries, request_id).await;
@@ -383,8 +380,6 @@ impl KernelObject for ProcessManager {
                 Ok(processes.len())
             },
             Invocation::ProcessManager(ProcManOp::Open { pid, rights }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-
                 if rights != AccessRights::READ {
                     return Err(InvocationError::AccessDenied);
                 }
@@ -396,7 +391,6 @@ impl KernelObject for ProcessManager {
                 Ok(handle.0)
             },
             Invocation::ProcessManager(ProcManOp::CreateNamespace { bindings_ptr, bindings_len }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 if bindings_len > NAMESPACE_BINDINGS_MAX_BYTES {
                     return Err(InvocationError::InvalidArgument);
                 }
@@ -594,11 +588,11 @@ pub(crate) fn resolve_grants(from: &HandleTable, into: &mut HandleTable, records
     Ok(out)
 }
 
-pub(crate) fn resolve_channel(handles: &HandleTable, id: HandleID, rights: AccessRights, explicit: bool) -> Result<Option<HandleEntry>, InvocationError> {
-    if id == HandleID::NONE { return Ok(None) };
-    let entry = handles.resolve_entry(id, rights)?;
+pub(crate) fn resolve_channel(handles: &HandleTable, channel: ChannelGrant, rights: AccessRights) -> Result<Option<HandleEntry>, InvocationError> {
+    if channel.id == HandleID::NONE { return Ok(None) };
+    let entry = handles.resolve_entry(channel.id, rights)?;
 
-    if explicit {
+    if channel.mode == GrantMode::Explicit {
         entry.transferred(rights, AccessRights::new()).map(Some)
     } else if entry.authority.delegation.inheritable() {
         entry.inherited(rights, AccessRights::new()).map(Some)

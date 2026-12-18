@@ -24,7 +24,6 @@ use crate::memory::vmo::{
     AnonymousVmo,
     PagedBackingStore,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -49,10 +48,7 @@ impl KernelObject for VmoObject {
         let calling_rights = authority.rights;
         if let Invocation::Vmo(vmo_op) = invocation {
             match vmo_op {
-                VmoOp::Resize { new_size: _ } => Err(InvocationError::UnsupportedOperation),
                 VmoOp::Clone { offset, len } => {
-                    calling_rights.err_if_no(AccessRights::READ)?;
-
                     let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
                     let backing = self.vmo.clone_range(offset, len, proc.default_pool.state())?;
                     let handle = proc.handles.write().insert_with_authority(
@@ -62,8 +58,6 @@ impl KernelObject for VmoObject {
                     Ok(handle.0)
                 },
                 VmoOp::MapIntoProc { vaddr, len, vm_flags } => {
-                    calling_rights.err_if_no(AccessRights::READ)?;
-
                     let permissions = VmPermissions::from_user_vm_flags(vm_flags)?;
                     let device_len = self.vmo.device_mapping_len();
                     if device_len.is_some_and(|limit| len > limit) {

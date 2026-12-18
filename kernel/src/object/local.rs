@@ -7,7 +7,10 @@ use vespertine_abi::{
 };
 
 use crate::cpu::current_core_mut;
-use crate::executor::async_sleep::sleep_async_ns;
+use crate::executor::async_sleep::{
+    sleep_async_ns,
+    sleep_until_ticks,
+};
 use crate::object::InvocationResult;
 use crate::object::event::Event;
 use crate::object::invoke::{
@@ -23,6 +26,7 @@ use crate::random;
 use crate::time::{
     get_realtime,
     get_uptime_ns,
+    uptime_deadline_ticks,
 };
 
 fn pack(low: HandleID, high: HandleID) -> usize { (low.0 & 0xffff_ffff) | ((high.0 & 0xffff_ffff) << 32) }
@@ -79,6 +83,13 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
         },
         LocalOp::CreateTaskGroup => {
             Ok(process.handles.write().insert(TaskGroup::new(), R::READ | R::WRITE | R::MUTATE).0)
+        },
+        LocalOp::WaitMany { items_ptr, count, deadline_ns } => {
+            let timeout = match deadline_ns {
+                u64::MAX => None,
+                deadline => Some(sleep_until_ticks(uptime_deadline_ticks(usize::try_from(deadline).unwrap_or(usize::MAX)))),
+            };
+            process.wait_many(ctx, items_ptr, count, timeout).await
         },
     }
 }

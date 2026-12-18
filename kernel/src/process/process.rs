@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::{HandleAuthority, resolve_waitable};
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
@@ -25,7 +27,6 @@ use vespertine_abi::{
     ProcTermReason,
     Signal,
     WaitItem,
-    WaitOp,
 };
 use vespertine_common::slab::PAGE_SIZE_4K;
 
@@ -33,8 +34,6 @@ use super::current_process;
 use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::{
     AsyncSleep,
-    sleep_async_ns,
-    sleep_until_ticks,
 };
 use crate::executor::waiter::AsyncWaiter;
 use crate::memory::vmm::VmPermissions;
@@ -42,7 +41,6 @@ use crate::memory::vmo::{
     AnonymousVmo,
     PagedBackingStore,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_proc_info;
 use crate::object::invoke::{
     InvocationError,
@@ -227,45 +225,36 @@ impl KernelObject for ProcessControlBlock {
     fn as_any(&self) -> &dyn core::any::Any { self }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::Proc(ProcOp::Resume) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.resume_initial_thread();
                 Ok(0)
             },
             Invocation::Proc(ProcOp::ResumeAsChild) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
                 self.start_initial_thread(Some(caller))?;
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::Terminate { reason }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Terminate { reason } => {
                 self.request_terminate(ProcTermination::terminated(reason));
                 Ok(0)
             },
             Invocation::Proc(ProcOp::Exit { code }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let owner = self.require_self()?;
                 owner.request_terminate(ProcTermination::exited(code));
                 Ok(0)
             },
-            Invocation::Proc(ProcOp::GetInfo { info_ptr }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Describe { view: View::Process, buffer_ptr, len } => {
                 let info = encode_proc_info(&self.snapshot_info());
-                unsafe { ctx.write_buffer(info_ptr, &info)? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &info) }
             },
             Invocation::Proc(ProcOp::Unmap { vaddr, len }) => {
-                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let mut slot = self.vmm.write();
                 let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
                 vmm.unmap_range(vaddr, len)?;
                 Ok(0)
             },
             Invocation::Proc(ProcOp::SpawnThread { entry, arg, stack_size, priority }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 const MIN_STACK_SIZE: usize = 16 * 1024;
 
                 if stack_size < MIN_STACK_SIZE {
@@ -308,25 +297,10 @@ impl KernelObject for ProcessControlBlock {
                 unsafe { enqueue_new_user_thread(thread) };
                 Ok(handle.0)
             },
-            Invocation::Wait(WaitOp::One(signal)) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signal) => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
-            Invocation::Wait(WaitOp::Many { items_ptr, count }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-                self.wait_many(ctx, items_ptr, count, None).await.map(|_| 0)
-            },
-            Invocation::Wait(WaitOp::ManyTimed { items_ptr, count, timeout_ns }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-                self.wait_many(ctx, items_ptr, count, Some(sleep_async_ns(timeout_ns))).await
-            },
-            Invocation::Wait(WaitOp::ManyUntil { items_ptr, count, deadline_ns }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-                let timeout = sleep_until_ticks(crate::time::uptime_deadline_ticks(deadline_ns));
-                self.wait_many(ctx, items_ptr, count, Some(timeout)).await
-            },
             Invocation::Proc(ProcOp::SetFsBase { fs_base }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.require_self()?;
                 if fs_base >= USER_SPACE_LIMIT {
                     return Err(InvocationError::InvalidArgument);
@@ -344,7 +318,6 @@ impl KernelObject for ProcessControlBlock {
                 Ok(0)
             },
             Invocation::Proc(ProcOp::InsertHandle { source_handle, rights, descendant_rights }) => {
-                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let entry = caller.handles.read()
                     .resolve_entry(source_handle, rights)?
@@ -352,7 +325,6 @@ impl KernelObject for ProcessControlBlock {
                 Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {
-                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let perms = VmPermissions::from_user_vm_flags(prot)?;
                 let mut slot = self.vmm.write();
                 let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
@@ -360,25 +332,21 @@ impl KernelObject for ProcessControlBlock {
                 Ok(0)
             },
             Invocation::Proc(ProcOp::Abort { code }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let owner = self.require_self()?;
                 owner.request_terminate(ProcTermination::aborted(code));
                 Ok(0)
             },
             Invocation::Proc(op @ ProcOp::Execute { .. }) => {
-                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 let owner = self.require_self()?;
                 owner.execute(ctx, op).await
             },
             Invocation::Proc(ProcOp::SendSignal { code }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let sender = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let signal = ProcSignal::from_raw(code).ok_or(InvocationError::InvalidArgument)?;
                 self.send_signal(signal, sender.proc_id);
                 Ok(0)
             },
             Invocation::Proc(ProcOp::ClaimNotifications { signals }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.claim_notifications(signals)
             },
             _ => Err(InvocationError::UnsupportedOperation),

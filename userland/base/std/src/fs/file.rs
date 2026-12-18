@@ -13,7 +13,7 @@ use vsys::{
     sys_file_sync,
     sys_read,
     sys_seek,
-    sys_stat,
+    sys_describe,
     sys_write,
 };
 
@@ -58,9 +58,7 @@ impl File {
     pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
 
     pub fn stat(&self) -> Result<FileStat, Error> {
-        let mut stat = FileStat::zeroed();
-        sys_stat(self.handle, &mut stat)?;
-        Ok(stat)
+        Ok(sys_describe::<FileStat>(self.handle)?)
     }
 
     pub fn seek(&self, from: SeekFrom) -> Result<usize, Error> {
@@ -77,7 +75,7 @@ impl File {
     pub fn create(path: &Path<'_>) -> Result<Self, Error> {
         let context = |error: Error| error.context(format_args!("cannot create file '{}'", path.as_str()));
 
-        super::edit_path(path, vespertine_abi::PathEdit::CreateFile).map(|id| File::from_handle(HandleID(id))).map_err(context)
+        super::edit_path(path, vespertine_abi::PathOp::CreateFile).map(|id| File::from_handle(HandleID(id))).map_err(context)
     }
 
     pub fn read_at(&self, buf: &mut [u8], offset: usize) -> Result<usize, Error> {

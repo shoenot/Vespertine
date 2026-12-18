@@ -4,14 +4,17 @@ mod file;
 pub use dir::*;
 pub use file::*;
 use vespertine_abi::{
+    ACCEPT_ANY,
+    ACCEPT_DIRECTORY,
     AccessRights,
     DirectoryOp,
     FileStat,
     HandleID,
     Invocation,
     ObjectType,
-    PathEdit,
+    PathOp,
     UserID,
+    accept_bit,
 };
 use vsys::sys_invoke;
 
@@ -29,7 +32,7 @@ pub fn resolve(path: &Path<'_>, rights: AccessRights) -> Result<HandleID, Error>
 
 pub fn resolve_from(path: &Path<'_>, root: HandleID, cwd: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
     path.validate().map_err(Error::from)?;
-    let op = DirectoryOp::Resolve { start: cwd, path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), rights };
+    let op = open_any(cwd, path, ACCEPT_ANY, rights, rights, AccessRights::new());
     sys_invoke(root, &Invocation::Directory(op)).map(HandleID).map_err(|e| {
         let mut err = Error::from(e);
         if err.message.is_empty() {
@@ -50,14 +53,28 @@ pub fn open_directory_from(
     descendant_rights: AccessRights,
 ) -> Result<HandleID, Error> {
     path.validate().map_err(Error::from)?;
-    let op = DirectoryOp::OpenDirectory {
-        start: cwd,
+    let op = open_any(cwd, path, ACCEPT_DIRECTORY, AccessRights::new(), rights, descendant_rights);
+    sys_invoke(root, &Invocation::Directory(op)).map(HandleID).map_err(Error::from)
+}
+
+fn open_any(
+    start: HandleID,
+    path: &Path<'_>,
+    accept: u8,
+    rights: AccessRights,
+    directory_rights: AccessRights,
+    directory_descendants: AccessRights,
+) -> DirectoryOp {
+    DirectoryOp::OpenAny {
+        start,
         path_ptr: path.as_str().as_ptr() as usize,
         path_len: path.as_str().len(),
+        accept,
         rights,
-        descendant_rights,
-    };
-    sys_invoke(root, &Invocation::Directory(op)).map(HandleID).map_err(Error::from)
+        optional: AccessRights::new(),
+        directory_rights,
+        directory_descendants,
+    }
 }
 
 pub fn stat(path: &Path<'_>) -> Result<FileStat, Error> {
@@ -71,18 +88,18 @@ pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> Result<(),
     sys_invoke(parent, &Invocation::Directory(op)).map(|_| ()).map_err(Error::from)
 }
 
-fn edit_path(path: &Path<'_>, edit: PathEdit) -> Result<usize, Error> {
+fn edit_path(path: &Path<'_>, edit: PathOp) -> Result<usize, Error> {
     path.validate()?;
     let op = DirectoryOp::EditPath { start: env::cwd(), path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), edit };
     sys_invoke(env::root(), &Invocation::Directory(op)).map_err(Error::from)
 }
 
 pub fn remove_file(path: &Path<'_>) -> Result<(), Error> {
-    edit_path(path, PathEdit::Unlink).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove file '{}'", path)))
+    edit_path(path, PathOp::Unlink).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove file '{}'", path)))
 }
 
 pub fn remove_dir(path: &Path<'_>) -> Result<(), Error> {
-    edit_path(path, PathEdit::RemoveDirectory).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove directory '{}'", path)))
+    edit_path(path, PathOp::RemoveDirectory).map(|_| ()).map_err(|e| e.context(format_args!("cannot remove directory '{}'", path)))
 }
 
 pub fn rename(from: &Path<'_>, to: &Path<'_>) -> Result<(), Error> {
@@ -133,8 +150,7 @@ pub fn open_typed_from(
     expected: ObjectType,
 ) -> Result<HandleID, Error> {
     path.validate().map_err(Error::from)?;
-    let op =
-        DirectoryOp::OpenTyped { start: cwd, path_ptr: path.as_str().as_ptr() as usize, path_len: path.as_str().len(), rights, expected };
+    let op = open_any(cwd, path, accept_bit(expected), rights, rights, AccessRights::new());
 
     sys_invoke(root, &Invocation::Directory(op))
         .map(HandleID)

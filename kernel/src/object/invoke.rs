@@ -4,6 +4,10 @@ use core::{
     ptr,
 };
 
+use vespertine_abi::{
+    HandleID,
+    MAX_EXTRA_HANDLES,
+};
 use hal::usercopy::{
     copy_from_user,
     copy_to_user,
@@ -16,20 +20,52 @@ use crate::executor::waiter::{
     interruptible_wait,
 };
 use crate::memory::vmm::VmError;
+use crate::object::HandleEntry;
 use crate::sched::ThreadError;
 
 pub(crate) mod output;
+
+/// Argument handles an invocation declares with #[handle], resolved and checked at syscall entry.
+pub struct ResolvedHandles {
+    items: [Option<(HandleID, HandleEntry)>; MAX_EXTRA_HANDLES],
+}
+
+impl ResolvedHandles {
+    pub const fn new() -> Self { Self { items: [const { None }; MAX_EXTRA_HANDLES] } }
+
+    pub(crate) fn insert(&mut self, id: HandleID, entry: HandleEntry) {
+        let slot = self.items.iter_mut().find(|slot| slot.is_none()).expect("more argument handles than MAX_EXTRA_HANDLES");
+        *slot = Some((id, entry));
+    }
+
+    fn get(&self, id: HandleID) -> Option<&HandleEntry> {
+        self.items.iter().flatten().find(|(handle, _)| *handle == id).map(|(_, entry)| entry)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct InvokeContext<'a> {
     termination: Option<&'a TerminationToken>,
     user_pointers: bool,
+    handles: Option<&'a ResolvedHandles>,
 }
 
 impl<'a> InvokeContext<'a> {
-    pub fn for_thread(token: &'a TerminationToken) -> Self { Self { termination: Some(token), user_pointers: true } }
+    pub fn for_thread(token: &'a TerminationToken) -> Self { Self { termination: Some(token), user_pointers: true, handles: None } }
 
-    pub fn kernel() -> Self { Self { termination: None, user_pointers: false } }
+    pub fn kernel() -> Self { Self { termination: None, user_pointers: false, handles: None } }
+
+    pub(crate) fn with_handles<'b>(self, handles: &'b ResolvedHandles) -> InvokeContext<'b>
+    where
+        'a: 'b,
+    {
+        InvokeContext { termination: self.termination, user_pointers: self.user_pointers, handles: Some(handles) }
+    }
+
+    /// An argument handle checked at syscall entry. Fails unless the op declares it with #[handle].
+    pub(crate) fn handle(&self, id: HandleID) -> Result<&'a HandleEntry, InvocationError> {
+        self.handles.and_then(|handles| handles.get(id)).ok_or(InvocationError::InvalidHandle)
+    }
 
     pub async fn wait<T, F>(self, future: F) -> Result<T, InvocationError>
     where

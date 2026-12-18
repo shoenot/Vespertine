@@ -1,13 +1,11 @@
 use vespertine_abi::{
     AccessRights,
     HandleID,
-    InfoOp,
-    Invocation,
     SysInfoSnapshot,
 };
 use vsys::{
     sys_close,
-    sys_invoke,
+    sys_describe,
 };
 
 use crate::fs::{
@@ -31,10 +29,7 @@ impl SystemService {
     }
 
     pub fn get_snapshot(&self) -> Result<SysInfoSnapshot, Error> {
-        let mut info = SysInfoSnapshot::zeroed();
-        let op = InfoOp::GetSnapshot { buffer_ptr: &mut info as *mut _ as usize, len: size_of::<SysInfoSnapshot>() };
-        sys_invoke(self.handle, &Invocation::Info(op))?;
-        Ok(info)
+        Ok(sys_describe::<SysInfoSnapshot>(self.handle)?)
     }
 }
 

@@ -12,9 +12,9 @@ use vespertine_abi::{
 
 use super::{
     Directory,
-    RightsWrapper,
 };
 use crate::object::InvocationResult;
+use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError;
 use crate::storage::fs::backing::*;
 

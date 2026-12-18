@@ -31,18 +31,17 @@ where
 }
 
 #[macro_export]
-macro_rules! define_bitflags {
+macro_rules! bitflags {
     (
         $(#[$meta:meta])*
-        $vis:vis struct $name:ident($ty:ty) {
+        $vis:vis struct $name:ident: $ty:ty {
             $(
                 $(#[$flag_meta:meta])*
-                $flag_name:ident = $value:expr;
+                const $flag_name:ident = $value:expr;
             )*
         }
     ) => {
         $(#[$meta])*
-        #[repr(transparent)]
         #[derive(Copy, Clone, Eq, PartialEq, Hash, Debug)]
         $vis struct $name(pub $ty);
 
@@ -52,16 +51,14 @@ macro_rules! define_bitflags {
                 pub const $flag_name: Self = Self($value);
             )*
 
+            #[doc = concat!("Creates a [`", stringify!($name), "`] instance with all bits set (`<", stringify!($ty), ">::MAX`).")]
+            #[inline(always)]
+            pub const fn all() -> Self { Self(0 $(| ($value))*) }
+
             #[doc = concat!("Creates an empty [`", stringify!($name), "`] instance with no flags set.")]
             #[inline(always)]
             pub const fn new() -> Self {
                 Self(0)
-            }
-
-            #[doc = concat!("Creates a [`", stringify!($name), "`] instance with all bits set (`<", stringify!($ty), ">::MAX`).")]
-            #[inline(always)]
-            pub const fn all() -> Self {
-                Self(<$ty>::MAX)
             }
 
             #[doc = concat!("Creates a [`", stringify!($name), "`] instance directly from a raw `", stringify!($ty), "` bitmask.")]

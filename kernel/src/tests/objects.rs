@@ -32,10 +32,7 @@ async fn test_native_vmo_rights() {
         PAGE_SIZE_4K as PAGE,
     };
     use crate::object::fs::file::FileObj;
-    use crate::object::invoke::InvocationError::{
-        AccessDenied,
-        UnsupportedOperation,
-    };
+    use crate::object::invoke::InvocationError::AccessDenied;
     use crate::object::vfs::{
         kernel_close,
         kernel_register_obj,
@@ -61,9 +58,6 @@ async fn test_native_vmo_rights() {
 
     assert_eq!(kernel_invoke(snapshot, map(RW), InvokeContext::kernel()).await, Err(AccessDenied));
     assert_eq!(kernel_invoke(snapshot, map(RX), InvokeContext::kernel()).await, Err(AccessDenied));
-
-    let resize = Invocation::Vmo(VmoOp::Resize { new_size: 0 });
-    assert_eq!(kernel_invoke(snapshot, resize, InvokeContext::kernel()).await, Err(UnsupportedOperation));
 
     let clone = Invocation::Vmo(VmoOp::Clone { offset: 0, len: PAGE });
     let child = HandleID(kernel_invoke(snapshot, clone, InvokeContext::kernel()).await.unwrap());

@@ -17,7 +17,6 @@ use vespertine_abi::key::{
     KeyState,
     Modifiers,
 };
-use vespertine_abi::op::FileOp;
 use vespertine_abi::{
     HandleID,
     Invocation,
@@ -161,7 +160,7 @@ pub extern "C" fn kbd_processor_thread(chan_handle_id: usize) -> ! {
 
         if event_count > 0 {
             let byte_len = event_count * core::mem::size_of::<KeyEvent>();
-            let write_op = Invocation::File(FileOp::Write { offset: 0, buffer_ptr: events.as_ptr() as usize, len: byte_len });
+            let write_op = Invocation::Write { offset: 0, buffer_ptr: events.as_ptr() as usize, len: byte_len };
             let _ = block_on(kernel_invoke(chan_handle, write_op, InvokeContext::kernel()));
         }
     }

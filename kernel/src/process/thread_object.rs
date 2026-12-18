@@ -5,11 +5,9 @@ use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     Invocation,
     Signal,
     ThreadOp,
-    WaitOp,
 };
 
 use crate::cpu::current_core_mut;
@@ -18,7 +16,6 @@ use crate::executor::waiter::{
     WaiterList,
     wake_all,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -90,15 +87,12 @@ impl ThreadObject {
 #[async_trait]
 impl KernelObject for ThreadObject {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
-            Invocation::Thread(ThreadOp::Kill) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Terminate { .. } => {
                 self.request_kill();
                 Ok(0)
             },
             Invocation::Thread(ThreadOp::Join) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
                 let current = current_core_mut().scheduler.get_current_thread();
                 if unsafe { current.as_ref() }.is_some_and(|thread| thread.thread_id == self.tid) {
                     return Err(InvocationError::InvalidArgument);
@@ -109,11 +103,9 @@ impl KernelObject for ThreadObject {
                 Ok(code as usize)
             },
             Invocation::Thread(ThreadOp::GetID) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
                 Ok(self.tid)
             },
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::TERMINATED => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signal) if signal == Signal::TERMINATED => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
             _ => Err(InvocationError::UnsupportedOperation),

@@ -1,26 +1,25 @@
+use crate::object::{take, take_buffer};
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::future::ready;
 use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     HandleID,
     Invocation,
     NotificationOp,
     ProcSignal,
     ProcSignalSet,
     Signal,
-    WaitOp,
 };
 
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -60,13 +59,18 @@ impl NotificationReceiver {
     fn catchable(signals: ProcSignalSet) -> ProcSignalSet { signals.without(ProcSignal::Kill) }
 
     /// returns and clears every pending request
-    fn take(&self) -> Result<usize, InvocationError> {
+    fn take_into(&self, buffer_ptr: usize, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        let pending = {
+            let state = self.state.lock();
+            if state.pending.is_empty() {
+                return if state.released { Err(InvocationError::InvalidHandle) } else { Ok(0) };
+            }
+            state.pending
+        };
+        unsafe { ctx.write_buffer(buffer_ptr, &pending.bits().to_le_bytes())? };
         let mut state = self.state.lock();
-        if !state.pending.is_empty() {
-            let pending = core::mem::take(&mut state.pending);
-            return Ok(pending.bits() as usize);
-        }
-        if state.released { Err(InvocationError::InvalidHandle) } else { Err(InvocationError::WouldBlock) }
+        state.pending = ProcSignalSet::from_bits_truncate(state.pending.bits() & !pending.bits());
+        Ok(1)
     }
 
     /// replaces the caught set. pending requests that are no longer caught are discarded
@@ -111,16 +115,17 @@ impl KernelObject for NotificationReceiver {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let rights = authority.rights;
-        rights.err_if_no(AccessRights::READ)?;
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::Notification(NotificationOp::TakeNotification) => self.take(),
+            Invocation::Take { buffer_ptr, item_len, max, deadline_ns } => {
+                take_buffer(ctx, buffer_ptr, item_len, size_of::<ProcSignalSet>(), max)?;
+                take(self, ctx, deadline_ns, || ready(self.take_into(buffer_ptr, ctx))).await
+            },
             Invocation::Notification(NotificationOp::SetMask { signals }) => {
                 self.set_caught(signals);
                 Ok(0)
             },
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
+            Invocation::Wait(signal) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

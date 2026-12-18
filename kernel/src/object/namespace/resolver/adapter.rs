@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use alloc::boxed::Box;
 
 use async_trait::async_trait;
@@ -24,7 +26,6 @@ use crate::object::{
 use crate::process::current_process;
 use crate::storage::fs::backing::{
     CommitAt,
-    CreateKind,
     RemoveKind,
     RootIssuer,
 };
@@ -247,11 +248,12 @@ impl KernelObject for ProcessNamespace {
 
     fn type_name(&self) -> &'static str { "Namespace" }
 
+    fn rights_floor(&self) -> R { R::TRAVERSE }
+
     async fn invoke(&self, op: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let rights = authority.rights;
         let descendants = authority.descendant_rights;
 
-        rights.err_if_no(R::TRAVERSE)?;
         let process = current_process().ok_or(InvocationError::InvalidHandle)?;
         let checked = self.checked(rights, descendants);
         let checked_cwd = |handle: HandleID, needed: bool| -> InvocationResult<Option<DirectoryCap>> {
@@ -278,15 +280,6 @@ impl KernelObject for ProcessNamespace {
                 let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
                 checked.rename(start, Path::new(&from)?, Path::new(&to)?).await?;
                 return Ok(0);
-            },
-            Invocation::Directory(DirectoryOp::Resolve { start, path_ptr, path_len, rights }) => {
-                (start, path_ptr, path_len, OpenRequest::exact(None, Authority::new(rights, NONE)))
-            },
-            Invocation::Directory(DirectoryOp::OpenTyped { start, path_ptr, path_len, rights, expected }) => {
-                (start, path_ptr, path_len, OpenRequest::exact(Some(expected), Authority::new(rights, NONE)))
-            },
-            Invocation::Directory(DirectoryOp::OpenDirectory { start, path_ptr, path_len, rights, descendant_rights }) => {
-                (start, path_ptr, path_len, OpenRequest::exact(Some(ObjectType::Directory), Authority::new(rights, descendant_rights)))
             },
             Invocation::Directory(DirectoryOp::OpenAny {
                 start,
@@ -333,8 +326,6 @@ impl KernelObject for DirectoryLocation {
         let rights = authority.rights;
         let descendants = authority.descendant_rights;
 
-        let required = op.required_rights();
-        rights.err_if_no(required)?;
         let process = current_process().ok_or(InvocationError::InvalidHandle)?;
         let node = self.0.edge().node.as_ref();
         let held = Authority::new(rights, descendants);
@@ -349,31 +340,27 @@ impl KernelObject for DirectoryLocation {
                 let grant = cap.export_tree(Authority::new(rights, descendant_rights)).await?;
                 Ok(process.handles.write().insert_entry(BackingGrant(grant).into_entry_with(authority.delegation)).0)
             },
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 if let Some(dir) = backing {
                     let stat = dir.stat(held).await?;
-                    unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                    return Ok(0);
+                    return unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) };
                 }
                 let mut stat = FileStat::zeroed();
                 stat.object_type = ObjectType::Directory as u32;
                 stat.mode = 0o40555;
                 stat.inode = Arc::as_ptr(&self.0.edge().node) as u64;
                 stat.nlink = 1;
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
-            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+            Invocation::Describe { view: View::FsStats, buffer_ptr, len } => {
                 if let Some(dir) = backing {
                     let stat = dir.fs_stats().await?;
-                    unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
-                    return Ok(0);
+                    return unsafe { reply(ctx, buffer_ptr, len, &encode_fs_stat(&stat)) };
                 }
                 let mut stat = FsStats::zeroed();
                 stat.filesystem_kind = FilesystemKind::Unknown;
                 stat.flags = FilesystemFlags::READ_ONLY;
-                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_fs_stat(&stat)) }
             }
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
                 let entries = match node {
@@ -389,10 +376,10 @@ impl KernelObject for DirectoryLocation {
                             (name.clone(), kind)
                         })
                         .collect(),
-                    Node::Backing { dir, .. } => return start_backing_list(sink, request_id, dir.clone(), held, offset).await,
+                    Node::Backing { dir, .. } => return start_backing_list(ctx.handle(sink)?.object.clone(), request_id, dir.clone(), held, offset).await,
                     _ => return Err(InvocationError::UnsupportedOperation),
                 };
-                start_directory_list(sink, request_id, entries)
+                start_directory_list(ctx.handle(sink)?.object.clone(), request_id, entries)
             },
             Invocation::Directory(DirectoryOp::OpenBeneath { path_ptr, path_len, rights: requested, descendant_rights }) => {
                 let path = copy_path(path_ptr, path_len, ctx)?;
@@ -408,19 +395,6 @@ impl KernelObject for DirectoryLocation {
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
                 let opened = cap.open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE))).await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?).0)
-            },
-            Invocation::Directory(DirectoryOp::CreateFile { name, name_len } | DirectoryOp::CreateDir { name, name_len }) => {
-                let dir = backing.ok_or(InvocationError::AccessDenied)?;
-                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                let name = Name::new(&filename.name)?;
-                let kind = if matches!(op, Invocation::Directory(DirectoryOp::CreateDir { .. })) {
-                    CreateKind::Directory
-                } else {
-                    CreateKind::File
-                };
-                let opened = dir.create(name, held, kind, process.credentials.user(), CommitAt::HeldDirectory).await?;
-                let child = finish_child(self.0.clone(), name.as_str(), opened)?;
-                Ok(process.handles.write().insert_entry(opened_entry(child, authority.delegation)?).0)
             },
             Invocation::Directory(DirectoryOp::Unlink { name, name_len } | DirectoryOp::RemoveDir { name, name_len }) => {
                 let dir = backing.ok_or(InvocationError::AccessDenied)?;

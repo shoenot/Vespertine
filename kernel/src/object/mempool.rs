@@ -12,7 +12,6 @@ use vespertine_abi::{
 
 use crate::memory::pool::PoolState;
 use crate::memory::vmo::AnonymousVmo;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -53,10 +52,8 @@ impl KernelObject for MemPool {
     async fn invoke(
         &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::MemPool(MemPoolOp::AllocateVmo { size }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
 
                 let backing = self.allocate_backing(size)?;
@@ -67,7 +64,6 @@ impl KernelObject for MemPool {
                 Ok(handle.0)
             },
             Invocation::MemPool(MemPoolOp::CreateSubPool { limit }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 let sub_pool = Arc::new(MemPool::new(Some(limit), Some(self.state.clone())));
 
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -76,18 +72,15 @@ impl KernelObject for MemPool {
                 Ok(handle.0)
             },
             Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes }) => {
-                calling_rights.err_if_no(AccessRights::MUTATE)?;
                 self.state.request_expansion(additional_bytes)
             },
             Invocation::MemPool(MemPoolOp::CreateIoQueue { entries }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let queue = Arc::new(IoQueue::new(entries, self.state())?);
                 let rights = AccessRights::READ | AccessRights::WRITE;
                 Ok(process.handles.write().insert(queue, rights).0)
             },
             Invocation::MemPool(MemPoolOp::CreatePort { capacity }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let port = Arc::new(Port::new(capacity, self.state())?);
                 let authority = HandleAuthority::local(AccessRights::READ | AccessRights::MUTATE);

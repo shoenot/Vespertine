@@ -5,10 +5,8 @@ use core::task::Waker;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     Invocation,
     Signal,
-    WaitOp,
 };
 
 use crate::executor::waiter::{
@@ -20,7 +18,6 @@ use crate::memory::pool::{
     PoolReservation,
     PoolState,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -89,15 +86,12 @@ impl KernelObject for Event {
     }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let rights = authority.rights;
         match invocation {
             Invocation::SetEvent { signals } => {
-                rights.err_if_no(AccessRights::MUTATE)?;
                 self.set(signals)?;
                 Ok(0)
             },
-            Invocation::Wait(WaitOp::One(signals)) => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signals) => {
                 Self::validate(signals)?;
                 ctx.wait(ObjectWaitFuture::new(self, signals)).await
             },

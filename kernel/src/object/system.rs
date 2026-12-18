@@ -1,3 +1,4 @@
+use crate::object::reply;
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -5,15 +6,13 @@ use core::ptr;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
-    InfoOp,
+    View,
     Invocation,
     SYSINFO_SNAPSHOT_SIZE,
     SysInfoSnapshot,
 };
 
 use crate::memory::mem_stats;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -51,13 +50,8 @@ impl KernelObject for System {
     fn type_name(&self) -> &'static str { "SysInfo" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
-            Invocation::Info(InfoOp::GetSnapshot { buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
-                if len < SYSINFO_SNAPSHOT_SIZE {
-                    return Err(InvocationError::InvalidArgument);
-                }
+            Invocation::Describe { view: View::System, buffer_ptr, len } => {
                 let (kernel_version, kernel_version_len) = encode_string::<64>(KERNEL_VERSION).unwrap();
                 let (kernel_commit, kernel_commit_len) =
                     if let Some(c) = KERNEL_COMMIT { encode_string::<64>(c).unwrap() } else { ([0; 64], 0) };
@@ -103,8 +97,7 @@ impl KernelObject for System {
                 };
                 let snapshot_size = size_of::<SysInfoSnapshot>();
                 let snapshot_bytes = unsafe { core::slice::from_raw_parts(ptr::from_ref(&info).cast::<u8>(), snapshot_size) };
-                unsafe { ctx.write_buffer(buffer_ptr, snapshot_bytes)? };
-                Ok(snapshot_size)
+                unsafe { reply(ctx, buffer_ptr, len, snapshot_bytes) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

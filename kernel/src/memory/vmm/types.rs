@@ -1,18 +1,18 @@
 use alloc::sync::Arc;
 
-use vespertine_abi::define_bitflags;
+use vespertine_common::bitflags;
 
 use crate::memory::PageSize;
 use crate::memory::range_tree::RangeMapError;
 use crate::memory::vmo::PagedBackingStore;
 
-define_bitflags! {
-    pub struct VmPermissions(u16) {
-        WRITE       = 1 << 0;
-        EXECUTE     = 1 << 1;
-        USER        = 1 << 2;
-        GLOBAL      = 1 << 3;
-        GUARD       = 1 << 4;
+bitflags! {
+    pub struct VmPermissions: u16 {
+        const WRITE       = 1 << 0;
+        const EXECUTE     = 1 << 1;
+        const USER        = 1 << 2;
+        const GLOBAL      = 1 << 3;
+        const GUARD       = 1 << 4;
     }
 }
 

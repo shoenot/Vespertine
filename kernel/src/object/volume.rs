@@ -1,4 +1,9 @@
-use crate::object::HandleAuthority;
+use crate::object::reply;
+use vespertine_abi::View;
+use crate::object::{
+    HandleAuthority,
+    HandleEntry,
+};
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -7,7 +12,7 @@ use core::fmt::Debug;
 use async_trait::async_trait;
 use vpacket::volume::{VolumeInfo, VOLUME_INFO_SIZE};
 use vespertine_abi::{
-    AccessRights, Delegation, FsStats, HandleID, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
+    AccessRights, Delegation, FsStats, Invocation, PartitionGuid, VolumeInventoryOp, VolumeOp
 };
 
 use crate::executor::async_mutex::AsyncMutex;
@@ -64,17 +69,12 @@ impl Volume {
         Ok(mounted.as_ref().unwrap().issuer.clone())
     }
 
-    async fn export_subtree(&self, namespace: HandleID, path: &str, ceiling: AccessRights, limit: Delegation) -> InvocationResult<usize> {
+    async fn export_subtree(&self, namespace: &HandleEntry, path: &str, ceiling: AccessRights, limit: Delegation) -> InvocationResult<usize> {
         self.max_ceiling.err_if_no(ceiling)?;
         ceiling.err_if_no(AccessRights::TRAVERSE)?;
 
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-
-        let entry = {
-            let handles = proc.handles.read();
-            let entry = handles.resolve_entry(namespace, AccessRights::TRAVERSE)?;
-            entry.derive(entry.authority)?
-        };
+        let entry = namespace.derive(namespace.authority)?;
 
         let grant = ProcessNamespace::export_for_volume(&entry, path, ceiling, &self.identity).await?;
         let delegation = entry.authority.delegation.min(limit);
@@ -96,11 +96,9 @@ impl KernelObject for Volume {
     fn type_name(&self) -> &'static str { "Volume" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let calling_rights = authority.rights;
         let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
         match invocation {
             Invocation::Volume(VolumeOp::Mount { ceiling }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 self.max_ceiling.err_if_no(ceiling)?;
                 ceiling.err_if_no(AccessRights::TRAVERSE)?;
                 let issuer = self.issuer().await?;
@@ -109,12 +107,10 @@ impl KernelObject for Volume {
                 Ok(handle.0)
             },
             Invocation::Volume(VolumeOp::ExportSubtree { namespace, path_ptr, path_len, ceiling }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let path = copy_path(path_ptr, path_len, ctx)?;
-                self.export_subtree(namespace, &path, ceiling, authority.delegation).await
+                self.export_subtree(ctx.handle(namespace)?, &path, ceiling, authority.delegation).await
             },
-            Invocation::Volume(VolumeOp::GetDiskUsage { buffer_ptr }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Describe { view: View::DiskUsage, buffer_ptr, len } => {
                 let stats = self.fs_stats().await?;
                 let block_size = u64::from(stats.block_size);
                 let total = stats.total_blocks * block_size;
@@ -123,8 +119,7 @@ impl KernelObject for Volume {
                 let mut bytes = [0u8; 16];
                 bytes[..8].copy_from_slice(&total.to_le_bytes());
                 bytes[8..].copy_from_slice(&used.to_le_bytes());
-                unsafe { ctx.write_buffer(buffer_ptr, &bytes)? };
-                Ok(bytes.len())
+                unsafe { reply(ctx, buffer_ptr, len, &bytes) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
@@ -161,10 +156,8 @@ impl KernelObject for VolumeInventory {
     fn type_name(&self) -> &'static str { "VolumeInventory" }
     
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let entry = self.entries.iter().find(|entry| entry.info.attachment == attachment as u64)
                     .ok_or(InvocationError::NotFound)?;
 
@@ -173,11 +166,9 @@ impl KernelObject for VolumeInventory {
                 Ok(handle.0)
             },
             Invocation::VolumeInventory(VolumeInventoryOp::Count) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
                 Ok(self.entries.len())
             },
             Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
                 if len < VOLUME_INFO_SIZE {
                     return Err(InvocationError::InvalidArgument);
                 }
@@ -190,7 +181,6 @@ impl KernelObject for VolumeInventory {
                 Ok(bytes.len())
             },
             Invocation::VolumeInventory(VolumeInventoryOp::CreateSystemInfo { attachment }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 let entry = self.attached(attachment)?;
                 let system = Arc::new(System::new(entry.volume.clone()));
 

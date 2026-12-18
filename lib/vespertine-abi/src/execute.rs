@@ -1,4 +1,4 @@
-use crate::{AccessRights, HandleID, ProcSignalSet, SpawnCredentials, define_bitflags};
+use crate::{AccessRights, GrantMode, HandleID, ProcSignalSet, SpawnCredentials, SysError, Wire, WireField};
 
 pub const PROC_NAME_LEN_MAX: usize = 128;
 pub const SPAWN_ARGS_MAX: usize = 2 * 1024 * 1024;
@@ -14,26 +14,30 @@ pub const IMAGE_REQUEST_LEN: usize = size_of::<ImageRequest>();
 pub const SPAWN_REQUEST_LEN: usize = size_of::<SpawnRequest>();
 pub const STARTUP_MAX: usize = 4096;
 
-define_bitflags! {
-    pub struct TransferFlags(u8) {
-        INSTALL_VIEW    = 1 << 0;
-        EXPLICIT_SOURCE = 1 << 1;
-        EXPLICIT_SINK   = 1 << 2;
-        EXPLICIT_REPORT = 1 << 3;
-        EXPLICIT_GROUP  = 1 << 4;
-    }
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Wire)]
+pub struct ChannelGrant {
+    pub id: HandleID,
+    pub mode: GrantMode,
 }
 
-impl TransferFlags {
-    pub const fn explicit_stdio() -> Self {
-        Self::EXPLICIT_SOURCE.union(Self::EXPLICIT_SINK).union(Self::EXPLICIT_REPORT)
-    }
+impl ChannelGrant {
+    pub const NONE: Self = Self { id: HandleID::NONE, mode: GrantMode::Inherit };
 
-    pub const SPAWN_FLAGS: Self = Self::explicit_stdio().union(Self::EXPLICIT_GROUP).union(Self::INSTALL_VIEW);
+    pub const fn inherit(id: HandleID) -> Self { Self { id, mode: GrantMode::Inherit } }
+
+    pub const fn explicit(id: HandleID) -> Self { Self { id, mode: GrantMode::Explicit } }
+}
+
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Wire)]
+pub enum RootMode {
+    Inherit = 0,
+    Install = 1,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Wire)]
 pub struct ImageRequest {
     pub name_ptr: usize,
     pub name_len: usize,
@@ -41,9 +45,9 @@ pub struct ImageRequest {
     pub exec_handle: HandleID,
     pub interpreter: HandleID,
     pub cwd_handle: HandleID,
-    pub source: HandleID,
-    pub sink: HandleID,
-    pub report: HandleID,
+    pub source: ChannelGrant,
+    pub sink: ChannelGrant,
+    pub report: ChannelGrant,
 
     pub capabilities_ptr: usize,
     pub capabilities_len: usize,
@@ -62,14 +66,13 @@ pub struct ImageRequest {
     pub exec_path_ptr: usize,
     pub exec_path_len: usize,
 
-    pub transfer_flags: TransferFlags,
     /// Caller-controlled invocation spelling. Excluded from args_buffer and never used for lookup.
     pub invocation_name_ptr: usize,
     pub invocation_name_len: usize,
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Wire)]
 pub struct SpawnRequest {
     pub root_handle: HandleID,
     pub root_rights: AccessRights,
@@ -77,28 +80,47 @@ pub struct SpawnRequest {
     pub cwd_rights: AccessRights,
     pub cwd_descendant_rights: AccessRights,
     pub start_suspended: bool,
+    pub root_mode: RootMode,
     pub credentials: SpawnCredentials,
     pub pool: HandleID,
-    pub task_group: HandleID,
+    pub task_group: ChannelGrant,
     pub image: ImageRequest,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<TransferFlags>() == 1);
-    assert!(offset_of!(ImageRequest, transfer_flags) == 152);
-    assert!(offset_of!(ImageRequest, invocation_name_ptr) == 160);
-    assert!(IMAGE_REQUEST_LEN == 176);
-    assert!(offset_of!(ImageRequest, exec_path_ptr) == 136);
-    assert!(offset_of!(ImageRequest, report) == 56);
-    assert!(offset_of!(ImageRequest, startup_ptr) == 112);
-    assert!(offset_of!(ImageRequest, caught) == 128);
-    assert!(SPAWN_REQUEST_LEN == 216);
+    assert!(size_of::<ChannelGrant>() == 16);
+    assert!(offset_of!(ImageRequest, source) == 40);
+    assert!(offset_of!(ImageRequest, report) == 72);
+    assert!(offset_of!(ImageRequest, capabilities_ptr) == 88);
+    assert!(offset_of!(ImageRequest, startup_ptr) == 136);
+    assert!(offset_of!(ImageRequest, caught) == 152);
+    assert!(offset_of!(ImageRequest, exec_path_ptr) == 160);
+    assert!(offset_of!(ImageRequest, invocation_name_ptr) == 176);
+    assert!(IMAGE_REQUEST_LEN == 192);
     assert!(offset_of!(SpawnRequest, root_rights) == 8);
+    assert!(offset_of!(SpawnRequest, start_suspended) == 12);
+    assert!(offset_of!(SpawnRequest, root_mode) == 13);
     assert!(offset_of!(SpawnRequest, credentials) == 16);
     assert!(offset_of!(SpawnRequest, pool) == 24);
     assert!(offset_of!(SpawnRequest, task_group) == 32);
-    assert!(offset_of!(SpawnRequest, image) == 40);
-    assert!(offset_of!(SpawnRequest, image) + IMAGE_REQUEST_LEN == SPAWN_REQUEST_LEN);
+    assert!(offset_of!(SpawnRequest, image) == 48);
+    assert!(SPAWN_REQUEST_LEN == 240);
 };
 
+
+/// Decode an ImageRequest copied in from the caller. The buffer must be exactly IMAGE_REQUEST_LEN bytes.
+pub fn decode_image_request(b: &[u8]) -> Result<ImageRequest, SysError> {
+    if b.len() != IMAGE_REQUEST_LEN {
+        return Err(SysError::InvalidArgument);
+    }
+    ImageRequest::decode(b, 0)
+}
+
+/// Decode a SpawnRequest copied in from the caller. The buffer must be exactly SPAWN_REQUEST_LEN bytes.
+pub fn decode_spawn_request(b: &[u8]) -> Result<SpawnRequest, SysError> {
+    if b.len() != SPAWN_REQUEST_LEN {
+        return Err(SysError::InvalidArgument);
+    }
+    SpawnRequest::decode(b, 0)
+}

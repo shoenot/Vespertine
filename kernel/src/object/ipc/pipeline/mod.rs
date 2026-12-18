@@ -11,10 +11,7 @@ use core::task::{
 };
 
 use async_trait::async_trait;
-use vespertine_abi::op::{
-    FileOp,
-    SocketOp,
-};
+use vespertine_abi::op::SocketOp;
 use vespertine_abi::packet::{
     HEADER_LEN,
     MAX_PIPE_PACKET_CONTENT,
@@ -28,10 +25,8 @@ use vespertine_abi::packet::{
     packet_wire_len,
 };
 use vespertine_abi::{
-    AccessRights,
     Invocation,
     Signal,
-    WaitOp,
 };
 
 use crate::executor::waiter::{
@@ -40,7 +35,6 @@ use crate::executor::waiter::{
     wake_all,
 };
 use crate::memory::pool::PoolReservation;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -377,21 +371,17 @@ impl KernelObject for PacketPipeEnd {
     fn type_name(&self) -> &'static str { "PacketPipe" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let rights = authority.rights;
         match (self.side, invocation) {
-            (Side::Source, Invocation::File(FileOp::Read { buffer_ptr, len, .. })) => {
-                rights.err_if_no(AccessRights::READ)?;
+            (Side::Source, Invocation::Read { buffer_ptr, len, .. }) => {
                 read(&self.queue, ctx, buffer_ptr, len, false).await
             },
             (Side::Source, Invocation::Socket(SocketOp::TryRead { buffer_ptr, len })) => {
-                rights.err_if_no(AccessRights::READ)?;
                 read(&self.queue, ctx, buffer_ptr, len, true).await
             },
             (
                 Side::Sink,
                 Invocation::Socket(SocketOp::PublishPacket { kind, flags, display_ptr, display_len, payload_ptr, payload_len }),
             ) => {
-                rights.err_if_no(AccessRights::WRITE)?;
                 publish(
                     &self.queue,
                     ctx,
@@ -406,8 +396,7 @@ impl KernelObject for PacketPipeEnd {
                 )
                 .await
             },
-            (_, Invocation::Wait(WaitOp::One(signal))) => {
-                rights.err_if_no(AccessRights::READ)?;
+            (_, Invocation::Wait(signal)) => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
             _ => Err(InvocationError::UnsupportedOperation),

@@ -1,5 +1,5 @@
 use vespertine_abi::{HandleID, PortEvent, Signal};
-use vsys::{sys_close, sys_create_port, sys_port_subscribe, sys_port_wait, sys_port_wait_until};
+use vsys::{NO_DEADLINE, sys_close, sys_create_port, sys_port_subscribe, sys_take};
 
 use crate::{StdResult, env};
 
@@ -27,9 +27,9 @@ impl Port {
         Ok(Subscription { handle: sys_port_subscribe(self.handle, source, signals, cookie)? })
     }
 
-    pub fn wait(&self, events: &mut [PortEvent]) -> StdResult<usize> { Ok(sys_port_wait(self.handle, events)?) }
+    pub fn wait(&self, events: &mut [PortEvent]) -> StdResult<usize> { Ok(sys_take(self.handle, events, NO_DEADLINE)?) }
 
-    pub fn wait_until(&self, events: &mut [PortEvent], deadline_ns: usize) -> StdResult<usize> {
-        Ok(sys_port_wait_until(self.handle, events, deadline_ns)?)
+    pub fn wait_until(&self, events: &mut [PortEvent], deadline_ns: u64) -> StdResult<usize> {
+        Ok(sys_take(self.handle, events, deadline_ns)?)
     }
 }

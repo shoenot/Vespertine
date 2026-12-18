@@ -1,3 +1,4 @@
+use crate::Status;
 use vespertine_abi::app::termios::{
     Termios,
     WinSize,
@@ -37,7 +38,7 @@ fn call<T>(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_tcgetattr(tx: usize, rx: usize, next: *mut u32, out: *mut Termios) -> u32 {
+pub unsafe extern "C" fn vespertine_tcgetattr(tx: usize, rx: usize, next: *mut u32, out: *mut Termios) -> Status {
     if next.is_null() || !next.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -51,7 +52,7 @@ pub unsafe extern "C" fn vespertine_tcgetattr(tx: usize, rx: usize, next: *mut u
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_tcsetattr(tx: usize, rx: usize, next: *mut u32, term: *const Termios) -> u32 {
+pub unsafe extern "C" fn vespertine_tcsetattr(tx: usize, rx: usize, next: *mut u32, term: *const Termios) -> Status {
     if next.is_null() || !next.is_aligned() || term.is_null() || !term.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -63,7 +64,7 @@ pub unsafe extern "C" fn vespertine_tcsetattr(tx: usize, rx: usize, next: *mut u
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_tcgetwinsize(tx: usize, rx: usize, next: *mut u32, out: *mut WinSize) -> u32 {
+pub unsafe extern "C" fn vespertine_tcgetwinsize(tx: usize, rx: usize, next: *mut u32, out: *mut WinSize) -> Status {
     if next.is_null() || !next.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }

@@ -1,19 +1,20 @@
 use crate::{
-    TARGET_NAME, checkout, copy_file, create_dir,
+    TARGET_NAME, abi, checkout, copy_file, create_dir,
     packages::{self, sysroot},
     run_cmd,
 };
 use std::{fs, path::Path, process::Command};
 use libnyx::manifest::PackageInfo;
-const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
+pub(crate) const VESPERTINE_MLIBC_DIR: &str = "projects/vespertine/mlibc";
 
-const LIBVESPERTINE_HEADERS: &[&str] = &["system.h", "service.h", "pipeline.h", "launch.h"];
+const LIBVESPERTINE_HEADERS: &[&str] = &["vespertine.h"];
 
 fn meta(id: &str, name: &str, version: String) -> PackageInfo {
     PackageInfo::new(id, name, version)
 }
 
 pub(crate) fn build_libvespertine(root: &Path) -> Result<(), String> {
+    abi::sync(root, false)?;
     let target_dir = root.join("target/ports/libvespertine");
     let mut cargo = Command::new("cargo");
     cargo

@@ -4,7 +4,6 @@ use vespertine_abi::{
     Invocation,
     PortEvent,
     PortEventKind,
-    PortOp,
     Signal,
 };
 use vstd::port::Port;
@@ -16,7 +15,7 @@ use vstd::{
 };
 
 /// a deadline already past: one delivery pass, never blocks
-const POLL: usize = 0;
+const POLL: u64 = 0;
 
 /// non-zero, so it lands in .rodata: user-range and mapped, but read-only
 static READ_ONLY: [u8; 64] = [0xA5; 64];
@@ -116,8 +115,8 @@ fn copy_fault_keeps_events() -> Result<(), Error> {
     let _sub = port.subscribe(b.handle(), Signal::READABLE, 5)?;
     a.write_all(b"x")?;
 
-    let op = PortOp::WaitUntil { events_ptr: READ_ONLY.as_ptr() as usize, max: 1, deadline_ns: POLL };
-    if vsys::sys_invoke(port.handle(), &Invocation::Port(op)).is_ok() {
+    let op = Invocation::Take { buffer_ptr: READ_ONLY.as_ptr() as usize, item_len: size_of::<PortEvent>(), max: 1, deadline_ns: POLL };
+    if vsys::sys_invoke(port.handle(), &op).is_ok() {
         return Err(failed("wait into read-only memory succeeded"));
     }
 

@@ -5,13 +5,11 @@ use core::cmp;
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights,
     FileOp,
     Invocation,
 };
 
 use crate::drivers::video::FramebufferInfo;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -32,10 +30,8 @@ impl KernelObject for FramebufferDevice {
     fn type_name(&self) -> &'static str { "Framebuffer Device" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Read { offset, buffer_ptr, len } => {
                 let mut current_offset = offset;
                 let use_cursor = offset == usize::MAX;
                 if use_cursor {

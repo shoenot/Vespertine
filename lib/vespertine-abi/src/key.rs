@@ -1,14 +1,15 @@
-use crate::define_bitflags;
+use crate::bitflags;
 
-define_bitflags! {
-    pub struct Modifiers(u8) {
-        SHIFT   = 1 << 0;
-        ALT     = 1 << 1;
-        CTRL    = 1 << 2;
-        SUPER   = 1 << 3;
-        CAPSL   = 1 << 4;
-        NUML    = 1 << 5;
-        SCRL    = 1 << 6;
+bitflags! {
+    #[repr(C)]
+    pub struct Modifiers: u8 {
+        const SHIFT   = 1 << 0;
+        const ALT     = 1 << 1;
+        const CTRL    = 1 << 2;
+        const SUPER   = 1 << 3;
+        const CAPSL   = 1 << 4;
+        const NUML    = 1 << 5;
+        const SCRL    = 1 << 6;
     }
 }
 

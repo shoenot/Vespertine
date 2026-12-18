@@ -21,7 +21,7 @@ use hal::interrupts::{
 };
 use hal::mmu::load_cr3;
 use vespertine_abi::{
-    AccessRights, HandleID, IMAGE_REQUEST_LEN, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage, TASK_GROUP_SLOT, decode_image_request
+    AccessRights, ChannelGrant, HandleID, IMAGE_REQUEST_LEN, ProcInfo, ProcOp, ProcSignal, ProcSignalSet, ProcState, ProcTermReason, ProcessInitPackage, TASK_GROUP_SLOT, decode_image_request
 };
 
 use crate::cpu::current_core_mut;
@@ -540,7 +540,7 @@ impl ProcessControlBlock {
         }
     }
 
-    pub(super) async fn wait_many(
+    pub(crate) async fn wait_many(
         &self, ctx: InvokeContext<'_>, items_ptr: usize, count: usize, timeout: Option<AsyncSleep>,
     ) -> Result<usize, InvocationError> {
         let owner = self.require_self()?;
@@ -565,12 +565,12 @@ impl ProcessControlBlock {
     }
 
     fn resolve_exec_handles(
-        &self, exec_handle: HandleID, interpreter: HandleID, cwd: HandleID, source: HandleID, sink: HandleID, report: HandleID,
+        &self, exec_handle: HandleID, interpreter: HandleID, cwd: HandleID, source: ChannelGrant, sink: ChannelGrant, report: ChannelGrant,
     ) -> Result<ExecHandles, InvocationError> {
         let handles = self.handles.read();
         let slot = |id: usize| handles.get(&HandleID(id)).ok_or(InvocationError::InvalidHandle).and_then(copy_entry);
         let optional = |id: HandleID, rights: AccessRights| (id != HandleID::NONE).then(|| handles.resolve(id, rights)).transpose();
-        let channel = |id, rights| { resolve_channel(&handles, id, rights, false) };
+        let channel = |channel, rights| resolve_channel(&handles, channel, rights);
         let inherit = |id: HandleID| {
             let entry = handles.resolve_entry(id, AccessRights::new())?;
             entry.inherited(entry.authority.rights, entry.authority.descendant_rights)
@@ -754,9 +754,6 @@ impl ProcessControlBlock {
         // copy and resolve everything; a failure here changes nothing
         let request = unsafe { copy_request(ctx, request_ptr, request_len, IMAGE_REQUEST_LEN)? };
         let request = decode_image_request(&request).map_err(|_| InvocationError::InvalidArgument)?;
-        if !request.transfer_flags.is_empty() {
-            return Err(InvocationError::InvalidArgument);
-        }
         let bufs = unsafe { StartupBuffers::copy_in(ctx, &request)? };
         let handles = self.resolve_exec_handles(
             request.exec_handle,

@@ -48,3 +48,10 @@ impl core::fmt::Display for PartitionGuid {
         Ok(())
     }
 }
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskUsage {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+}

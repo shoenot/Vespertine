@@ -2,7 +2,7 @@ pub mod pager;
 
 use core::arch::asm;
 
-use common::define_bitflags;
+use common::bitflags;
 use common::once::KernelOnceCell;
 
 pub static DIRECT_MAP_OFFSET: KernelOnceCell<usize> = KernelOnceCell::new();
@@ -95,19 +95,19 @@ pub trait FrameAllocator {
     fn deallocate_frame(&mut self, phys_addr: usize);
 }
 
-define_bitflags! {
-    pub struct PageFlags(u64) {
-        PRESENT         = 1 << 0;
-        WRITABLE        = 1 << 1;
-        USER_ACCESSIBLE = 1 << 2;
-        WRITE_THROUGH   = 1 << 3;
-        NO_CACHE        = 1 << 4;
-        ACCESSED        = 1 << 5;
-        DIRTY           = 1 << 6;
-        HUGE_PAGE       = 1 << 7; // intel uses bit 7 for both depending on context
-        PAT_4K          = 1 << 7;
-        GLOBAL          = 1 << 8;
-        PAT_LARGE       = 1 << 12;
-        NO_EXECUTE      = 1 << 63;
+bitflags! {
+    pub struct PageFlags: u64 {
+        const PRESENT         = 1 << 0;
+        const WRITABLE        = 1 << 1;
+        const USER_ACCESSIBLE = 1 << 2;
+        const WRITE_THROUGH   = 1 << 3;
+        const NO_CACHE        = 1 << 4;
+        const ACCESSED        = 1 << 5;
+        const DIRTY           = 1 << 6;
+        const HUGE_PAGE       = 1 << 7; // intel uses bit 7 for both depending on context
+        const PAT_4K          = 1 << 7;
+        const GLOBAL          = 1 << 8;
+        const PAT_LARGE       = 1 << 12;
+        const NO_EXECUTE      = 1 << 63;
     }
 }

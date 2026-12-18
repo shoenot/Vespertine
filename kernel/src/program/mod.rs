@@ -1,17 +1,15 @@
 pub mod env;
 pub mod parser;
+use crate::object::stat_of;
 use crate::object::HandleAuthority;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::mem::MaybeUninit;
 
 use hal::mmu::PageSize;
 use parser::*;
 use vespertine_abi::{
     AccessRights,
-    FileOp,
-    FileStat,
     Invocation,
 };
 
@@ -98,9 +96,7 @@ pub struct ElfLoadResult {
 }
 
 async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_>) -> Result<(Vec<u8>, Elf64_Ehdr), LoaderError> {
-    let mut stat = MaybeUninit::<FileStat>::zeroed();
-    file_obj
-        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), HandleAuthority::local(AccessRights::READ), ctx.with_kernel_buffers())
+    let stat = stat_of(file_obj.as_ref(), HandleAuthority::local(AccessRights::READ), ctx)
         .await
         .map_err(|error| {
             if error == InvocationError::Terminating {
@@ -110,7 +106,7 @@ async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_
             LoaderError::FileReadError
         })?;
 
-    let file_size = unsafe { stat.assume_init().size as usize };
+    let file_size = stat.size as usize;
     let header_len = file_size.min(PAGE_SIZE_4K);
     if header_len == 0 {
         return Err(LoaderError::InvalidBuffer);

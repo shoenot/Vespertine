@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -30,7 +32,6 @@ use crate::memory::{
     PageSize,
 };
 use crate::object::TimeSet;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_file_stat;
 use crate::object::invoke::{
     InvocationError,
@@ -90,13 +91,10 @@ unsafe impl Send for Ext2File {}
 unsafe impl Sync for Ext2File {}
 
 fn prepare_io(
-    queue: HandleID, buffer: HandleID, offset: usize, len: usize, buffer_rights: AccessRights,
+    ctx: InvokeContext<'_>, queue: HandleID, buffer: HandleID, offset: usize, len: usize,
 ) -> Result<(CompletionSlot, IoBufferRange), InvocationError> {
-    let process = current_process().ok_or(InvocationError::InvalidHandle)?;
-    let (queue, buffer) = {
-        let handles = process.handles.read();
-        (handles.resolve(queue, AccessRights::WRITE)?, handles.resolve(buffer, buffer_rights)?)
-    };
+    let queue = &ctx.handle(queue)?.object;
+    let buffer = &ctx.handle(buffer)?.object;
 
     let queue = queue.as_any().downcast_ref::<IoQueue>().ok_or(InvocationError::InvalidHandle)?;
     let buffer = buffer.as_any().downcast_ref::<VmoObject>().ok_or(InvocationError::InvalidHandle)?;
@@ -117,8 +115,8 @@ impl KernelObject for Ext2File {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => self.read_bytes_async(offset, buffer_ptr, len, ctx).await,
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Read { offset, buffer_ptr, len } => self.read_bytes_async(offset, buffer_ptr, len, ctx).await,
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let inode = *self.inode_data.read();
 
                 let stat = FileStat {
@@ -140,9 +138,7 @@ impl KernelObject for Ext2File {
                     ctime_nsec: 0,
                 };
 
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
             Invocation::File(FileOp::GetVmo) => {
                 let vmo_obj = Arc::new(VmoObject::new(self.arc()));
@@ -151,9 +147,9 @@ impl KernelObject for Ext2File {
                 let handle_id = current_proc.handles.write().insert_with_authority(vmo_obj, authority.derived_object(rights));
                 Ok(handle_id.0 as usize)
             },
-            Invocation::File(FileOp::Write { offset, buffer_ptr, len }) => self.write_bytes_async(offset, buffer_ptr, len, ctx).await,
+            Invocation::Write { offset, buffer_ptr, len } => self.write_bytes_async(offset, buffer_ptr, len, ctx).await,
             Invocation::File(FileOp::Seek { .. }) => Err(InvocationError::UnsupportedOperation),
-            Invocation::File(FileOp::Truncate { size }) => {
+            Invocation::SetSize { size } => {
                 self.truncate(size).await?;
                 Ok(0)
             },
@@ -166,18 +162,14 @@ impl KernelObject for Ext2File {
                 install_private_file_vmo(backing, authority)
             },
             Invocation::File(FileOp::Sync) => {
-                if !calling_rights.contains(AccessRights::WRITE) {
-                    return Err(InvocationError::AccessDenied);
-                }
                 self.sync().await?;
                 Ok(0)
             },
             Invocation::File(FileOp::SubmitReadAt { queue, file_offset, buffer, buffer_offset, len, cookie }) => {
-                self.submit_read_at(queue, file_offset, buffer, buffer_offset, len, cookie)
+                self.submit_read_at(ctx, queue, file_offset, buffer, buffer_offset, len, cookie)
             },
             Invocation::File(FileOp::SubmitWriteAt { queue, file_offset, buffer, buffer_offset, len, cookie }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
-                self.submit_write_at(queue, file_offset, buffer, buffer_offset, len, cookie)
+                self.submit_write_at(ctx, queue, file_offset, buffer, buffer_offset, len, cookie)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
@@ -285,13 +277,13 @@ impl Ext2File {
     }
 
     fn submit_read_at(
-        &self, queue_handle: HandleID, file_offset: usize, buffer_handle: HandleID, buffer_offset: usize, len: usize, cookie: usize,
+        &self, ctx: InvokeContext<'_>, queue_handle: HandleID, file_offset: usize, buffer_handle: HandleID, buffer_offset: usize, len: usize, cookie: usize,
     ) -> Result<usize, InvocationError> {
         if len == 0 || len > MAX_ASYNC_IO || file_offset.checked_add(len).is_none() {
             return Err(InvocationError::InvalidArgument);
         }
 
-        let (slot, destination) = prepare_io(queue_handle, buffer_handle, buffer_offset, len, AccessRights::WRITE)?;
+        let (slot, destination) = prepare_io(ctx, queue_handle, buffer_handle, buffer_offset, len)?;
         let file = self.arc();
 
         Executor::new().spawn(async move {
@@ -424,14 +416,14 @@ impl Ext2File {
     }
 
     fn submit_write_at(
-        &self, queue: HandleID, file_offset: usize, buffer: HandleID, buffer_offset: usize, len: usize, cookie: usize,
+        &self, ctx: InvokeContext<'_>, queue: HandleID, file_offset: usize, buffer: HandleID, buffer_offset: usize, len: usize, cookie: usize,
     ) -> Result<usize, InvocationError> {
         if len == 0 || len > MAX_ASYNC_IO {
             return Err(InvocationError::InvalidArgument);
         };
         validate_write_range(file_offset, len)?;
 
-        let (slot, source) = prepare_io(queue, buffer, buffer_offset, len, AccessRights::READ)?;
+        let (slot, source) = prepare_io(ctx, queue, buffer, buffer_offset, len)?;
         let file = self.arc();
 
         Executor::new().spawn(async move {

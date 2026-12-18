@@ -7,3 +7,5 @@ edition = "2024"
 clap = { version = "4.6.6", features = ["derive"] }
 vconfig = { package = "vespertine-config", path = "../userland/libraries/config" }
 libnyx = { package = "libnyx", path = "../userland/libraries/libnyx", features = ["std"] }
+vespertine-abi = { path = "../lib/vespertine-abi" }
+cbindgen = { version = "0.29", default-features = false }

@@ -15,9 +15,7 @@ use hal::boot::{
     BootFramebuffer,
 };
 use simple_psf::Psf;
-use vespertine_abi::op::FileOp;
 use vespertine_abi::{
-    AccessRights,
     Invocation,
 };
 
@@ -27,7 +25,6 @@ use super::serial::{
     log_to_serial,
     with_serial,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -178,11 +175,8 @@ impl KernelObject for ScreenWriter {
     fn type_name(&self) -> &'static str { "ScreenWriter" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Write { offset: _, buffer_ptr, len }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
-
+            Invocation::Write { offset: _, buffer_ptr, len } => {
                 if len > 1024 {
                     return Err(InvocationError::BufferFull);
                 }

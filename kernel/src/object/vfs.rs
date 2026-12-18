@@ -1,7 +1,6 @@
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
-use core::mem::MaybeUninit;
 use core::sync::atomic::{
     AtomicBool,
     AtomicUsize,
@@ -11,25 +10,28 @@ use core::sync::atomic::{
 use async_trait::async_trait;
 use vespertine_abi::op::DirectoryOp;
 use vespertine_abi::{
+    ACCEPT_ANY,
     AccessRights,
     FileOp,
-    FileStat,
     HandleID,
     Invocation,
+    Invoke,
+    View,
 };
 
 use crate::memory::vmo::{
     AnonymousVmo,
     FileVmo,
 };
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::encode_fs_stat;
+use crate::object::handle::HandleTable;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
+    ResolvedHandles,
 };
 use crate::object::{
-    FileMetadataChange, InvocationResult, KObj, KernelFile, KernelObject, TimeSet, local
+    FileMetadataChange, HandleEntry, InvocationResult, KObj, KernelFile, KernelObject, TimeSet, local, reply, stat_of
 };
 use crate::process::{
     Process,
@@ -50,39 +52,49 @@ pub async fn kernel_invoke(handle: HandleID, invocation: Invocation, ctx: Invoke
         (HandleID::LOCAL, _) | (_, Invocation::Local(_)) => return Err(InvocationError::InvalidArgument),
         (_, invocation) => invocation,
     };
-    let required = invocation.required_rights();
     let process = current_process().expect("No active process");
+
+    let mut resolved = ResolvedHandles::new();
     let (obj, authority) = {
         let table = process.handles.read();
-        match table.resolve_entry(handle, required) {
-            Ok(entry) => (entry.object.clone(), entry.authority),
-            Err(e) => {
-                if e == InvocationError::AccessDenied {
-                    let details = table.get(&handle).map(|entry| (entry.object.clone(), entry.authority.rights));
-                    drop(table);
-
-                    if let Some((object, held)) = details {
-                        klogln_serial!(
-                            "[Access] pid={} invoke {} handle={}: need {required}, held {held}, missing {}",
-                            process.proc_id,
-                            object.type_name(),
-                            handle.0,
-                            required.difference(held),
-                        );
-                    }
-                }
-                return Err(e);
-            },
+        let floor = table.get(&handle).ok_or(InvocationError::InvalidHandle)?.object.rights_floor();
+        let entry = checked(&table, process, handle, invocation.required_rights() | floor)?;
+        for &(id, rights) in invocation.extra_handles().as_slice() {
+            if id == HandleID::NONE {
+                continue;
+            }
+            let extra = checked(&table, process, id, rights)?;
+            resolved.insert(id, HandleEntry::new(extra.object.clone(), extra.authority));
         }
+        (entry.object.clone(), entry.authority)
     };
-    obj.invoke(invocation, authority, ctx).await
+    obj.invoke(invocation, authority, ctx.with_handles(&resolved)).await
+}
+
+/// resolve_entry, logging the missing rights when access is denied
+fn checked<'t>(table: &'t HandleTable, process: &Process, id: HandleID, required: AccessRights) -> InvocationResult<&'t HandleEntry> {
+    table.resolve_entry(id, required).inspect_err(|error| {
+        if *error != InvocationError::AccessDenied {
+            return;
+        }
+        if let Some(entry) = table.get(&id) {
+            klogln_serial!(
+                "[Access] pid={} invoke {} handle={}: need {required}, held {}, missing {}",
+                process.proc_id,
+                entry.object.type_name(),
+                id.0,
+                entry.authority.rights,
+                required.difference(entry.authority.rights),
+            );
+        }
+    })
 }
 
 pub async fn write_all_to_object(object: &dyn KernelObject, rights: AccessRights, mut bytes: &[u8]) -> InvocationResult<()> {
     while !bytes.is_empty() {
-        let op = FileOp::Write { offset: 0, buffer_ptr: bytes.as_ptr() as usize, len: bytes.len() };
+        let op = Invocation::Write { offset: 0, buffer_ptr: bytes.as_ptr() as usize, len: bytes.len() };
 
-        let count = object.invoke(Invocation::File(op), HandleAuthority::local(rights), InvokeContext::kernel()).await?;
+        let count = object.invoke(op, HandleAuthority::local(rights), InvokeContext::kernel()).await?;
         if count == 0 {
             return Err(InvocationError::UnsupportedOperation);
         }
@@ -109,7 +121,16 @@ pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx:
 
     kernel_invoke(
         root,
-        Invocation::Directory(DirectoryOp::Resolve { start, path_ptr: path.as_ptr() as usize, path_len: path.len(), rights }),
+        Invocation::Directory(DirectoryOp::OpenAny {
+            start,
+            path_ptr: path.as_ptr() as usize,
+            path_len: path.len(),
+            accept: ACCEPT_ANY,
+            rights,
+            optional: AccessRights::new(),
+            directory_rights: rights,
+            directory_descendants: AccessRights::new(),
+        }),
         ctx.with_kernel_buffers(),
     )
     .await
@@ -135,15 +156,10 @@ impl FileDescription {
     pub(crate) fn file(&self) -> &Arc<dyn KernelFile> { &self.inner }
 
     async fn file_size(&self, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let mut stat = MaybeUninit::<FileStat>::uninit();
-        self.inner
-            .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), authority, ctx.with_kernel_buffers())
-            .await?;
-        Ok(unsafe { stat.assume_init().size as usize })
+        Ok(stat_of(self.inner.as_ref(), authority, ctx).await?.size as usize)
     }
 
-    async fn change_metadata(&self, change: FileMetadataChange, rights: AccessRights) -> InvocationResult<usize> {
-        rights.err_if_no(AccessRights::MUTATE)?;
+    async fn change_metadata(&self, change: FileMetadataChange) -> InvocationResult<usize> {
         self.inner.change_metadata(change).await?;
         Ok(0)
     }
@@ -154,9 +170,8 @@ impl KernelObject for FileDescription {
     fn as_any(&self) -> &dyn core::any::Any { self }
 
     async fn invoke(&self, mut invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let rights = authority.rights;
         match &mut invocation {
-            Invocation::File(FileOp::Read { offset, .. }) => {
+            Invocation::Read { offset, .. } => {
                 let use_cursor = *offset == usize::MAX; // (uintptr_t)-1 from mlibc
                 if use_cursor {
                     *offset = self.cursor.load(Ordering::SeqCst);
@@ -169,7 +184,7 @@ impl KernelObject for FileDescription {
                 }
                 Ok(bytes)
             },
-            Invocation::File(FileOp::Write { offset, .. }) => {
+            Invocation::Write { offset, .. } => {
                 let use_cursor = *offset == usize::MAX;
                 let append = use_cursor && self.append.load(Ordering::SeqCst);
                 if append {
@@ -194,11 +209,7 @@ impl KernelObject for FileDescription {
             Invocation::File(FileOp::Seek { offset, whence }) => {
                 let current = self.cursor.load(Ordering::SeqCst) as i64;
                 let file_size = if *whence == 2 {
-                    let mut stat = MaybeUninit::<FileStat>::uninit();
-                    self.inner
-                        .invoke(Invocation::File(FileOp::Stat { stat_ptr: stat.as_mut_ptr() as usize }), authority, ctx.with_kernel_buffers())
-                        .await?;
-                    unsafe { stat.assume_init().size as i64 }
+                    stat_of(self.inner.as_ref(), authority, ctx).await?.size as i64
                 } else {
                     0
                 };
@@ -218,21 +229,19 @@ impl KernelObject for FileDescription {
                 Ok(new_cursor as usize)
             },
             Invocation::File(FileOp::ChangePermissions { new }) => {
-                self.change_metadata(FileMetadataChange::Permissions(*new), rights).await
+                self.change_metadata(FileMetadataChange::Permissions(*new)).await
             },
-            Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new), rights).await,
-            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new)).await,
+            Invocation::Describe { view: View::FsStats, buffer_ptr, len } => {
                 let stat = self.inner.fs_stats().await?;
-                unsafe { ctx.write_buffer(*stat_ptr, &encode_fs_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, *buffer_ptr, *len, &encode_fs_stat(&stat)) }
             },
             Invocation::File(FileOp::SetTimes { accessed_time_s, accessed_time_ns, modified_time_s, modified_time_ns }) => {
                 let change = FileMetadataChange::Times {
                     accessed: TimeSet::from_wire(*accessed_time_s, *accessed_time_ns)?,
                     modified: TimeSet::from_wire(*modified_time_s, *modified_time_ns)?,
                 };
-                self.change_metadata(change, rights).await
+                self.change_metadata(change).await
             },
             _ => self.inner.invoke(invocation, authority, ctx).await,
         }

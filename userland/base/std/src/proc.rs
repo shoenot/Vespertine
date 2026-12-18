@@ -8,18 +8,15 @@ use vespertine_abi::{
     ProcOp,
     Signal,
     WaitItem,
-    WaitOp,
 };
 use vsys::{
     sys_invoke,
+    sys_wait_many,
     sys_wait_many_until,
 };
 
 use crate::time::get_monotonic_time;
-use crate::{
-    Error,
-    env,
-};
+use crate::Error;
 
 pub fn push_handle(target: HandleID, handle: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
     push_handle_with_descendants(target, handle, rights, AccessRights::new())
@@ -44,8 +41,8 @@ impl Waiter {
     pub fn new() -> Self { Waiter { items: Vec::new() } }
 
     pub fn wait(&mut self) -> Result<(), Error> {
-        let op = WaitOp::Many { items_ptr: self.items.as_mut_ptr() as usize, count: self.items.len() };
-        sys_invoke(env::self_handle(), &Invocation::Wait(op)).map_err(Error::from)?;
+        let len = self.items.len();
+        sys_wait_many(&mut self.items, len).map_err(Error::from)?;
         Ok(())
     }
 
@@ -72,7 +69,7 @@ impl Waiter {
 
     pub fn wait_until(&mut self, deadline_ns: usize) -> Result<usize, Error> {
         let len = self.items.len();
-        sys_wait_many_until(env::self_handle(), &mut self.items, len, deadline_ns).map_err(Error::from)
+        sys_wait_many_until(&mut self.items, len, deadline_ns as u64).map_err(Error::from)
     }
 }
 

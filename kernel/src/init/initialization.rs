@@ -7,7 +7,7 @@ use vespertine_abi::tag::{
     *,
 };
 use vespertine_abi::{
-    AccessRights as R, CapabilityGrant, Delegation, GrantMode, GrantRequest, TransferFlags, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
+    AccessRights as R, CapabilityGrant, Delegation, GrantMode, GrantRequest, ChannelGrant, RootMode, CapabilityID, HandleID, ImageRequest, Invocation, ProcSignalSet, SYSTEM_USER, SpawnCredentials, SpawnRequest
 };
 use vespertine_common::once::KernelOnceCell;
 use vpacket::volume::VolumeInfo;
@@ -108,16 +108,17 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
             start_suspended: true,
             credentials: SpawnCredentials::User { user: SYSTEM_USER },
             pool: init_pool,
-            task_group: HandleID::NONE,
+            root_mode: RootMode::Inherit,
+            task_group: ChannelGrant::NONE,
             image: ImageRequest {
                 name_ptr: name.as_ptr() as usize,
                 name_len: name.len(),
                 exec_handle,
                 interpreter: HandleID::NONE,
                 cwd_handle: HandleID(5),
-                source: kbd_source_handle,
-                sink: screen_handle,
-                report: screen_handle,
+                source: ChannelGrant::inherit(kbd_source_handle),
+                sink: ChannelGrant::inherit(screen_handle),
+                report: ChannelGrant::inherit(screen_handle),
                 capabilities_ptr: capabilities.as_ptr() as usize,
                 capabilities_len: capabilities.len(),
                 invocation_name_ptr: name.as_ptr() as usize,
@@ -131,7 +132,6 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
                 caught: ProcSignalSet::EMPTY,
                 exec_path_ptr: 0,
                 exec_path_len: 0,
-                transfer_flags: TransferFlags::new(),
             },
         };
         let spawn_op = ProcManOp::spawn(&request);

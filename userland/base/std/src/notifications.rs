@@ -1,15 +1,13 @@
 use vespertine_abi::{
     HandleID,
     ProcSignalSet,
-    Signal,
-    SysError,
 };
 use vsys::{
     sys_claim_notifications,
     sys_close,
     sys_set_notification_mask,
-    sys_try_take_notifications,
-    sys_wait,
+    NO_DEADLINE,
+    sys_take,
 };
 
 use crate::{
@@ -37,21 +35,18 @@ impl Notifications {
 
     /// takes every pending request, none means nothing is pending
     pub fn try_take(&self) -> Result<Option<ProcSignalSet>, Error> {
-        match sys_try_take_notifications(self.handle) {
-            Ok(pending) => Ok(Some(pending)),
-            Err(SysError::WouldBlock) => Ok(None),
-            Err(e) => Err(e.into()),
+        let mut pending = [ProcSignalSet::EMPTY];
+        match sys_take(self.handle, &mut pending, 0)? {
+            0 => Ok(None),
+            _ => Ok(Some(pending[0])),
         }
     }
 
     /// blocks until at least one request is pending, then takes them all
     pub fn recv(&self) -> Result<ProcSignalSet, Error> {
-        loop {
-            if let Some(pending) = self.try_take()? {
-                return Ok(pending);
-            }
-            sys_wait(self.handle, Signal::READABLE)?;
-        }
+        let mut pending = [ProcSignalSet::EMPTY];
+        sys_take(self.handle, &mut pending, NO_DEADLINE)?;
+        Ok(pending[0])
     }
 }
 

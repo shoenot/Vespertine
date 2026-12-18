@@ -1,3 +1,4 @@
+use crate::Status;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ffi::{
@@ -32,7 +33,7 @@ use crate::service::{
 };
 
 #[repr(C)]
-struct Grant {
+pub struct Grant {
     handle: HandleID,
     tag: CapabilityID,
     rights: u8,
@@ -172,10 +173,14 @@ unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
     portal(PortalOp::Accept { offer_id, requested_rights: rw })
 }
 
+/// Borrows all inputs. UINTPTR_MAX means absent for executable (registry lookup),
+/// stdio and group. Arguments exclude the optional invocation name. Runtime
+/// data applies only to matching images. On success the caller owns a suspended
+/// process handle and must resume or terminate it.
 /// all referenced strings and arrays must remain readable for the call
 /// the output points to one writable handle
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_launch_suspended(r: *const Launch, size: usize, out: *mut usize) -> u32 {
+pub unsafe extern "C" fn vespertine_launch_suspended(r: *const Launch, size: usize, out: *mut usize) -> Status {
     if size != size_of::<Launch>() {
         return SysError::InvalidArgument as u32;
     }

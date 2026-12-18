@@ -1,10 +1,12 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::HandleAuthority;
 use async_trait::async_trait;
 use alloc::boxed::Box;
-use vespertine_abi::{AccessRights, FileOp, FileStat, Invocation, ObjectType, STAT_DEVICE_KERNEL};
+use vespertine_abi::{FileOp, FileStat, Invocation, ObjectType, STAT_DEVICE_KERNEL};
 use vespertine_common::slab::PAGE_SIZE_4K;
 
-use crate::{object::{InvocationResult, KernelObject, fs::file::device_stat, help::RightsWrapper, invoke::{InvocationError, InvokeContext, output::encode_file_stat}}, random};
+use crate::{object::{InvocationResult, KernelObject, fs::file::device_stat, invoke::{InvocationError, InvokeContext, output::encode_file_stat}}, random};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Random;
@@ -16,8 +18,7 @@ impl KernelObject for Random {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { buffer_ptr, len, .. }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Read { buffer_ptr, len, .. } => {
                 if !random::is_ready() {
                     ctx.wait(async {
                         random::wait_ready().await;
@@ -29,8 +30,7 @@ impl KernelObject for Random {
                 random::fill_user(ctx, buffer_ptr, len)?;
                 Ok(len)
             },
-            Invocation::File(FileOp::Write { buffer_ptr, len, .. }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Write { buffer_ptr, len, .. } => {
                 let len = len.min(random::MAX_REQUEST);
 
                 let mut chunk = [0u8; 256];
@@ -48,10 +48,9 @@ impl KernelObject for Random {
                 Ok(len)
             },
             Invocation::File(FileOp::Seek { .. }) | Invocation::File(FileOp::Sync) => Ok(0),
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let stat = device_stat(calling_rights);
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
@@ -69,23 +68,19 @@ impl KernelObject for Null {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { .. }) => {
-                calling_rights.err_if_no(AccessRights::READ)?;
+            Invocation::Read { .. } => {
                 Ok(0)
             },
-            Invocation::File(FileOp::Write { len, .. }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::Write { len, .. } => {
                 Ok(len)
             },
-            Invocation::File(FileOp::Truncate { .. }) | Invocation::File(FileOp::SetAppend { .. }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
+            Invocation::SetSize { .. } | Invocation::File(FileOp::SetAppend { .. }) => {
                 Ok(0)
             },
             Invocation::File(FileOp::Seek { .. }) | Invocation::File(FileOp::Sync) => Ok(0),
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let stat = device_stat(calling_rights);
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

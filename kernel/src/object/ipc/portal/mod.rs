@@ -205,8 +205,6 @@ impl KernelObject for Portal {
     fn type_name(&self) -> &'static str { "Portal" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
-        calling_rights.err_if_no(AccessRights::READ)?;
         let Invocation::Portal(PortalOp::Connect { capability, requested_rights }) = invocation else {
             return Err(InvocationError::UnsupportedOperation);
         };
@@ -266,30 +264,23 @@ impl KernelObject for PortalSession {
     fn type_name(&self) -> &'static str { "PortalSession" }
 
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::Portal(PortalOp::OfferInherited { handle, max_rights, max_descendant_rights }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer_mode(handle, max_rights, max_descendant_rights, true)
             },
             Invocation::Portal(PortalOp::Offer { handle, max_rights }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer(handle, max_rights, AccessRights::new())
             },
             Invocation::Portal(PortalOp::Accept { offer_id, requested_rights }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.accept(offer_id, requested_rights, AccessRights::new())
             },
             Invocation::Portal(PortalOp::OfferWithDescendants { handle, max_rights, max_descendant_rights }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.offer(handle, max_rights, max_descendant_rights)
             },
             Invocation::Portal(PortalOp::AcceptWithDescendants { offer_id, requested_rights, requested_descendant_rights }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.accept(offer_id, requested_rights, requested_descendant_rights)
             },
             Invocation::Portal(PortalOp::Revoke { offer_id }) => {
-                calling_rights.err_if_no(AccessRights::WRITE)?;
                 self.revoke(offer_id)
             },
             Invocation::Portal(PortalOp::Connect { .. }) => Err(InvocationError::UnsupportedOperation),

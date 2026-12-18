@@ -11,7 +11,6 @@ use vespertine_abi::{
     AccessRights,
     Invocation,
     Signal,
-    WaitOp,
 };
 
 use super::{
@@ -163,7 +162,7 @@ fn test_termination_only_wakes_its_own_socket_wait() {
     let (reader, writer) = SocketEndpoint::new_pair(None).expect("create socket pair");
     let stopped = TerminationToken::new();
     let live = TerminationToken::new();
-    let readable = || Invocation::Wait(WaitOp::One(Signal::READABLE));
+    let readable = || Invocation::Wait(Signal::READABLE);
     let mut first = reader.invoke(readable(), HandleAuthority::local(AccessRights::READ), InvokeContext::for_thread(&stopped));
     let mut second = reader.invoke(readable(), HandleAuthority::local(AccessRights::READ), InvokeContext::for_thread(&live));
     let (first_count, first_waker) = counting_waker();

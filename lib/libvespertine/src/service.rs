@@ -1,3 +1,4 @@
+use crate::Status;
 use alloc::boxed::Box;
 use alloc::rc::Rc;
 use alloc::string::String;
@@ -13,6 +14,7 @@ use core::{
 };
 
 use vespertine_abi::{
+    ACCEPT_ANY,
     AT_VESPERTINE_INITPKG,
     AccessRights,
     CapabilityID,
@@ -55,11 +57,15 @@ fn init_package() -> Result<&'static ProcessInitPackage, SysError> {
 }
 
 pub fn resolve_path(package: &ProcessInitPackage, path: &str, rights: AccessRights) -> Result<HandleID, SysError> {
-    let op = Invocation::Directory(DirectoryOp::Resolve {
+    let op = Invocation::Directory(DirectoryOp::OpenAny {
         start: package.cwd_handle,
         path_ptr: path.as_ptr() as usize,
         path_len: path.len(),
+        accept: ACCEPT_ANY,
         rights,
+        optional: AccessRights::new(),
+        directory_rights: rights,
+        directory_descendants: AccessRights::new(),
     });
     sys_invoke(package.root_handle, &op).map(HandleID)
 }
@@ -161,8 +167,9 @@ impl From<vpacket::Error> for TransportError {
     }
 }
 
+/// sessions are blocking. serialize calls and close on each session
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_service_open(path: *const c_char, capability: usize, out: *mut *mut ServiceSession) -> u32 {
+pub unsafe extern "C" fn vespertine_service_open(path: *const c_char, capability: usize, out: *mut *mut ServiceSession) -> Status {
     if path.is_null() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     };
@@ -192,6 +199,8 @@ pub unsafe extern "C" fn vespertine_service_close(session: *mut ServiceSession) 
     };
 }
 
+/// NULL, 0 => no argument
+/// when VESPERTINE_OK is returned, *out owns the reply including a possible remote error.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_service_call(
     session: *mut ServiceSession,
@@ -199,7 +208,7 @@ pub unsafe extern "C" fn vespertine_service_call(
     argument: *const u8,
     argument_len: usize,
     out: *mut *mut ServiceResult,
-) -> u32 {
+) -> Status {
     if session.is_null() || !session.is_aligned() || out.is_null() || !out.is_aligned() || (argument_len != 0 && argument.is_null()) {
         return SysError::InvalidPointer as u32;
     }
@@ -229,7 +238,7 @@ pub unsafe extern "C" fn vespertine_service_call_stream(
     argument: *const u8,
     argument_len: usize,
     out: *mut *mut ServiceStream,
-) -> u32 {
+) -> Status {
     if session.is_null() || !session.is_aligned() || out.is_null() || !out.is_aligned() || (argument_len != 0 && argument.is_null()) {
         return SysError::InvalidPointer as u32;
     }
@@ -253,8 +262,13 @@ pub unsafe extern "C" fn vespertine_service_call_stream(
     SysError::Success as u32
 }
 
+/// four outcomes:
+/// VESPERTINE_OK, *out = result with remote status 0        => one item
+/// VESPERTINE_OK, *out = NULL                               => end of stream
+/// VESPERTINE_OK, *out = result with nonzero remote status  => producer terminal failure
+/// Nonzero return value, *out = NULL                        => transport/packet error
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_stream_next(stream: *mut ServiceStream, out: *mut *mut ServiceResult) -> u32 {
+pub unsafe extern "C" fn vespertine_stream_next(stream: *mut ServiceStream, out: *mut *mut ServiceResult) -> Status {
     if stream.is_null() || !stream.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -277,13 +291,15 @@ pub unsafe extern "C" fn vespertine_stream_close(stream: *mut ServiceStream) {
     };
 }
 
+/// zero remote status = success
+/// nonzero remote status = utf-8 encoded error text, no NUL terminator
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_result_view(
     result: *const ServiceResult,
     remote_status: *mut u32,
     bytes: *mut *const u8,
     length: *mut usize,
-) -> u32 {
+) -> Status {
     if result.is_null() ||
         !result.is_aligned() ||
         remote_status.is_null() ||
@@ -310,7 +326,7 @@ pub unsafe extern "C" fn vespertine_result_view(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_result_as_u64(result: *const ServiceResult, out: *mut u64) -> u32 {
+pub unsafe extern "C" fn vespertine_result_as_u64(result: *const ServiceResult, out: *mut u64) -> Status {
     if result.is_null() || !result.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }

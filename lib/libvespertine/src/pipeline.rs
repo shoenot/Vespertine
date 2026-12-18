@@ -1,5 +1,7 @@
+use crate::Status;
 use alloc::boxed::Box;
 use core::cell::Cell;
+use core::ffi::c_int;
 use core::ptr;
 use core::task::Poll;
 
@@ -28,6 +30,18 @@ use crate::service::{
     TransportError,
 };
 
+unsafe extern "C" {
+    /// Resolve the current descriptor and share the cursor and O_NONBLOCK with
+    /// read() and dup aliases. Return an errno value, or zero on success.
+    /// A successful NULL *out is EOF. EINVAL at a partially consumed byte
+    /// projection leaves the cursor in place. The caller destroys each item.
+    pub fn vespertine_packet_read(fd: c_int, out: *mut *mut Packet) -> c_int;
+
+    /// Publish the entire item, including schema declarations and display.
+    /// Returns an errno value, or zero on success. The caller retains the item.
+    pub fn vespertine_packet_write(fd: c_int, packet: *const Packet) -> c_int;
+}
+
 const INPUT_PACKET_LIMIT: usize = 8 * 1024 * 1024;
 
 const OUTPUT_CHUNK_LIMIT: usize = 32 * 1024;
@@ -39,8 +53,11 @@ pub struct ByteReader {
     deferred_error: Option<SysError>,
 }
 
+/// The caller owns source and keeps it open until the reader is destroyed
+/// use one reader per stream and serialize reads and destruction
+/// use a blocking socket with vespertine_byte_reader_read
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_byte_reader_create(source: usize, out: *mut *mut ByteReader) -> u32 {
+pub unsafe extern "C" fn vespertine_byte_reader_create(source: usize, out: *mut *mut ByteReader) -> Status {
     if out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -61,13 +78,16 @@ pub unsafe extern "C" fn vespertine_byte_reader_create(source: usize, out: *mut 
     SysError::Success as u32
 }
 
+/// A nonzero capacity requires a writable buffer of that size
+/// on success, *out read is the number of bytes copied
+/// with nonzero capacity a successful zero count means EOF
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_byte_reader_read(
     reader: *mut ByteReader,
     buffer: *mut u8,
     capacity: usize,
     out_read: *mut usize,
-) -> u32 {
+) -> Status {
     if out_read.is_null() || !out_read.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -109,7 +129,9 @@ pub unsafe extern "C" fn vespertine_byte_reader_read(
     }
 }
 
-// values mirrored by vespertine_reader_state_t in pipeline.h
+/// Cursor state after a try. RETRY means the wire budget expired and the
+/// caller may immediately run another pass after releasing its reader lock.
+/// NEEDS_INPUT means further progress requires another socket read.
 #[repr(u8)]
 pub enum ReaderState {
     NeedsInput,
@@ -142,6 +164,9 @@ impl Read for TrySocket {
     }
 }
 
+/// A zero capacity probes without consuming projected bytes or errors.
+/// READABLE includes EOF. For a consuming call, out_state describes what
+/// remains after the returned bytes or error have been delivered.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_byte_reader_try(
     reader: *mut ByteReader,
@@ -149,7 +174,7 @@ pub unsafe extern "C" fn vespertine_byte_reader_try(
     capacity: usize,
     out_read: *mut usize,
     out_state: *mut ReaderState,
-) -> u32 {
+) -> Status {
     if out_read.is_null() || !out_read.is_aligned() || out_state.is_null() {
         return SysError::InvalidPointer as u32;
     }
@@ -278,7 +303,7 @@ pub unsafe extern "C" fn vespertine_byte_reader_try_item(
     reader: *mut ByteReader,
     out: *mut *mut Packet,
     out_state: *mut ReaderState,
-) -> u32 {
+) -> Status {
     if out.is_null() || !out.is_aligned() || out_state.is_null() {
         return SysError::InvalidPointer as u32;
     }
@@ -311,8 +336,11 @@ pub struct PacketView {
     display_len: usize,
 }
 
+/// Pointers borrow storage from the item until it is destroyed. A NULL display
+/// means absent; a non-NULL zero-length display means explicitly empty.
+/// The display is UTF-8 with an explicit length.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_packet_view(packet: *const Packet, out: *mut PacketView) -> u32 {
+pub unsafe extern "C" fn vespertine_packet_view(packet: *const Packet, out: *mut PacketView) -> Status {
     if packet.is_null() || !packet.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -340,7 +368,7 @@ pub unsafe extern "C" fn vespertine_packet_destroy(packet: *mut Packet) {
 
 // Internal bridge to mlibc; the caller pins the output description.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn vespertine_publish_item(sink: usize, packet: *const Packet, nonblocking: u8) -> u32 {
+pub unsafe extern "C" fn vespertine_publish_item(sink: usize, packet: *const Packet, nonblocking: u8) -> Status {
     if packet.is_null() || !packet.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
@@ -384,7 +412,7 @@ pub unsafe extern "C" fn vespertine_publish_bytes(
     length: usize,
     nonblocking: u8,
     out_written: *mut usize,
-) -> u32 {
+) -> Status {
     if out_written.is_null() || !out_written.is_aligned() {
         return SysError::InvalidPointer as u32;
     }

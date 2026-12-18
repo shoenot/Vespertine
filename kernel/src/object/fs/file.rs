@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::HandleAuthority;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -71,7 +73,7 @@ impl KernelObject for FileObj {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         let calling_rights = authority.rights;
         match invocation {
-            Invocation::File(FileOp::Read { offset, buffer_ptr, len }) => {
+            Invocation::Read { offset, buffer_ptr, len } => {
                 let mut current_offset = offset;
                 let use_cursor = offset == usize::MAX;
                 if use_cursor {
@@ -86,7 +88,7 @@ impl KernelObject for FileObj {
 
                 Ok(bytes_read)
             },
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let stat = FileStat {
                     object_type: ObjectType::File as u32,
                     mode: 0o444,
@@ -106,8 +108,7 @@ impl KernelObject for FileObj {
                     ctime_nsec: 0,
                 };
 
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
             Invocation::File(FileOp::GetVmo) => {
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -150,12 +151,11 @@ impl KernelObject for FileObj {
 
                 install_private_file_vmo(backing, authority)
             },
-            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+            Invocation::Describe { view: View::FsStats, buffer_ptr, len } => {
                 let mut stat = FsStats::zeroed();
                 stat.filesystem_kind = FilesystemKind::Ramfs;
                 stat.flags = FilesystemFlags::READ_ONLY;
-                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_fs_stat(&stat)) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

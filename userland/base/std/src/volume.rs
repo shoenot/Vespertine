@@ -1,11 +1,12 @@
+pub use vespertine_abi::DiskUsage;
 use vespertine_abi::{
     AccessRights,
     HandleID,
     Invocation,
-    VolumeOp,
 };
 use vsys::{
     sys_close,
+    sys_describe,
     sys_export_subtree,
     sys_invoke,
     sys_mount_volume,
@@ -18,12 +19,6 @@ use crate::{
 };
 
 #[derive(Clone, Copy, Debug)]
-pub struct DiskUsage {
-    pub total_bytes: u64,
-    pub used_bytes: u64,
-}
-
-#[derive(Clone, Copy)]
 pub struct Volume {
     handle: HandleID,
 }
@@ -42,17 +37,7 @@ impl Volume {
         Ok(SubtreeGrant(handle))
     }
 
-    pub fn disk_usage(&self) -> Result<DiskUsage, Error> {
-        let mut words = [0u64; 2];
-        let op = VolumeOp::GetDiskUsage { buffer_ptr: words.as_mut_ptr() as usize };
-
-        let written = sys_invoke(self.handle, &Invocation::Volume(op))?;
-        if written != size_of_val(&words) {
-            return Err(Error::io("incomplete volume disk-usage result".into()));
-        }
-
-        Ok(DiskUsage { total_bytes: u64::from_le(words[0]), used_bytes: u64::from_le(words[1]) })
-    }
+    pub fn disk_usage(&self) -> Result<DiskUsage, Error> { Ok(sys_describe::<DiskUsage>(self.handle)?) }
 }
 
 pub struct SubtreeGrant(pub(crate) HandleID);

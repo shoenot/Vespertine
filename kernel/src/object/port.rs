@@ -1,11 +1,11 @@
-use core::{any::Any, future::poll_fn, pin::Pin, sync::atomic::{AtomicBool, Ordering}, task::{Poll, Waker}};
+use core::{any::Any, sync::atomic::{AtomicBool, Ordering}, task::Waker};
 use alloc::boxed::Box;
 
 use alloc::{collections::{btree_map::BTreeMap, vec_deque::VecDeque}, sync::{Arc, Weak}, task::Wake, vec::Vec};
 use async_trait::async_trait;
-use vespertine_abi::{AccessRights, Invocation, PortEventKind, PortEvent, PortOp, Signal, WaitOp};
+use vespertine_abi::{AccessRights, Invocation, PortEventKind, PortEvent, PortOp, Signal};
 
-use crate::{executor::{async_mutex::AsyncMutex, async_sleep::{AsyncSleep, sleep_until_ticks}, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::pool::{PoolReservation, PoolState}, object::{HandleAuthority, InvocationResult, KObj, KernelObject, ObjectWaitFuture, help::RightsWrapper, invoke::{InvocationError, InvokeContext}, resolve_waitable}, process::current_process, sync::IrqTicketLock, time::uptime_deadline_ticks};
+use crate::{executor::{async_mutex::AsyncMutex, waiter::{AsyncWaiter, WaiterList, wake_all}}, memory::pool::{PoolReservation, PoolState}, object::{HandleAuthority, InvocationResult, KObj, KernelObject, ObjectWaitFuture, invoke::{InvocationError, InvokeContext}, resolve_waitable, take, take_buffer}, process::current_process, sync::IrqTicketLock};
 
 
 
@@ -230,51 +230,6 @@ impl Port {
         }
         Ok(count)
     }
-
-    async fn wait(&self, events_ptr: usize, max: usize, deadline_ns: Option<usize>, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        if max == 0 { return Err(InvocationError::InvalidArgument) };
-        let max = max.min(self.inner.capacity);
-        ctx.validate_buffer(events_ptr, max * EVENT_LEN)?;
-        let mut timeout = deadline_ns.map(|ns| sleep_until_ticks(uptime_deadline_ticks(ns)));
-
-        ctx.wait(async {
-            loop {
-                {
-                    let _consumer = self.inner.consumer.lock().await;
-                    let count = self.deliver(events_ptr, max, ctx)?;
-                    if count != 0 {
-                        return Ok(count);
-                    }
-                }
-                if !self.until_queued(&mut timeout).await {
-                    return Ok(0);
-                }
-            }
-        })
-        .await
-    }
-
-    async fn until_queued(&self, timeout: &mut Option<AsyncSleep>) -> bool {
-        let waiter = AsyncWaiter::new();
-        let queued = poll_fn(|cx| {
-            {
-                let mut st = self.inner.state.lock();
-                if !st.ready.is_empty() {
-                    return Poll::Ready(true);
-                }
-                st.waiters.register(&waiter, cx.waker());
-            }
-            if let Some(t) = timeout.as_mut() {
-                if Pin::new(t).poll(cx).is_ready() {
-                    return Poll::Ready(false);
-                }
-            }
-            Poll::Pending
-        })
-        .await;
-        waiter.deactivate();
-        queued
-    }
 }
 
 fn push_event(out: &mut Vec<u8>, cookie: u64, observed: Signal, kind: PortEventKind) {
@@ -301,26 +256,23 @@ impl KernelObject for Port {
         Ok(())
     }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let rights = authority.rights;
+    async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match invocation {
             Invocation::Port(PortOp::Subscribe { source, cookie, signals }) => {
-                rights.err_if_no(AccessRights::MUTATE)?;
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let object = resolve_waitable(&process.handles.read(), source, signals)?;
                 let subscription = self.subscribe(object, signals, cookie)?;
                 Ok(process.handles.write().insert_with_authority(subscription, HandleAuthority::local(AccessRights::new())).0)
             },
-            Invocation::Port(PortOp::Wait { events_ptr, max }) => {
-                rights.err_if_no(AccessRights::READ)?;
-                self.wait(events_ptr, max, None, ctx).await
+            Invocation::Take { buffer_ptr, item_len, max, deadline_ns } => {
+                take_buffer(ctx, buffer_ptr, item_len, EVENT_LEN, max)?;
+                let max = max.min(self.inner.capacity);
+                take(self, ctx, deadline_ns, || async move {
+                    let _consumer = self.inner.consumer.lock().await;
+                    self.deliver(buffer_ptr, max, ctx)
+                }).await
             },
-            Invocation::Port(PortOp::WaitUntil { events_ptr, max, deadline_ns }) => {
-                rights.err_if_no(AccessRights::READ)?;
-                self.wait(events_ptr, max, Some(deadline_ns), ctx).await
-            },
-            Invocation::Wait(WaitOp::One(signal)) if signal == Signal::READABLE => {
-                rights.err_if_no(AccessRights::READ)?;
+            Invocation::Wait(signal) if signal == Signal::READABLE => {
                 ctx.wait(ObjectWaitFuture::new(self, signal)).await
             },
             _ => Err(InvocationError::UnsupportedOperation),

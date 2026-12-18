@@ -1,7 +1,9 @@
-use common::define_bitflags;
+use vespertine_common::bitflags;
+
+use crate::Wire;
 
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Wire)]
 pub enum ObjectType {
     File = 1,
     Directory = 2,
@@ -21,6 +23,9 @@ pub const ACCEPT_DEVICE: u8 = 1 << 3;
 pub const ACCEPT_ANY: u8 = ACCEPT_FILE | ACCEPT_DIRECTORY | ACCEPT_OTHER | ACCEPT_DEVICE;
 
 pub const fn accept_bit(kind: ObjectType) -> u8 { 1 << (kind as u8 - 1) }
+
+/// At least one known ACCEPT_* bit and no unknown ones.
+pub const fn valid_accept(bits: &u8) -> bool { *bits != 0 && *bits & !ACCEPT_ANY == 0 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -142,9 +147,10 @@ pub enum FilesystemKind {
     VirtioFs = 18,
 }
 
-define_bitflags! {
-    pub struct FilesystemFlags(u32) {
-        READ_ONLY           = 1 << 0;
-        RECORDS_ATIME       = 1 << 1;
+bitflags! {
+    #[repr(C)]
+    pub struct FilesystemFlags: u32 {
+        const READ_ONLY           = 1 << 0;
+        const RECORDS_ATIME       = 1 << 1;
     }
 }

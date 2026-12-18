@@ -12,7 +12,8 @@ use vespertine_abi::{
     GrantRequest,
     HandleID,
     ProcSignalSet,
-    TransferFlags,
+    ChannelGrant,
+    RootMode,
 };
 use vstd::Process;
 use vstd::exec::{
@@ -171,18 +172,13 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         .collect();
     let args = encode_args(&spec.args).map_err(context)?;
 
-    let mut transfer_flags = TransferFlags::explicit_stdio();
-    if spec.task_group.is_some() {
-        transfer_flags = transfer_flags.insert(TransferFlags::EXPLICIT_GROUP);
-    }
-    if matches!(&spec.view, View::Build { .. }) {
-        transfer_flags = transfer_flags.insert(TransferFlags::INSTALL_VIEW);
-    }
+    let root_mode = if matches!(&spec.view, View::Build { .. }) { RootMode::Install } else { RootMode::Inherit };
+    let explicit = |handle: &Option<Owned>| handle.as_ref().map_or(ChannelGrant::NONE, |h| ChannelGrant::explicit(h.id()));
 
     let handle = sys_spawn(
         manager,
         SysSpawnArgs {
-            transfer_flags,
+            root_mode,
             name: &spec.name,
             exec_handle: executable.id(),
             interpreter: interpreter.map_or(HandleID::NONE, Owned::id),
@@ -192,9 +188,9 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
             cwd_handle: cwd.0,
             cwd_rights: cwd.1,
             cwd_descendant_rights: cwd.2,
-            source: spec.stdio.source.as_ref().map_or(HandleID::NONE, Owned::id),
-            sink: spec.stdio.sink.as_ref().map_or(HandleID::NONE, Owned::id),
-            report: spec.stdio.report.as_ref().map_or(HandleID::NONE, Owned::id),
+            source: explicit(&spec.stdio.source),
+            sink: explicit(&spec.stdio.sink),
+            report: explicit(&spec.stdio.report),
             credentials: spec.identity.credentials(),
             capabilities: &capabilities,
             invocation_name: &spec.invocation_name,
@@ -203,7 +199,7 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
             start_suspended: spec.suspended,
             pool: spec.pool.id(),
             startup: &spec.startup,
-            task_group: spec.task_group.as_ref().map_or(HandleID::NONE, Owned::id),
+            task_group: explicit(&spec.task_group),
             caught: spec.caught,
             exec_path: spec.exec_path.as_ref().map_or("", AbsPath::as_str),
         },

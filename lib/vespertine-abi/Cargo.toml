@@ -8,7 +8,8 @@ test = false
 bench = false
 
 [dependencies]
-common = { package = "vespertine-common", path = "../vespertine-common/" }
+vespertine-common = { workspace = true }
+vespertine-abi-derive = { workspace = true }
 
 [lints]
 workspace = true

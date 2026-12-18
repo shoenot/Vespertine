@@ -9,7 +9,6 @@ use vespertine_abi::{
     Invocation,
 };
 
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -28,10 +27,8 @@ impl KernelObject for MemoryManager {
     async fn invoke(
         &self, invocation: Invocation, authority: HandleAuthority, _ctx: InvokeContext<'_>,
     ) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::MemoryManager(MemManOp::CreatePool { limit }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
                 // 0 = unlimited
                 let pool_limit = if limit == 0 { None } else { Some(limit) };
                 let pool = Arc::new(MemPool::new(pool_limit, None));

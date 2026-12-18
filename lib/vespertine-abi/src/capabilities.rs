@@ -1,6 +1,7 @@
 use crate::{
     AccessRights,
     HandleID,
+    Wire,
 };
 
 /// controls how authority held through a handle may be delegated
@@ -35,7 +36,7 @@ impl Delegation {
 }
 
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Wire)]
 pub enum GrantMode {
     Inherit = 0,
     Explicit = 1,

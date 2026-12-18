@@ -34,7 +34,6 @@ use memory::{
     BOOTSTRAP_ALLOC,
     PageSize,
 };
-pub use vespertine_common::define_bitflags;
 
 use crate::cpu::{
     KernelCoreData, NUM_CORES, current_core_mut, hal_boot_alloc, init_bootstrap_core, init_smp

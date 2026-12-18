@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use vespertine_abi::{
     FileStat,
     Invocation,
-    PathEdit,
+    PathOp,
     UserID,
 };
 
@@ -201,7 +201,7 @@ fn file_request(rights: R) -> OpenRequest { OpenRequest::exact(None, Authority::
 
 async fn open_file(ns: &NamespaceCap, path: &str) -> Result<Opened> { ns.open(Start::Root, Path::new(path)?, file_request(RW)).await }
 
-async fn edit(ns: &NamespaceCap, path: &str, change: PathEdit) -> Result<Option<Opened>> {
+async fn edit(ns: &NamespaceCap, path: &str, change: PathOp) -> Result<Option<Opened>> {
     ns.edit(Start::Root, Path::new(path)?, change, OWNER).await
 }
 
@@ -213,18 +213,18 @@ async fn test_slot_creates_one_name() {
     assert_eq!(open_file(&ns, "/home/out.txt").await.err(), Some(Error::PathNotFound));
     assert!(!state.has("out.txt"));
 
-    let created = edit(&ns, "/home/out.txt", PathEdit::CreateFile).await.expect("a slot creates its name");
+    let created = edit(&ns, "/home/out.txt", PathOp::CreateFile).await.expect("a slot creates its name");
     assert_eq!(object_rights(&created.ok_or(Error::PathNotFound)), Some(RW));
     assert!(state.has("out.txt"));
 
     // once created, the slot is that file
     assert_eq!(object_rights(&open_file(&ns, "/home/out.txt").await), Some(RW));
-    assert_eq!(edit(&ns, "/home/out.txt", PathEdit::CreateFile).await.err(), Some(Error::InvalidArgument));
+    assert_eq!(edit(&ns, "/home/out.txt", PathOp::CreateFile).await.err(), Some(Error::InvalidArgument));
 
     // the slot's directory is not reachable through it
     assert_eq!(open_file(&ns, "/home/secret").await.err(), Some(Error::PathNotFound));
-    assert_eq!(edit(&ns, "/home/other", PathEdit::CreateFile).await.err(), Some(Error::AccessDenied));
-    assert!(edit(&ns, "/home/out.txt/../secret", PathEdit::Unlink).await.is_err());
+    assert_eq!(edit(&ns, "/home/other", PathOp::CreateFile).await.err(), Some(Error::AccessDenied));
+    assert!(edit(&ns, "/home/out.txt/../secret", PathOp::Unlink).await.is_err());
     assert!(!state.has("other") && state.has("secret"));
 
     // the slot's ceiling holds on the file that ends up there
@@ -236,9 +236,9 @@ async fn test_slot_creates_one_name() {
 async fn test_slot_cannot_remove_or_rename() {
     let state = MemState::new(&[]);
     let ns = view([slot("/home/a", &state, RW), slot("/home/b", &state, RW)]);
-    edit(&ns, "/home/a", PathEdit::CreateFile).await.expect("a slot creates its name");
+    edit(&ns, "/home/a", PathOp::CreateFile).await.expect("a slot creates its name");
 
-    assert_eq!(edit(&ns, "/home/a", PathEdit::Unlink).await.err(), Some(Error::AccessDenied));
+    assert_eq!(edit(&ns, "/home/a", PathOp::Unlink).await.err(), Some(Error::AccessDenied));
     let from = Path::new("/home/a").unwrap();
     let to = Path::new("/home/b").unwrap();
     assert_eq!(ns.rename(Start::Root, from, to).await, Err(Error::AccessDenied));
@@ -248,7 +248,7 @@ async fn test_slot_cannot_remove_or_rename() {
 async fn test_slot_replay_checks_identity() {
     let state = MemState::new(&[]);
     let ns = view([slot("/home/out.txt", &state, RW)]);
-    let created = edit(&ns, "/home/out.txt", PathEdit::CreateFile).await.unwrap().expect("create returns the file");
+    let created = edit(&ns, "/home/out.txt", PathOp::CreateFile).await.unwrap().expect("create returns the file");
 
     let path = ns.object_path(&created).await.expect("the created file replays");
     assert_eq!(path.0.as_str(), "/home/out.txt");
@@ -272,7 +272,7 @@ async fn test_directory_binding() {
     assert_eq!(inside.err(), Some(Error::PathNotFound));
 
     // a directory grants nothing: no creating in it
-    assert_eq!(edit(&ns, "/Users/Dev/Home/new", PathEdit::CreateFile).await.err(), Some(Error::AccessDenied));
+    assert_eq!(edit(&ns, "/Users/Dev/Home/new", PathOp::CreateFile).await.err(), Some(Error::AccessDenied));
 
     // it can't sit on, under or at the root of the view
     for bindings in [vec![object("/f"), directory("/f")], vec![object("/f"), directory("/f/g")], vec![directory("/f"), object("/f")]] {

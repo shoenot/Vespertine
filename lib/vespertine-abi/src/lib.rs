@@ -1,11 +1,18 @@
 #![no_std]
 #![no_main]
+
+#![feature(offset_of_enum)]
+pub use vespertine_abi_derive::{Invoke, Wire};
+
+mod wire_field;
+pub use wire_field::*;
+
 pub mod app;
 pub mod op;
 pub mod packet;
 pub mod tag;
 
-pub use common::define_bitflags;
+pub use vespertine_common::bitflags;
 pub use op::*;
 
 mod invocations;
@@ -40,9 +47,6 @@ pub use log::*;
 mod io;
 pub use io::IoCompletion;
 
-mod wire;
-pub use wire::*;
-
 mod system;
 pub use system::*;
 
@@ -52,11 +56,14 @@ pub use volume::*;
 mod execute;
 pub use execute::*;
 
+mod describe;
+pub use describe::*;
+
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HandleID(pub usize);
 
 impl HandleID {
-    pub const NONE: Self = Self(usize::MAX);
-    pub const LOCAL: Self = Self(usize::MAX - 1);
+    pub const NONE: Self = Self(u64::MAX as usize);
+    pub const LOCAL: Self = Self(u64::MAX as usize - 1);
 }

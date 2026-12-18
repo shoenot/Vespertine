@@ -16,7 +16,7 @@ use vsys::{
     sys_close,
     sys_invoke,
     sys_remove_dir,
-    sys_stat,
+    sys_describe,
     sys_unlink,
     sys_view_path,
 };
@@ -182,15 +182,13 @@ impl Dir {
     pub fn create_dir(path: &Path<'_>) -> Result<Self, Error> {
         let context = |error: Error| error.context(format_args!("cannot create directory '{}'", path.as_str()));
 
-        super::edit_path(path, vespertine_abi::PathEdit::CreateDirectory).map(|id| Dir::from_handle(HandleID(id))).map_err(context)
+        super::edit_path(path, vespertine_abi::PathOp::CreateDirectory).map(|id| Dir::from_handle(HandleID(id))).map_err(context)
     }
 
     pub fn remove(path: &Path<'_>) -> Result<(), Error> { super::remove_file(path) }
 
     pub fn stat(&self) -> Result<FileStat, Error> {
-        let mut stat = FileStat::zeroed();
-        sys_stat(self.handle(), &mut stat)?;
-        Ok(stat)
+        Ok(sys_describe::<FileStat>(self.handle())?)
     }
 
     pub fn remove_child(&self, name: &str) -> Result<(), Error> {

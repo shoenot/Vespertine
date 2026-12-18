@@ -1,3 +1,5 @@
+use crate::object::reply;
+use vespertine_abi::View;
 use crate::object::HandleAuthority;
 use crate::object::InvocationResult;
 use crate::storage::fs::backing::CommitAt;
@@ -19,7 +21,6 @@ use core::sync::atomic::AtomicU64;
 use async_trait::async_trait;
 use vespertine_abi::op::{
     DirectoryOp,
-    FileOp,
 };
 use vespertine_abi::packet::{
     KIND_ITEM,
@@ -27,7 +28,7 @@ use vespertine_abi::packet::{
     TYPE_FIRST_RECORD,
 };
 use vespertine_abi::{
-    AccessRights, DirEntryType, FileStat, FilesystemFlags, FilesystemKind, FsStats, HandleID, Invocation, ObjectType, STAT_DEVICE_INITRD,
+    AccessRights, DirEntryType, FileStat, FilesystemFlags, FilesystemKind, FsStats, Invocation, ObjectType, STAT_DEVICE_INITRD,
 };
 use vpacket::packet::record::{
     Field,
@@ -43,7 +44,6 @@ use vpacket::packet::{
 };
 
 use crate::memory::PAGE_SIZE_4K;
-use crate::object::help::RightsWrapper;
 use crate::object::invoke::output::{encode_file_stat, encode_fs_stat};
 use crate::object::invoke::{
     InvocationError,
@@ -112,17 +112,12 @@ pub fn validate_child_name(name: &str) -> Result<(), InvocationError> { Name::ne
 #[async_trait]
 impl KernelObject for Directory {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let calling_rights = authority.rights;
         match invocation {
             Invocation::Directory(DirectoryOp::Link { name, name_len, handle_id }) => {
-                calling_rights.err_if_no(AccessRights::CREATE)?;
-
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let published = {
-                    let handles = proc.handles.read();
-                    let entry = handles.resolve_entry(handle_id, AccessRights::new())?;
-                    let entry = entry.transferred(entry.authority.rights, AccessRights::new())?;
+                    let source = ctx.handle(handle_id)?;
+                    let entry = source.transferred(source.authority.rights, AccessRights::new())?;
                     if entry.object.object_type() == ObjectType::Directory {
                         return Err(InvocationError::UnsupportedOperation);
                     }
@@ -150,19 +145,19 @@ impl KernelObject for Directory {
                 let granted = HandleAuthority::direct(item.rights, item.delegation.min(authority.delegation));
                 Ok(proc.handles.write().insert_with_authority(item.object, granted).0)
             },
-            Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => self.list_contents(offset, sink, request_id).await,
-            Invocation::File(FileOp::Stat { stat_ptr }) => {
+            Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
+                self.list_contents(offset, ctx.handle(sink)?.object.clone(), request_id).await
+            },
+            Invocation::Describe { view: View::Stat, buffer_ptr, len } => {
                 let stat = self.stat_value();
 
-                unsafe { ctx.write_buffer(stat_ptr, &encode_file_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_file_stat(&stat)) }
             },
-            Invocation::File(FileOp::FilesystemStat { stat_ptr }) => {
+            Invocation::Describe { view: View::FsStats, buffer_ptr, len } => {
                 let mut stat = FsStats::zeroed();
                 stat.filesystem_kind = FilesystemKind::Ramfs;
                 stat.flags = FilesystemFlags::READ_ONLY;
-                unsafe { ctx.write_buffer(stat_ptr, &encode_fs_stat(&stat))? };
-                Ok(0)
+                unsafe { reply(ctx, buffer_ptr, len, &encode_fs_stat(&stat)) }
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }
@@ -223,8 +218,8 @@ impl Directory {
         self.epoch.load(core::sync::atomic::Ordering::Relaxed)
     }
 
-    async fn list_contents(&self, offset: usize, sink: HandleID, request_id: u32) -> Result<usize, InvocationError> {
-        start_directory_list(sink, request_id, self.list_entries(offset))
+    async fn list_contents(&self, offset: usize, endpoint: crate::object::KObj, request_id: u32) -> Result<usize, InvocationError> {
+        start_directory_list(endpoint, request_id, self.list_entries(offset))
     }
 
     pub(crate) fn list_entries(&self, offset: usize) -> Vec<(String, DirEntryType)> {
@@ -244,16 +239,16 @@ impl Directory {
     }
 }
 
-pub fn start_directory_list(sink: HandleID, request_id: u32, entries: Vec<(String, DirEntryType)>) -> Result<usize, InvocationError> {
-    stream_directory_list(sink, request_id, entries, None)
+pub fn start_directory_list(endpoint: crate::object::KObj, request_id: u32, entries: Vec<(String, DirEntryType)>) -> Result<usize, InvocationError> {
+    stream_directory_list(endpoint, request_id, entries, None)
 }
 
 pub(crate) async fn start_backing_list(
-    sink: HandleID, request_id: u32, dir: DirRef, held: Rights, offset: usize,
+    endpoint: crate::object::KObj, request_id: u32, dir: DirRef, held: Rights, offset: usize,
 ) -> InvocationResult<usize> {
     let mut reader = DirectoryPages { epoch: dir.clock().epoch().await?, dir, held };
     let page = reader.page(offset).await?;
-    stream_directory_list(sink, request_id, page.entries, page.next.map(|next| (reader, next)))
+    stream_directory_list(endpoint, request_id, page.entries, page.next.map(|next| (reader, next)))
 }
 
 use crate::storage::fs::backing::{
@@ -283,11 +278,8 @@ impl DirectoryPages {
 }
 
 fn stream_directory_list(
-    sink: HandleID, request_id: u32, mut entries: Vec<(String, DirEntryType)>, mut rest: Option<(DirectoryPages, usize)>,
+    endpoint: crate::object::KObj, request_id: u32, mut entries: Vec<(String, DirEntryType)>, mut rest: Option<(DirectoryPages, usize)>,
 ) -> InvocationResult<usize> {
-    let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-    let endpoint = proc.handles.read().resolve(sink, AccessRights::WRITE)?;
-
     let description = encode_description(DIR_ENTRY.id, DIR_ENTRY.name, DIR_ENTRY.version, DIR_ENTRY.fields)
         .map_err(|_| InvocationError::InvalidArgument)?;
 

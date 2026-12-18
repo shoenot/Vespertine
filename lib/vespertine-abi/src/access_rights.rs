@@ -1,15 +1,16 @@
-pub use crate::define_bitflags;
+pub use crate::bitflags;
 
-define_bitflags! {
-    pub struct AccessRights(u8) {
-        READ            = 1 << 0;
-        WRITE           = 1 << 1;
-        EXECUTE         = 1 << 2;
-        CREATE          = 1 << 3;
-        MUTATE          = 1 << 4;
-        TRAVERSE        = 1 << 5;
-        LIST            = 1 << 6;
-        REMOVE          = 1 << 7;
+bitflags! {
+    #[repr(C)]
+    pub struct AccessRights: u8 {
+        const READ            = 1 << 0;
+        const WRITE           = 1 << 1;
+        const EXECUTE         = 1 << 2;
+        const CREATE          = 1 << 3;
+        const MUTATE          = 1 << 4;
+        const TRAVERSE        = 1 << 5;
+        const LIST            = 1 << 6;
+        const REMOVE          = 1 << 7;
     }
 }
 
@@ -43,7 +44,9 @@ impl core::fmt::Display for AccessRights {
 }
 
 impl AccessRights {
-    pub fn directory_operations(self) -> Self { self & (Self::TRAVERSE | Self::LIST | Self::CREATE | Self::REMOVE | Self::MUTATE) }
+    pub fn directory_operations(self) -> Self {
+        self & (Self::TRAVERSE | Self::LIST | Self::CREATE | Self::REMOVE | Self::MUTATE)
+    }
 
     pub const fn from_file_mode_bits(bits: u16) -> Self {
         let mut rights = Self::new();

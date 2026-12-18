@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::fmt::Debug;
+use core::future::poll_fn;
 use core::pin::Pin;
 use core::task::{
     Context,
@@ -10,20 +11,24 @@ use core::task::{
 
 use async_trait::async_trait;
 use vespertine_abi::{
-    AccessRights, Delegation, FsStats, HandleID, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID
+    AccessRights, Delegation, FsStats, HandleID, Invocation, ObjectType, Signal, TIME_NOW, TIME_OMIT, UserID, FileStat, View
 };
 
+use crate::executor::async_sleep::{
+    AsyncSleep,
+    sleep_until_ticks,
+};
 use crate::executor::waiter::AsyncWaiter;
 use crate::memory::vmo::{
     AnonymousVmo,
     FileVmo,
 };
-use crate::object::event::USER_SIGNALS;
 use crate::object::handle::HandleTable;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
 };
+use crate::time::uptime_deadline_ticks;
 
 pub type KObj = Arc<dyn KernelObject>;
 
@@ -70,6 +75,9 @@ pub trait KernelObject: Send + Sync + Debug {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize>;
 
     fn type_name(&self) -> &'static str { "Unknown" }
+
+    /// Rights every invocation on this object needs on top of the op's own. Checked at syscall entry.
+    fn rights_floor(&self) -> AccessRights { AccessRights::new() }
 
     fn as_any(&self) -> &dyn core::any::Any { &() }
 
@@ -220,19 +228,75 @@ pub(crate) fn resolve_waitable(table: &HandleTable, handle: HandleID, signal: Si
     if signal.bits() & !Signal::all().bits() != 0 {
         return Err(InvocationError::InvalidArgument);
     }
-    let mut required = AccessRights(0);
-    if signal.contains(Signal::WRITABLE) {
-        required = required.insert(AccessRights::WRITE);
-    }
-    if signal.contains(Signal::READABLE) || signal.contains(Signal::TERMINATED) ||
-        (signal & USER_SIGNALS).bits() != 0 || signal.bits() == 0 {
-        required = required.insert(AccessRights::READ);
-    }
-    let entry = table.resolve_entry(handle, required)?;
+    let entry = table.resolve_entry(handle, vespertine_abi::wait_rights(&signal))?;
     if signal.contains(Signal::PEER_CLOSED)
         && !entry.authority.rights.contains(AccessRights::READ) 
         && !entry.authority.rights.contains(AccessRights::WRITE) {
         return Err(InvocationError::AccessDenied);
     }
     Ok(Arc::clone(&entry.object))
+}
+
+/// writes a view reply. copies what fits, returns the full size
+pub(crate) unsafe fn reply(ctx: InvokeContext<'_>, buffer_ptr: usize, len: usize, bytes: &[u8]) -> InvocationResult<usize> {
+    let n = len.min(bytes.len());
+    if n != 0 {
+        unsafe { ctx.write_buffer(buffer_ptr, &bytes[..n])? };
+    }
+    Ok(bytes.len())
+}
+
+pub(crate) async fn stat_of<O: KernelObject + ?Sized>(object: &O, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<FileStat> {
+    let mut stat = FileStat::zeroed();
+    let describe = Invocation::Describe { view: View::Stat, buffer_ptr: core::ptr::from_mut(&mut stat) as usize, len: size_of::<FileStat>() };
+    object.invoke(describe, authority, ctx.with_kernel_buffers()).await?;
+    Ok(stat)
+}
+
+pub(crate) fn take_buffer(ctx: InvokeContext<'_>, buffer_ptr: usize, item_len: usize, expected: usize, max: usize) -> InvocationResult<()> {
+    if item_len != expected || max == 0 {
+        return Err(InvocationError::InvalidArgument);
+    }
+    ctx.validate_buffer(buffer_ptr, item_len.checked_mul(max).ok_or(InvocationError::InvalidArgument)?)
+}
+
+pub(crate) async fn take<F, Fut>(
+    object: &dyn KernelObject,
+    ctx: InvokeContext<'_>,
+    deadline_ns: u64,
+    mut try_take: F,
+) -> InvocationResult<usize>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = InvocationResult<usize>>,
+{
+    let mut timeout = match deadline_ns {
+        0 | u64::MAX => None,
+        ns => Some(sleep_until_ticks(uptime_deadline_ticks(ns as usize))),
+    };
+    loop {
+        let taken = try_take().await?;
+        if taken != 0 || deadline_ns == 0 {
+            return Ok(taken);
+        }
+        let ready = ObjectWaitFuture::new(object, Signal::READABLE);
+        let woke = match timeout.as_mut() {
+            None => { ctx.wait(ready).await?; true },
+            Some(t) => ctx.wait(first_of(ready, t)).await?,
+        };
+        if !woke { return Ok(0) };
+    }
+}
+
+async fn first_of(mut ready: ObjectWaitFuture<'_>, timeout: &mut AsyncSleep) -> InvocationResult<bool> {
+    poll_fn(|cx| {
+        if let Poll::Ready(result) = Pin::new(&mut ready).poll(cx) {
+            return Poll::Ready(result.map(|_| true));
+        }
+        if Pin::new(&mut *timeout).poll(cx).is_ready() {
+            return Poll::Ready(Ok(false));
+        }
+        Poll::Pending
+    })
+    .await
 }

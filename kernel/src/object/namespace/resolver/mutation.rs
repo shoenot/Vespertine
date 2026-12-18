@@ -1,5 +1,5 @@
 use vespertine_abi::{
-    PathEdit,
+    PathOp,
     UserID,
 };
 
@@ -55,31 +55,31 @@ impl NamespaceCap {
         Ok(Target { dir, held, slot, parent: cursor.location, name, directory_required: path.0.ends_with('/') })
     }
 
-    pub(super) async fn edit(&self, start: Start<'_>, path: Path<'_>, edit: PathEdit, owner: UserID) -> Result<Option<Opened>> {
+    pub(super) async fn edit(&self, start: Start<'_>, path: Path<'_>, edit: PathOp, owner: UserID) -> Result<Option<Opened>> {
         for _ in 0..4 {
             let (target, at) = read_consistently!(attempt, {
                 let target = self.target(attempt, &start, path).await?;
                 let at = attempt.commit_at(&target.dir)?;
                 Ok((target, at))
             })?;
-            if target.directory_required && matches!(edit, PathEdit::Unlink | PathEdit::CreateFile) {
+            if target.directory_required && matches!(edit, PathOp::Unlink | PathOp::CreateFile) {
                 return Err(Error::NotDirectory);
             }
-            if target.slot.is_some() && !matches!(edit, PathEdit::CreateFile | PathEdit::CreateDirectory) {
+            if target.slot.is_some() && !matches!(edit, PathOp::CreateFile | PathOp::CreateDirectory) {
                 return Err(Error::AccessDenied);
             }
             let result = match edit {
-                PathEdit::CreateFile | PathEdit::CreateDirectory => {
+                PathOp::CreateFile | PathOp::CreateDirectory => {
                     let (kind, below) = match edit {
-                        PathEdit::CreateFile => (CreateKind::File, R::READ | R::WRITE),
+                        PathOp::CreateFile => (CreateKind::File, R::READ | R::WRITE),
                         _ => (CreateKind::Directory, NONE),
                     };
                     target.held.below.err_if_no(below)?;
                     let parent = Authority::new(R::CREATE & target.held.here, below);
                     target.dir.create(target.name, parent, kind, owner, at).await.map(Some)
                 },
-                PathEdit::Unlink | PathEdit::RemoveDirectory => {
-                    let kind = if matches!(edit, PathEdit::Unlink) { RemoveKind::File } else { RemoveKind::Directory };
+                PathOp::Unlink | PathOp::RemoveDirectory => {
+                    let kind = if matches!(edit, PathOp::Unlink) { RemoveKind::File } else { RemoveKind::Directory };
                     target.dir.unlink(target.name, target.held, kind, at).await.map(|_| None)
                 },
             };
