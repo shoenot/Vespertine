@@ -1,0 +1,8 @@
+# written by `nyx trust-unsafe` from /Programs/7zip.app/manifest.toml
+app = "ports.ip7z.7zip"
+
+[arguments]
+rights = ["read", "write", "create", "remove"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove"]

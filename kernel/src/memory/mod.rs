@@ -28,8 +28,7 @@ use hal::interrupts::{
     interrupts_enabled,
 };
 use hal::mmu::pager::{
-    PageTable,
-    Pager,
+    PageTable, Pager, PagerError,
 };
 pub use hal::mmu::{
     DIRECT_MAP_OFFSET,
@@ -37,9 +36,7 @@ pub use hal::mmu::{
     PhysAddr,
 };
 use hal::mmu::{
-    FrameAllocator,
-    get_cr3,
-    load_cr3,
+    FrameAllocator, VirtAddr, get_cr3, load_cr3,
 };
 use heap::*;
 use pmm::*;
@@ -266,29 +263,32 @@ pub fn calculate_order(bytes: usize) -> usize {
     order
 }
 
-pub fn hal_map_mmio(phys: u64, _size: usize) -> Option<usize> {
-    let page = phys & !0xFFF;
+pub fn hal_map_mmio(phys: u64, size: usize) -> Option<usize> {
+    const LARGE: u64 = 0x20_0000;
     let flags = hal::mmu::PageFlags::PRESENT |
         hal::mmu::PageFlags::WRITABLE |
         hal::mmu::PageFlags::NO_EXECUTE |
         hal::mmu::PageFlags::NO_CACHE |
         hal::mmu::PageFlags::WRITE_THROUGH;
-    let mut alloc_wrapper = PCAllocator {};
-
-    let result = PAGER.lock().map_page(
-        hal::mmu::VirtAddr(page as usize + *DIRECT_MAP_OFFSET),
-        hal::mmu::PhysAddr(page as usize),
-        flags,
-        hal::mmu::PageSize::Size4K,
-        &mut alloc_wrapper,
-    );
-
-    if let Err(e) = result {
-        if e != hal::mmu::pager::PagerError::AlreadyMapped {
-            return None;
+    let end = (phys + size.max(1) as u64).next_multiple_of(0x1000);
+    let mut at = phys & !0xFFF;
+    let mut pager = PAGER.lock();
+    let mut alloc = PCAllocator {};
+    while at < end {
+        let virt = VirtAddr(at as usize + *DIRECT_MAP_OFFSET);
+        let phys = PhysAddr(at as usize);
+        if at % LARGE == 0 && end - at >= LARGE {
+            match pager.map_page(virt, phys, flags, PageSize::Size2M, &mut alloc) {
+                Ok(()) => { at += LARGE; continue },
+                Err(PagerError::AlreadyMapped) => {},
+                Err(_) => return None,
+            }
+        }
+        match pager.map_page(virt, phys, flags, PageSize::Size4K, &mut alloc) {
+            Ok(()) | Err(PagerError::AlreadyMapped) => at += 0x1000,
+            Err(_) => return None,
         }
     }
-
     Some(phys as usize + *DIRECT_MAP_OFFSET)
 }
 

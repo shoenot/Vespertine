@@ -44,7 +44,7 @@ use crate::cpu::{
     init_smp,
 };
 use crate::drivers::keyboard::init_keyboard_irq;
-use crate::drivers::pci::enumerate_pci_devices;
+use crate::drivers::pci;
 use crate::drivers::virtio::blk::init_block_device;
 use crate::init::BLOCK_DEVICE;
 use crate::interrupts::deferred::init_interrupt_worker;
@@ -105,7 +105,7 @@ pub extern "C" fn kmain() -> ! {
     #[cfg(feature = "diagnostics")]
     tests::run_bsp_shootdown();
 
-    enumerate_pci_devices();
+    pci::init();
 
     let blk = init_block_device().expect("No usable VirtIO block device");
     let blk_arc = Arc::new(blk);

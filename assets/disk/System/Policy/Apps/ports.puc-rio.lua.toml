@@ -1,0 +1,12 @@
+# written by `nyx trust-unsafe` from /Programs/lua.app/manifest.toml
+app = "ports.puc-rio.lua"
+
+[[accept]]
+capability = "term-control"
+optional = true
+
+[arguments]
+rights = ["read", "write", "create"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create"]

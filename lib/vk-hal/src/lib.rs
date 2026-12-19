@@ -92,6 +92,7 @@ pub mod platform {
         PlatformInit,
         init,
         init_early,
+        ecam_regions,
     };
 }
 

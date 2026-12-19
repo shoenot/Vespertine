@@ -1,23 +1,17 @@
 use alloc::vec::Vec;
 use core::ptr::null_mut;
 
+use crate::drivers::pci::config::{capabilities, read_8, read_32};
+use crate::drivers::pci::enumerate::{Bar, BarKind};
 use crate::drivers::pci::{
-    PCIBar,
-    PCIDevice,
-    get_bar,
-    pci_config_read_32,
-    pci_get_dev,
+    self, PciAddress, PciFunction,
 };
 use crate::memory::{
-    DIRECT_MAP_OFFSET,
     hal_map_mmio,
 };
 
 #[derive(Debug)]
 pub struct VirtioCapability {
-    pub cap_id: u8,
-    pub next_cap: u8,
-    pub len: u8,
     pub cfg_type: u8,
     pub bar_idx: u8,
     pub bar_offset: u32,
@@ -27,9 +21,7 @@ pub struct VirtioCapability {
 
 #[derive(Debug)]
 pub struct VirtioBlockDriver {
-    pub bus: u8,
-    pub slot: u8,
-    pub func: u8,
+    pub function: &'static PciFunction,
     pub common_cfg: *mut VirtioCommonCfg,
     pub notify_base: *mut u8,
     pub notify_off_multiplier: u32,
@@ -58,9 +50,7 @@ pub struct VirtioCommonCfg {
 }
 
 pub fn init_virtio() -> Option<VirtioBlockDriver> {
-    let dev = pci_get_dev(0x1AF4, 0x1042)?;
-    let caps = walk_cap(dev);
-
+    let function = pci::find(0x1AF4, 0x1042)?;
     let mut common_cfg = null_mut();
     let mut notify_base = null_mut();
     let mut notify_off_multiplier = 0;
@@ -68,38 +58,17 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
     let mut device_cfg = null_mut();
 
     let mut mapped_bars = [0; 6];
-    for cap in caps {
-        let bar_idx = cap.bar_idx as usize;
-        if bar_idx >= 6 {
+    for cap in virtio_capabilities(function.addr) {
+        let Some(Bar { kind: BarKind::Mem32 | BarKind::Mem64, base, size, .. }) =
+            function.bars.get(cap.bar_idx as usize).copied().flatten()
+        else {
+            continue;
+        };
+        let len = u64::from(cap.bar_len.max(1));
+        if base == 0 || u64::from(cap.bar_offset) + len > size {
             continue;
         }
-
-        let bar_addr = match get_bar(dev, cap.bar_idx) {
-            PCIBar::Memory { addr, .. } => addr,
-            PCIBar::IOSpace { .. } => continue,
-        };
-
-        let cap_start = bar_addr + cap.bar_offset as u64;
-        let cap_len = core::cmp::max(cap.bar_len as u64, 1);
-        let cap_end = cap_start + cap_len;
-
-        let start_phys = cap_start & !0xFFF;
-        let end_phys = cap_end.div_ceil(4096) * 4096;
-
-        {
-            let mut page_phys = start_phys;
-            while page_phys < end_phys {
-                hal_map_mmio(page_phys, 4096).unwrap();
-                page_phys += 4096;
-            }
-        }
-
-        if mapped_bars[bar_idx] == 0 {
-            mapped_bars[bar_idx] = bar_addr + *DIRECT_MAP_OFFSET as u64;
-        }
-
-        let block_virt = cap_start + *DIRECT_MAP_OFFSET as u64;
-
+        let block_virt = hal_map_mmio(base + u64::from(cap.bar_offset), len as usize)? as u64;
         match cap.cfg_type {
             1 => common_cfg = block_virt as *mut VirtioCommonCfg,
             2 => {
@@ -117,9 +86,7 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
     }
 
     Some(VirtioBlockDriver {
-        bus: dev.bus,
-        slot: dev.slot,
-        func: dev.func,
+        function,
         common_cfg,
         notify_base,
         notify_off_multiplier,
@@ -128,33 +95,15 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
     })
 }
 
-fn read_byte_slice(val: u32, slice_idx: u8) -> u8 {
-    let start_bit = slice_idx * 8;
-    ((val >> start_bit) & 0xFF) as u8
-}
-
-pub fn walk_cap(dev: PCIDevice) -> Vec<VirtioCapability> {
-    let cap_ptr = (pci_config_read_32(dev.bus, dev.slot, dev.func, 0x34) & 0xFF) as u8;
-    let mut current_ptr = cap_ptr;
-    let mut caps = Vec::new();
-    if current_ptr == 0 {
-        return caps;
-    }
-    while current_ptr != 0 {
-        let cap = pci_config_read_32(dev.bus, dev.slot, dev.func, current_ptr);
-        let cap_id = read_byte_slice(cap, 0);
-        let next_cap = read_byte_slice(cap, 1);
-        let len = read_byte_slice(cap, 2);
-        let cfg_type = read_byte_slice(cap, 3);
-        if cap_id == 0x9 {
-            let bar_idx = read_byte_slice(pci_config_read_32(dev.bus, dev.slot, dev.func, current_ptr + 4), 0);
-            let bar_offset = pci_config_read_32(dev.bus, dev.slot, dev.func, current_ptr + 8);
-            let bar_len = pci_config_read_32(dev.bus, dev.slot, dev.func, current_ptr + 12);
-            let notify_off_multiplier = if cfg_type == 2 { pci_config_read_32(dev.bus, dev.slot, dev.func, current_ptr + 16) } else { 0 };
-            let capability = VirtioCapability { cap_id, next_cap, len, cfg_type, bar_idx, bar_offset, bar_len, notify_off_multiplier };
-            caps.push(capability)
+fn virtio_capabilities(addr: PciAddress) -> impl Iterator<Item = VirtioCapability> {
+    capabilities(addr).filter(|&(id, _)| id == 0x09).map(move |(_, at)| {
+        let cfg_type = read_8(addr, at + 3);
+        VirtioCapability {
+            cfg_type,
+            bar_idx: read_8(addr, at + 4),
+            bar_offset: read_32(addr, at + 8),
+            bar_len: read_32(addr, at + 12),
+            notify_off_multiplier: if cfg_type == 2 { read_32(addr, at + 16) } else { 0 },
         }
-        current_ptr = next_cap;
-    }
-    caps
+    })
 }

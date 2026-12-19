@@ -388,8 +388,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
             });
         }
 
-        let VirtioBlockDriver { bus, slot, func, .. } = drv;
-        let msix = MsixTable::locate(bus, slot, func);
+        let msix = MsixTable::locate(drv.function);
         let mut vectors = Vec::new();
         match &msix {
             Some(msix) => {
@@ -402,7 +401,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
                     }
                 }
             },
-            None => klogln!(Warn, "VirtIO", "Block device {bus:02x}:{slot:02x}.{func} has no MSI-X, polling"),
+            None => klogln!(Warn, "VirtIO", "Block device {} has no MSI-X, polling", drv.function.addr),
         }
 
         for (i, state) in queues.iter().enumerate() {
@@ -424,7 +423,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
         klogln!(
             Info,
             "VirtIO",
-            "Block device {bus:02x}:{slot:02x}.{func}, MSI-X queues {}/{}, flush {}",
+            "Block device {}, MSI-X queues {}/{}, flush {}", drv.function.addr, 
             vectors.len(),
             queues.len(),
             if flush_supported { "supported" } else { "unsupported" }

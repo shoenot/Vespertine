@@ -191,6 +191,13 @@ vespertine_status_t vespertine_publish_bytes(uintptr_t sink,
                                              uintptr_t *out_written);
 
 /*
+ fills buffer[0..len] with random bytes, waiting until the kernel
+ generator is ready. len 0 just waits.
+ returns VESPERTINE_OK or a native vespertine error code
+ */
+vespertine_status_t vespertine_get_random(uint8_t *buffer, uintptr_t len);
+
+/*
  sessions are blocking. serialize calls and close on each session
  */
 vespertine_status_t vespertine_service_open(const char *path,
@@ -248,13 +255,6 @@ void vespertine_result_destroy(struct vespertine_result_t *result);
  */
 vespertine_status_t vespertine_system_get_snapshot(struct vespertine_sysinfo *out,
                                                    uintptr_t out_size);
-
-/*
- fills buffer[0..len] with random bytes, waiting until the kernel
- generator is ready. len 0 just waits.
- returns VESPERTINE_OK or a native vespertine error code
- */
-vespertine_status_t vespertine_get_random(uint8_t *buffer, uintptr_t len);
 
 #ifdef __cplusplus
 }  // extern "C"
