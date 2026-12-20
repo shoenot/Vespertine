@@ -53,6 +53,7 @@ impl DmaRegion {
             if offset < segment_end {
                 return (end <= segment_end).then(|| segment.address + (offset - base) as u64);
             }
+            base = segment_end;
         }
         None
     }

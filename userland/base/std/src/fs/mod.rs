@@ -156,3 +156,4 @@ pub fn open_typed_from(
         .map(HandleID)
         .map_err(|e| Error::from(e).context(format_args!("opening '{}' as {expected:?} with {rights:?}", path.as_str())))
 }
+

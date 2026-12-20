@@ -1,11 +1,15 @@
-use core::{marker::PhantomData, sync::atomic::{Ordering, compiler_fence}};
+use core::{marker::PhantomData, ops::{BitAnd, BitOr, BitXor, Not}, sync::atomic::{Ordering, compiler_fence}};
 
 use alloc::format;
 
 use vespertine_abi::DeviceCache;
 use vstd::{Error, StdResult, device::Device, time::{Time, get_monotonic_time}, vmo::MappedVmo};
 
-pub trait RegValue: Copy {}
+pub trait RegValue: Copy 
+    + Not<Output = Self> 
+    + BitOr<Output = Self> 
+    + BitAnd<Output = Self>
+    + BitXor<Output = Self> {}
 
 impl RegValue for u8 {}
 impl RegValue for u16 {}
@@ -24,7 +28,10 @@ impl<T: RegValue> Reg<T> {
 
     /// stride is the number of bytes between indexed elements
     pub const fn at(self, index: usize, stride: usize) -> Self {
-        Self::new(self.offset + index * stride)
+        Self::new(self.offset
+            .checked_add(index.checked_mul(stride).expect("integer overflow"))
+            .expect("integer overflow")
+        )
     }
 }
 
@@ -65,7 +72,7 @@ impl Mmio {
 
     /// re-reads 'reg' until 'done' accepts it, sleeping 'interval_ns' between reads
     pub fn poll<T: RegValue>(&self, reg: Reg<T>, interval_ns: usize, timeout_ns: usize, done: impl Fn(T) -> bool) -> StdResult<T> {
-        let deadline = get_monotonic_time()? + timeout_ns;
+        let deadline = get_monotonic_time()?.saturating_add(timeout_ns);
         loop {
             let value = self.read(reg);
             if done(value) { return Ok(value) };
@@ -74,5 +81,14 @@ impl Mmio {
             }
             Time::sleep(interval_ns);
         }
+    }
+
+    pub fn set_bits<T: RegValue>(&self, reg: Reg<T>, set: T) {
+        self.modify(reg, |old| old | set);
+    }
+
+
+    pub fn clear_bits<T: RegValue>(&self, reg: Reg<T>, clear: T) {
+        self.modify(reg, |old| old & !clear);
     }
 }
