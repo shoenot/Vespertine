@@ -1,44 +1,6 @@
 use core::arch::asm;
 
-use vespertine_abi::{
-    AccessRights,
-    CapabilityID,
-    ChannelGrant,
-    DirectoryOp,
-    DiskUsage,
-    FileOp,
-    FileStat,
-    FsStats,
-    GrantRequest,
-    HandleID,
-    ImageRequest,
-    Invocation,
-    IoCompletion,
-    LocalOp,
-    MemPoolOp,
-    NotificationOp,
-    PortEvent,
-    PortOp,
-    ProcInfo,
-    ProcManOp,
-    ProcOp,
-    ProcSignal,
-    ProcSignalSet,
-    RootMode,
-    Signal,
-    SocketOp,
-    SpawnCredentials,
-    SpawnRequest,
-    SysError,
-    SysInfoSnapshot,
-    TaskGroupInfo,
-    TaskGroupOp,
-    UserID,
-    View,
-    VmoOp,
-    VolumeOp,
-    WaitItem,
-};
+use vespertine_abi::*;
 
 use crate::SyscallResult;
 
@@ -380,7 +342,7 @@ pub fn sys_view_path(dir: HandleID, buffer: &mut [u8]) -> SyscallResult<usize> {
 //----------------------- VMO HELPERS ----------------------//
 //----------------------------------------------------------//
 
-pub fn sys_mmap(mem_pool_handle: HandleID, size: usize, target_vaddr: usize, vm_flags: usize) -> SyscallResult<usize> {
+pub fn sys_mmap(mem_pool_handle: HandleID, size: usize, target_vaddr: usize, vm_flags: VmFlags) -> SyscallResult<usize> {
     let alloc_op = Invocation::MemPool(MemPoolOp::AllocateVmo { size });
     let vmo_idx = sys_invoke(mem_pool_handle, &alloc_op)?;
     let vmo_handle = HandleID(vmo_idx);
@@ -396,6 +358,16 @@ pub fn sys_munmap(self_handle: HandleID, vaddr: usize, len: usize) -> SyscallRes
     let unmap_op = Invocation::Proc(ProcOp::Unmap { vaddr, len });
     sys_invoke(self_handle, &unmap_op)?;
     Ok(())
+}
+
+pub fn sys_allocate_vmo(pool: HandleID, size: usize) -> SyscallResult<HandleID> {
+    let op = MemPoolOp::AllocateVmo { size };
+    sys_invoke(pool, &Invocation::MemPool(op)).map(HandleID)
+}
+
+pub fn sys_allocate_contiguous_vmo(pool: HandleID, size: usize) -> SyscallResult<HandleID> {
+    let op = MemPoolOp::AllocateContiguousVmo { size };
+    sys_invoke(pool, &Invocation::MemPool(op)).map(HandleID)
 }
 
 //----------------------------------------------------------//
@@ -430,6 +402,12 @@ pub fn sys_abort(self_handle: HandleID, code: u32) -> SyscallResult<()> {
     let op = Invocation::Proc(ProcOp::Abort { code });
     sys_invoke(self_handle, &op)?;
     Ok(())
+}
+
+pub fn sys_map_vmo(vmo: HandleID, vaddr: usize, len: usize, vm_flags: VmFlags) -> SyscallResult<*mut u8> {
+    let op = VmoOp::MapIntoProc { vaddr, len, vm_flags };
+    let addr = sys_invoke(vmo, &Invocation::Vmo(op))?;
+    Ok(addr as *mut u8)
 }
 
 pub fn sys_create_task_group() -> SyscallResult<HandleID> {
@@ -589,4 +567,46 @@ pub fn sys_create_port(pool: HandleID, capacity: usize) -> SyscallResult<HandleI
 /// returns the subscription handle, closing it ends the subscription
 pub fn sys_port_subscribe(port: HandleID, source: HandleID, signals: Signal, cookie: u64) -> SyscallResult<HandleID> {
     sys_invoke(port, &Invocation::Port(PortOp::Subscribe { source, cookie, signals })).map(HandleID)
+}
+
+//----------------------------------------------------------//
+//---------------------- DEVICE HELPERS --------------------//
+//----------------------------------------------------------//
+
+pub fn sys_device_set_bus_master(device: HandleID, enabled: bool) -> SyscallResult<()> {
+    sys_invoke(device, &Invocation::Device(DeviceOp::SetBusMaster { enabled })).map(|_| ())
+}
+
+pub fn sys_device_map_resource(device: HandleID, index: u32, cache: DeviceCache) -> SyscallResult<HandleID> {
+    let op = DeviceOp::MapResource { index, cache };
+    sys_invoke(device, &Invocation::Device(op)).map(HandleID)
+}
+
+pub fn sys_device_configure_interrupts(device: HandleID, config: InterruptConfig) -> SyscallResult<usize> {
+    let op = DeviceOp::ConfigureInterrupts { config };
+    sys_invoke(device, &Invocation::Device(op))
+}
+
+pub fn sys_device_create_interrupt(device: HandleID, index: u32, affinity: InterruptAffinity) -> SyscallResult<HandleID> {
+    let op = DeviceOp::CreateInterrupt { index, affinity };
+    sys_invoke(device, &Invocation::Device(op)).map(HandleID)
+}
+
+pub fn sys_device_map_dma(device: HandleID, vmo: HandleID, offset: usize, len: usize, direction: DmaDirection) -> SyscallResult<HandleID> {
+    let op = DeviceOp::MapDma { vmo, offset, len, direction };
+    sys_invoke(device, &Invocation::Device(op)).map(HandleID)
+}
+
+pub fn sys_device_acquire(inventory: HandleID, node: DeviceNodeId) -> SyscallResult<HandleID> {
+    let op = DeviceInventoryOp::Acquire { node };
+    sys_invoke(inventory, &Invocation::DeviceInventory(op)).map(HandleID)
+}
+
+unsafe impl ViewReply for DeviceInfo {
+    const VIEW: View = View::Device;
+    fn empty() -> Self { 
+        DeviceInfo { node: DeviceNodeId(0), config_len: 0, msix_vectors: 0, msi_vectors: 0, reserved: 0, 
+            resources: [DeviceResource { kind: ResourceKind::ABSENT, flags: ResourceFlags::new(), size: 0 }; 6] 
+        }
+    }
 }

@@ -1,10 +1,7 @@
 use core::slice;
 
 use vespertine_abi::{
-    AccessRights,
-    HandleID,
-    Invocation,
-    VmoOp,
+    AccessRights, HandleID, Invocation, VmFlags, VmoOp,
 };
 use vsys::{
     sys_close,
@@ -52,7 +49,7 @@ impl Framebuffer {
             let size_in_bytes =
                 info.pitch.checked_mul(info.height).ok_or_else(|| Error::invalid_argument("framebuffer size overflow".into()))?;
 
-            let map_op = VmoOp::MapIntoProc { vaddr: 0, len: size_in_bytes, vm_flags: 5 };
+            let map_op = VmoOp::MapIntoProc { vaddr: 0, len: size_in_bytes, vm_flags: VmFlags::WRITE };
             let mapped_virt = sys_invoke(handle, &Invocation::Vmo(map_op))?;
 
             Ok(Self { handle, info, pixel_ptr: mapped_virt as *mut u32, size_in_bytes })

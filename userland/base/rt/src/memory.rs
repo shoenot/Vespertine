@@ -2,11 +2,7 @@ use core::ptr::null_mut;
 use core::sync::atomic::AtomicUsize;
 
 use vespertine_abi::{
-    HandleID,
-    Invocation,
-    MemPoolOp,
-    ProcOp,
-    VmoOp,
+    HandleID, Invocation, MemPoolOp, ProcOp, VmFlags, VmoOp,
 };
 use vespertine_common::slab::PageProvider;
 use vsys::{
@@ -49,7 +45,7 @@ impl PageProvider for UserPageProvider {
             match vmo_idx {
                 Ok(idx) => {
                     let vmo_handle = HandleID(idx);
-                    let map_op = Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: size, vm_flags: 5 });
+                    let map_op = Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: size, vm_flags: VmFlags::WRITE });
 
                     let mapped_addr = sys_invoke(vmo_handle, &map_op).expect("Out of memory: Out of virtual memory");
                     let _ = sys_close(vmo_handle);

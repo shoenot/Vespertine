@@ -14,10 +14,12 @@ impl WireField for DeviceNodeId {
     }
 }
 
-#[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Wire)]
-pub enum BusKind {
-    Pci = 0,
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusKind(pub u32);
+
+impl BusKind {
+    pub const PCI: Self = Self(1);
 }
 
 #[repr(transparent)]
@@ -68,12 +70,14 @@ pub struct DeviceNode {
 }
 const _: () = assert!(size_of::<DeviceNode>() == 224);
 
-#[repr(u32)]
+#[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResourceKind {
-    Absent = 0,
-    Memory = 1,
-    Io = 2,
+pub struct ResourceKind(pub u32);
+
+impl ResourceKind {
+    pub const ABSENT: Self = Self(0);
+    pub const MEMORY: Self = Self(1);
+    pub const IO: Self = Self(2);
 }
 
 bitflags! {

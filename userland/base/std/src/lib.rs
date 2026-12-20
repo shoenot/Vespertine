@@ -13,7 +13,9 @@ pub mod exec;
 pub use exec::*;
 pub mod auth;
 pub mod builtin;
+pub mod device;
 pub mod fb;
+pub mod interrupt;
 pub mod launch_adapter;
 pub mod launcher;
 pub mod log;
@@ -33,5 +35,6 @@ pub mod time;
 pub mod typed;
 pub mod volume;
 pub mod vreg;
+pub mod vmo;
 
 pub type StdResult<T, E = Error> = core::result::Result<T, E>;

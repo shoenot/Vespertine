@@ -167,8 +167,10 @@ fn qemu_command(
         .args([
             "-device",
             "virtio-blk-pci,drive=disk0,disable-legacy=on",
+            "-netdev",
+            "user,id=net0",
             "-device",
-            "e1000e",
+            "e1000e,netdev=net0",
             "-cpu",
             "host,migratable=no,+invtsc",
             "-smp",
@@ -188,6 +190,7 @@ fn qemu_command(
 pub(crate) fn run_qemu(
     root: &Path,
     debug: bool,
+    netdump: bool,
     smp: u32,
     mem: &str,
     no_kvm: bool,
@@ -214,6 +217,10 @@ pub(crate) fn run_qemu(
             "-s",
             "-S",
         ]);
+    }
+
+    if netdump {
+        qemu.args(["-object", "filter-dump,id=dump0,netdev=net0,file=target/net.pcap"]);
     }
 
     run_cmd(qemu, "running QEMU")

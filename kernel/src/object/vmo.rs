@@ -56,7 +56,7 @@ impl KernelObject for VmoObject {
                     Ok(handle.0)
                 },
                 VmoOp::MapIntoProc { vaddr, len, vm_flags } => {
-                    let permissions = VmPermissions::from_user_vm_flags(vm_flags)?;
+                    let permissions = vm_flags.into();
                     let device_len = self.vmo.device_mapping_len();
                     if device_len.is_some_and(|limit| len > limit) {
                         return Err(InvocationError::InvalidArgument);

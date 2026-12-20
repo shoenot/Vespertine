@@ -13,6 +13,7 @@ core.vespertine.vtest
 core.vespertine.dusk
 core.vespertine.gloam
 os.vespertine.system
+os.vespertine.drivers
 ports.managarm.mlibc
 ports.llvm.libcxx
 ports.llvm.clang

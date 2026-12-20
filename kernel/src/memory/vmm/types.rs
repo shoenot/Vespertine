@@ -1,5 +1,6 @@
 use alloc::sync::Arc;
 
+use vespertine_abi::VmFlags;
 use vespertine_common::bitflags;
 
 use crate::memory::PageSize;
@@ -13,6 +14,22 @@ bitflags! {
         const USER        = 1 << 2;
         const GLOBAL      = 1 << 3;
         const GUARD       = 1 << 4;
+    }
+}
+
+impl From<VmFlags> for VmPermissions {
+    fn from(flags: VmFlags) -> Self {
+        if flags.contains(VmFlags::GUARD) {
+            return Self::GUARD;
+        }
+        let mut permissions = Self::USER;
+        if flags.contains(VmFlags::WRITE) {
+            permissions = permissions | Self::WRITE;
+        }
+        if flags.contains(VmFlags::EXECUTE) {
+            permissions = permissions | Self::EXECUTE;
+        }
+        permissions
     }
 }
 
@@ -32,33 +49,6 @@ impl VmPermissions {
     }
 
     pub fn allowed_by(self, ceiling: Self) -> bool { self == Self::GUARD || (!self.contains(Self::GUARD) && ceiling.contains(self)) }
-
-    pub fn from_user_vm_flags(flags: usize) -> Result<Self, VmError> {
-        const WRITE: usize = 1 << 0;
-        const EXEC: usize = 1 << 1;
-        const USER: usize = 1 << 2;
-        const NO_ACCESS: usize = 1 << 7;
-
-        if flags & !(WRITE | EXEC | USER | NO_ACCESS) != 0 {
-            return Err(VmError::InvalidArgument);
-        }
-
-        if flags & NO_ACCESS != 0 {
-            if flags & (WRITE | EXEC) != 0 {
-                return Err(VmError::InvalidArgument);
-            }
-            return Ok(Self::GUARD);
-        }
-
-        let mut permissions = Self::USER;
-        if flags & WRITE != 0 {
-            permissions = permissions | Self::WRITE;
-        }
-        if flags & EXEC != 0 {
-            permissions = permissions | Self::EXECUTE;
-        }
-        Ok(permissions)
-    }
 }
 
 #[derive(Debug, Clone)]

@@ -1,4 +1,4 @@
-use vespertine_abi::op::MemPoolOp;
+use vespertine_abi::op::{MemPoolOp, VmFlags};
 use vespertine_abi::{
     AccessRights,
     FileOp,
@@ -131,7 +131,7 @@ async fn test_pool_reservation_lifetime() {
     let map = Invocation::Vmo(VmoOp::MapIntoProc {
         vaddr: 0,
         len: 1,
-        vm_flags: 0b101, // USER | WRITE
+        vm_flags: VmFlags::WRITE, // USER | WRITE
     });
     let addr = kernel_invoke(vmo, map, InvokeContext::kernel()).await.unwrap();
 

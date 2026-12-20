@@ -19,11 +19,7 @@ use core::ptr::{
 use core::sync::atomic::AtomicUsize;
 
 use vespertine_abi::{
-    HandleID,
-    Invocation,
-    MemPoolOp,
-    ProcessInitPackage,
-    VmoOp,
+    HandleID, Invocation, MemPoolOp, ProcessInitPackage, VmFlags, VmoOp,
 };
 use vespertine_common::slab::SlabAllocator;
 use vsys::{
@@ -77,7 +73,7 @@ pub fn init_heap() {
     let op = MemPoolOp::AllocateVmo { size: ARENA_SIZE };
     let vmo_id = sys_invoke(pool, &Invocation::MemPool(op)).expect("Failed to allocate initial heap VMO");
 
-    let op = VmoOp::MapIntoProc { vaddr: 0, len: ARENA_SIZE, vm_flags: 5 };
+    let op = VmoOp::MapIntoProc { vaddr: 0, len: ARENA_SIZE, vm_flags: VmFlags::WRITE };
     let mapped_addr = sys_invoke(HandleID(vmo_id), &Invocation::Vmo(op)).expect("Failed to map initial heap VMO");
 
     let _ = sys_close(HandleID(vmo_id));

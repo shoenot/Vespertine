@@ -321,7 +321,7 @@ impl KernelObject for ProcessControlBlock {
                 Ok(self.handles.write().insert_entry_foreign(entry)?.0)
             },
             Invocation::Proc(ProcOp::Mprotect { vaddr, len, prot }) => {
-                let perms = VmPermissions::from_user_vm_flags(prot)?;
+                let perms = prot.into(); 
                 let mut slot = self.vmm.write();
                 let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
                 vmm.protect_range(vaddr, len, perms)?;

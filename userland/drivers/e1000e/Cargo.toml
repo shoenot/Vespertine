@@ -1,0 +1,18 @@
+[package]
+name = "e1000e"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "e1000e"
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vespertine-common = { workspace = true }
+vrt = { workspace = true }
+vstd = { workspace = true }
+vsys = { workspace = true }
+vdriver = { workspace = true }
+vapp = { workspace = true }

@@ -38,9 +38,11 @@ fn members(dir: &Path) -> Result<Vec<String>, String> {
 pub(crate) fn build(root: &Path) -> Result<(), String> {
     let system = root.join("userland/system");
     let programs = root.join("userland/programs");
+    let drivers = root.join("userland/drivers");
     let services = members(&system)?;
     let apps = members(&programs)?;
-    let all: Vec<_> = services.iter().chain(&apps).cloned().collect();
+    let driver_crates = members(&drivers)?;
+    let all: Vec<_> = services.iter().chain(&apps).chain(&driver_crates).cloned().collect();
     compile(root, &all)?;
     let release = root.join("target").join(TARGET_NAME).join("release");
 
@@ -51,6 +53,14 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
         copy_file(&release.join(name), &bin.join(name))?;
     }
     staged.finish(root, &system)?;
+
+    let staged = packages::RecipeStage::new(root, &drivers.join("package.toml"))?;
+    let bin = staged.artifacts.join("bin");
+    create_dir(&bin)?;
+    for name in &driver_crates {
+        copy_file(&release.join(name), &bin.join(name))?;
+    }
+    staged.finish(root, &drivers)?;
 
     for name in apps {
         let source = programs.join(&name);

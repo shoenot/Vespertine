@@ -1,0 +1,9 @@
+[package]
+id = "os.vespertine.drivers"
+name = "drivers"
+version = "@git"
+description = "Vespertine device drivers"
+
+[[tree]]
+from = "bin"
+to = "/System/Drivers"

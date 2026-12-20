@@ -15,6 +15,7 @@ pub const CAP_READY: CapabilityID = CapabilityID(0x200b);
 pub const CAP_NULL: CapabilityID = CapabilityID(0x200d);
 pub const CAP_RANDOM: CapabilityID = CapabilityID(0x200e);
 pub const CAP_BOOT_VOLUME_INVENTORY: CapabilityID = CapabilityID(0x200f);
+pub const CAP_BOOT_DEVICE_INVENTORY: CapabilityID = CapabilityID(0x2010);
 
 pub const CAP_LAUNCHER_CONNECT: CapabilityID = CapabilityID(0x2100);
 pub const CAP_VREG_CONNECT: CapabilityID = CapabilityID(0x2101);
@@ -24,6 +25,8 @@ pub const CAP_APP_TERM_REQUEST: CapabilityID = CapabilityID(0x3000);
 pub const CAP_APP_TERM_REPLY: CapabilityID = CapabilityID(0x3001);
 pub const CAP_TERM_CONNECT: CapabilityID = CapabilityID(0x3002);
 
+pub const CAP_DRIVER_DEVICE: CapabilityID = CapabilityID(0x4000);
+
 pub const CAP_BOOT_SYSINFO_BROKER: CapabilityID = CapabilityID(0x8003);
 pub const CAP_BOOT_MEMORY_MANAGER: CapabilityID = CapabilityID(0x8004);
 pub const CAP_BOOT_FRAMEBUFFER: CapabilityID = CapabilityID(0x8005);
@@ -32,6 +35,7 @@ pub const CAP_BOOT_DEVICES_TREE: CapabilityID = CapabilityID(0x8007);
 
 pub const CAP_SERVICE_PUBLISH: CapabilityID = CapabilityID(0x9000);
 pub const CAP_DEVICE_PUBLISH: CapabilityID = CapabilityID(0x9001);
+
 
 /// Generic launch attachments. Higher tags include private image-replacement state.
 pub fn is_attachment(tag: CapabilityID) -> bool { (0x1_0000..0x1_3000).contains(&tag.0) }

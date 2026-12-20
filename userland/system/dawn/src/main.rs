@@ -11,6 +11,7 @@ mod issue;
 mod launch;
 mod plan;
 mod session;
+mod drivers;
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -42,12 +43,12 @@ struct StartupProgram {
 #[vapp::main]
 fn main() -> Result<(), Error> {
     let caps = BootCaps::take()?;
-    let inventory = vstd::volume::VolumeInventory::borrow_handle(caps.inventory);
-    let volumes = boot::BootVolumes::discover(inventory)?;
+    let vol_inventory = vstd::volume::VolumeInventory::borrow_handle(caps.vol_inventory);
+    let volumes = boot::BootVolumes::discover(vol_inventory)?;
 
     let root = volumes.root();
     let view = boot::management_view(&caps, root.handle.id())?;
-    let sysinfo = crate::handle::Owned::new(inventory.create_system_info(root.info.attachment)?);
+    let sysinfo = crate::handle::Owned::new(vol_inventory.create_system_info(root.info.attachment)?);
     boot::publish_kernel_objects(&caps, sysinfo.id())?;
 
     let mut running = Vec::with_capacity(PROVIDERS.len() + 1);
@@ -57,6 +58,7 @@ fn main() -> Result<(), Error> {
     }
 
     let log = Arc::new(boot::connect_log(&view)?);
+    running.extend(drivers::start_drivers(&caps, &view, &log)?);
     let account = issue::default_account(&view).map_err(|error| error.context("issuing the desktop account"))?;
     let launcher = Arc::new(Launcher { caps, view, account, volumes, log: log.clone(), adapters: Default::default() });
 

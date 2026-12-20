@@ -1,11 +1,5 @@
 use crate::{
-    AccessRights,
-    CapabilityID,
-    HandleID,
-    ProcSignalSet,
-    Signal,
-    SysError,
-    UserID,
+    AccessRights, CapabilityID, HandleID, ProcSignalSet, Signal, SysError, UserID, VmFlags,
 };
 
 const BAD: SysError = SysError::InvalidArgument;
@@ -64,6 +58,17 @@ impl WireField for Signal {
             return Err(BAD);
         }
         Ok(Signal(bits))
+    }
+}
+
+impl WireField for VmFlags {
+    fn decode(b: &[u8], at: usize) -> Result<Self, SysError> {
+        let flags = VmFlags(usize::decode(b, at)?);
+        let access = VmFlags::WRITE | VmFlags::EXECUTE;
+        if flags.bits() & !VmFlags::all().bits() != 0 || (flags.contains(VmFlags::GUARD) && !(flags & access).is_empty()) {
+            return Err(BAD);
+        }
+        Ok(flags)
     }
 }
 

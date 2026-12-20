@@ -168,6 +168,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "e1000e"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-app",
+ "vespertine-common",
+ "vespertine-driver",
+ "vespertine-rt",
+ "vespertine-std",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -621,6 +634,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vespertine-driver"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-common",
+ "vespertine-rt",
+ "vespertine-std",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "vespertine-hw"
 version = "0.1.0"
 dependencies = [
@@ -666,6 +690,7 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
+ "vespertine-hw",
  "vespertine-packet",
  "vespertine-rt",
  "vespertine-sys",

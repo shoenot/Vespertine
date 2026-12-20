@@ -35,7 +35,7 @@ use crate::executor::{
     Executor,
     executor_thread,
 };
-use crate::object::HandleEntry;
+use crate::object::{HandleEntry, device};
 use crate::object::fs::directory::Directory;
 use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
@@ -102,7 +102,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         let procman = Arc::new(ProcessManager {});
         let pm_handle = kernel_register_obj(procman.clone(), R::READ | R::CREATE | R::EXECUTE);
         let mut capabilities = init_vfs(procman).await;
-        capabilities.push(boot_grant(CAP_SERIAL_WRITE, HandleEntry::direct(create_serial_sink(), R::WRITE)));
+        capabilities.push(boot_grant(CAP_SERIAL_WRITE, HandleEntry::direct(create_serial_sink(), R::WRITE), Delegation::Inheritable));
         #[cfg(feature = "diagnostics")]
         tests::run_post_vfs_tests().await;
 
@@ -187,7 +187,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     // discover system partition
     let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
     let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
-    let inventory = VolumeInventory::new(gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
+    let vol_inventory = VolumeInventory::new(gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
         let info = VolumeInfo {
             attachment: index as u64 + 1,
             unique_guid: partition.unique_guid,
@@ -204,6 +204,8 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;
 
+    let dev_inventory = device::inventory();
+
     let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
         .await
         .expect("boot services tree");
@@ -211,22 +213,23 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
         BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE)).await.expect("boot devices tree");
 
     alloc::vec![
-        boot_grant(CAP_BOOT_VOLUME_INVENTORY, HandleEntry::direct(inventory, R::READ | R::CREATE)),
-        boot_grant(CAP_BOOT_MEMORY_MANAGER, HandleEntry::direct(Arc::new(MemoryManager {}), R::all())),
-        boot_grant(CAP_BOOT_FRAMEBUFFER, HandleEntry::direct(Arc::new(init_framebuffer()), R::all())),
-        boot_grant(CAP_BOOT_SERVICES_TREE, services_tree.into_entry()),
-        boot_grant(CAP_BOOT_DEVICES_TREE, devices_tree.into_entry()),
-        boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE)),
-        boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE)),
-        boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE | R::MUTATE)),
-        boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE)),
-        boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE)),
+        boot_grant(CAP_BOOT_VOLUME_INVENTORY, HandleEntry::direct(vol_inventory, R::READ | R::CREATE), Delegation::Inheritable),
+        boot_grant(CAP_BOOT_DEVICE_INVENTORY, HandleEntry::direct(dev_inventory, R::READ | R::CREATE), Delegation::Explicit),
+        boot_grant(CAP_BOOT_MEMORY_MANAGER, HandleEntry::direct(Arc::new(MemoryManager {}), R::all()), Delegation::Inheritable),
+        boot_grant(CAP_BOOT_FRAMEBUFFER, HandleEntry::direct(Arc::new(init_framebuffer()), R::all()), Delegation::Inheritable),
+        boot_grant(CAP_BOOT_SERVICES_TREE, services_tree.into_entry(), Delegation::Inheritable),
+        boot_grant(CAP_BOOT_DEVICES_TREE, devices_tree.into_entry(), Delegation::Inheritable),
+        boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE), Delegation::Inheritable),
+        boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE), Delegation::Inheritable),
+        boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE | R::MUTATE), Delegation::Inheritable),
+        boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE), Delegation::Inheritable),
+        boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE), Delegation::Inheritable),
     ]
 }
 
-pub fn boot_grant(capability: CapabilityID, entry: HandleEntry) -> GrantRequest {
+pub fn boot_grant(capability: CapabilityID, entry: HandleEntry, delegation: Delegation) -> GrantRequest {
     let rights = entry.authority.rights;
     let descendant_rights = entry.authority.descendant_rights;
     let id = current_process().expect("boot process").handles.write().insert_entry(entry);
-    GrantRequest::new(CapabilityGrant { id, rights, descendant_rights, capability }, GrantMode::Explicit, Delegation::Inheritable)
+    GrantRequest::new(CapabilityGrant { id, rights, descendant_rights, capability }, GrantMode::Explicit, delegation)
 }

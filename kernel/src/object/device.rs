@@ -118,11 +118,11 @@ pub fn bytes_of<T: Copy>(value: &T) -> &[u8] {
 const NO_PROPERTY: DeviceProperty = DeviceProperty { key: PropertyKey(0), reserved: 0, value: 0 };
 
 fn info(state: &DeviceState) -> DeviceInfo {
-    let absent = DeviceResource { kind: ResourceKind::Absent, flags: ResourceFlags::new(), size: 0 };
+    let absent = DeviceResource { kind: ResourceKind::ABSENT, flags: ResourceFlags::new(), size: 0 };
     let mut resources = [absent; 6];
     for (slot, bar) in resources.iter_mut().zip(&state.node.function.bars) {
         let Some(bar) = bar else { continue };
-        let kind = if bar.kind == BarKind::Io { ResourceKind::Io } else { ResourceKind::Memory };
+        let kind = if bar.kind == BarKind::Io { ResourceKind::IO } else { ResourceKind::MEMORY };
         let flags = if bar.prefetchable { ResourceFlags::PREFETCHABLE } else { ResourceFlags::new() };
         *slot = DeviceResource { kind, flags, size: bar.size };
     }
@@ -224,7 +224,7 @@ fn record(node: &Node) -> DeviceNode {
         flags = flags | DeviceNodeFlags::KERNEL_OWNED;
     }
 
-    DeviceNode { id: node.id, parent, bus: BusKind::Pci, flags, property_count: list.len() as u32, reserved: 0, properties }
+    DeviceNode { id: node.id, parent, bus: BusKind::PCI, flags, property_count: list.len() as u32, reserved: 0, properties }
 }
 
 #[async_trait]
@@ -314,7 +314,7 @@ impl KernelObject for Device {
                 let owner: Arc<dyn Any + Send + Sync> = state.clone();
                 let vmo = DeviceVmo::for_bar(PhysAddr(window.base as usize), window.size as usize, flags, window.holes, owner)
                     .ok_or(InvocationError::InvalidArgument)?;
-                let rights = authority.rights & (AccessRights::READ | AccessRights::WRITE);
+                let rights = (authority.rights & (AccessRights::READ | AccessRights::WRITE)) | AccessRights::MUTATE;
                 let authority = HandleAuthority::direct(rights, Delegation::Local);
                 Ok(process()?.handles.write().insert_with_authority(Arc::new(VmoObject::new(vmo)), authority).0)
             },

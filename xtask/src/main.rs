@@ -75,6 +75,9 @@ enum Commands {
         #[arg(long)]
         debug: bool,
 
+        #[arg(long)]
+        netdump: bool,
+
         /// num cores for qemu
         #[arg(long, default_value_t = 2)]
         smp: u32,
@@ -128,10 +131,11 @@ fn run() -> Result<(), String> {
         },
         Commands::Run {
             debug,
+            netdump,
             smp,
             mem,
             no_kvm,
-        } => run_qemu(&root, debug, smp, &mem, no_kvm),
+        } => run_qemu(&root, debug, netdump, smp, &mem, no_kvm),
         Commands::Clean => clean(&root),
     }
 }

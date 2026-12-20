@@ -111,7 +111,8 @@ impl BootVolumes {
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
 #[derive(Clone, Copy)]
 pub struct BootCaps {
-    pub inventory: HandleID,
+    pub vol_inventory: HandleID,
+    pub dev_inventory: HandleID,
     pub memory: HandleID,
     pub procman: HandleID,
     pub services_tree: HandleID,
@@ -131,7 +132,8 @@ fn required(tag: CapabilityID) -> Result<HandleID, Error> {
 impl BootCaps {
     pub fn take() -> Result<Self, Error> {
         Ok(Self {
-            inventory: required(CAP_BOOT_VOLUME_INVENTORY)?,
+            vol_inventory: required(CAP_BOOT_VOLUME_INVENTORY)?,
+            dev_inventory: required(CAP_BOOT_DEVICE_INVENTORY)?,
             memory: required(CAP_BOOT_MEMORY_MANAGER)?,
             procman: required(CAP_PROCMAN)?,
             services_tree: required(CAP_BOOT_SERVICES_TREE)?,

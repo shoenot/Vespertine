@@ -153,7 +153,17 @@ pub enum VmoOp {
     #[rights(CREATE, READ)]
     Clone { offset: usize, len: usize },
     #[rights(MUTATE, READ)]
-    MapIntoProc { vaddr: usize, len: usize, vm_flags: usize },
+    MapIntoProc { vaddr: usize, len: usize, vm_flags: VmFlags },
+}
+
+bitflags! {
+    #[repr(C)]
+    pub struct VmFlags: usize {
+        const WRITE = 1 << 0;
+        const EXECUTE = 1 << 1;
+        /// any access faults. cannot be combined with WRITE or EXECUTE
+        const GUARD = 1 << 7;
+    }
 }
 
 #[repr(C)]
@@ -171,7 +181,7 @@ pub enum ProcOp {
     #[rights(MUTATE)]
     Unmap { vaddr: usize, len: usize },
     #[rights(MUTATE)]
-    Mprotect { vaddr: usize, len: usize, prot: usize },
+    Mprotect { vaddr: usize, len: usize, prot: VmFlags },
     #[rights(WRITE)]
     SendSignal { code: u32 },
     #[rights(WRITE)]

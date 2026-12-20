@@ -44,3 +44,9 @@ impl Port {
         Ok(sys_take(self.handle, events, deadline_ns)?)
     }
 }
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        let _ = sys_close(self.handle);
+    }
+}
