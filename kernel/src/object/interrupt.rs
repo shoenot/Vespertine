@@ -17,20 +17,24 @@ use vespertine_abi::{
     Signal,
 };
 
-use crate::drivers::pci::msi::MsixTable;
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,
     wake_all,
 };
 use crate::interrupts::alloc::{
-    Affinity,
     VectorBlock,
     allocate,
     free,
 };
 use crate::interrupts::deferred::defer;
-use crate::interrupts::trap::register;
+use crate::interrupts::trap::{
+    register,
+    unregister,
+};
+use crate::object::device::{
+    DeviceState,
+};
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -43,13 +47,36 @@ use crate::object::{
     take,
     take_buffer,
 };
+use crate::drivers::pci::function::InterruptTarget;
 use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
+enum Vector {
+    Owned(VectorBlock),
+    Shared { core: u32, vector: u8 },
+}
+
+impl Vector {
+    fn location(&self) -> (u32, u8) {
+        match self {
+            Self::Owned(block) => (block.core, block.base),
+            Self::Shared { core, vector } => (*core, *vector),
+        }
+    }
+
+    fn release(self) {
+        match self {
+            Self::Owned(block) => free(block),
+            Self::Shared { core, vector } => unregister(core, vector),
+        }
+    }
+}
+
+#[derive(Debug)]
 enum Source {
-    Msix {
-        table: Arc<MsixTable>,
-        entry: usize,
+    Device {
+        device: Arc<DeviceState>,
+        index: usize,
     },
     #[cfg(feature = "diagnostics")]
     Synthetic,
@@ -58,7 +85,15 @@ enum Source {
 impl Source {
     fn mask(&self) {
         match self {
-            Self::Msix { table, entry } => table.mask(*entry),
+            Self::Device { device, index } => device.pci().mask_interrupt(*index),
+            #[cfg(feature = "diagnostics")]
+            Self::Synthetic => {},
+        }
+    }
+
+    fn release(&self) {
+        match self {
+            Self::Device { device, index } => device.pci().release_interrupt(*index),
             #[cfg(feature = "diagnostics")]
             Self::Synthetic => {},
         }
@@ -100,7 +135,7 @@ extern "C" fn interrupt_entry(arg: usize) {
 #[derive(Debug)]
 pub(crate) struct Interrupt {
     inner: Arc<InterruptInner>,
-    vector: Option<VectorBlock>,
+    vector: Option<Vector>,
 }
 
 impl Interrupt {
@@ -114,20 +149,24 @@ impl Interrupt {
         })
     }
 
-    pub fn for_msix(table: &Arc<MsixTable>, entry: usize, affinity: Affinity) -> InvocationResult<Self> {
-        if entry >= table.len() {
-            return Err(InvocationError::InvalidArgument);
-        }
-        let block = allocate(1, 1, affinity).map_err(|()| InvocationError::PoolExhausted)?;
-        let inner = Self::inner(Source::Msix { table: Arc::clone(table), entry });
-
-        register(block.core, block.base, interrupt_entry, Arc::into_raw(Arc::clone(&inner)) as usize);
-        if table.program(entry, &block).is_err() {
-            free(block);
-            unsafe { Arc::decrement_strong_count(Arc::as_ptr(&inner)) };
-            return Err(InvocationError::InvalidArgument);
-        }
-        Ok(Self { inner, vector: Some(block) })
+    pub fn for_device(device: &Arc<DeviceState>, index: usize, target: InterruptTarget) -> InvocationResult<Self> {
+        let vector = match target {
+            InterruptTarget::Allocate(affinity) => match allocate(1, 1, affinity) {
+                Ok(block) => Vector::Owned(block),
+                Err(()) => {
+                    device.pci().release_interrupt(index);
+                    return Err(InvocationError::PoolExhausted);
+                },
+            },
+            InterruptTarget::Fixed { core, vector } => Vector::Shared { core, vector },
+        };
+        let (core, number) = vector.location();
+        let inner = Self::inner(Source::Device { device: Arc::clone(device), index });
+        register(core, number, interrupt_entry, Arc::into_raw(Arc::clone(&inner)) as usize);
+        // from here on, dropping it unregisters, gives back the vector and releases the claim
+        let interrupt = Self { inner, vector: Some(vector) };
+        device.pci().route_interrupt(index, core, number)?;
+        Ok(interrupt)
     }
 
     pub fn acknowledge(&self) -> u64 { self.inner.pending.swap(0, Ordering::AcqRel) }
@@ -154,10 +193,11 @@ impl Interrupt {
 impl Drop for Interrupt {
     fn drop(&mut self) {
         self.inner.source.mask();
-        if let Some(block) = self.vector.take() {
-            free(block);
+        if let Some(vector) = self.vector.take() {
+            vector.release();
             unsafe { Arc::decrement_strong_count(Arc::as_ptr(&self.inner)) }; // the registration's refcount
         }
+        self.inner.source.release();
         let wakers = self.inner.waiters.lock().take_wakers();
         wake_all(wakers);
     }

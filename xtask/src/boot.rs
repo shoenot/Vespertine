@@ -167,6 +167,8 @@ fn qemu_command(
         .args([
             "-device",
             "virtio-blk-pci,drive=disk0,disable-legacy=on",
+            "-device",
+            "e1000e",
             "-cpu",
             "host,migratable=no,+invtsc",
             "-smp",

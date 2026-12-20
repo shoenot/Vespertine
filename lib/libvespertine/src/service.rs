@@ -24,7 +24,7 @@ use vespertine_abi::{
     ProcessInitPackage,
     SysError,
 };
-use vespertine_io::{
+use vpacket::io::{
     IoError,
     Read,
     Write,

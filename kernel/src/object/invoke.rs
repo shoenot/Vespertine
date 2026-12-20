@@ -157,6 +157,7 @@ pub enum InvocationError {
     StalePrecondition,
     TextBusy,
     NotExecutable,
+    ResourceBusy,
 }
 
 impl fmt::Display for InvocationError {
@@ -189,6 +190,7 @@ impl fmt::Display for InvocationError {
             Self::StalePrecondition => write!(f, "INVOCATION ERROR: Filesystem mutation precondition changed."),
             Self::TextBusy => write!(f, "INVOCATION ERROR: File is being executed."),
             Self::NotExecutable => write!(f, "INVOCATION ERROR: File cannot be executed."),
+            Self::ResourceBusy => write!(f, "INVOCATION ERROR: Resource is busy."),
         }
     }
 }

@@ -19,8 +19,8 @@ use crate::payload::{
 };
 use crate::{
     Error,
-    Write,
 };
+use crate::io::{IoError, Write};
 
 // both request and reply have an 8 byte prefix
 const PREFIX_LEN: usize = 8;
@@ -99,14 +99,14 @@ pub fn decode_reply<'a>(packet: PacketRef<'a>) -> Result<Reply<'a>, Error> {
 
 pub fn write_request<W: Write + ?Sized>(sink: &W, request: Request<'_>) -> Result<(), W::Error>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     write_packet(sink, PacketRef::new(KIND_REQUEST, &encode_request(request)?))
 }
 
 pub fn write_reply<W: Write + ?Sized>(sink: &W, reply: Reply<'_>) -> Result<(), W::Error>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     write_packet(sink, PacketRef::new(KIND_REPLY, &encode_reply(reply)?))
 }

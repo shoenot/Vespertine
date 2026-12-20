@@ -30,6 +30,9 @@ pub type KernelCorePtr = *mut ();
 pub type CpuLocalPtr = *mut ();
 
 const KERNEL_GS_BASE: u32 = 0xC0000101;
+const IA32_PAT: u32 = 0x277;
+/// PA0 WB, PA1 WT, PA2 UC-, PA3 UC, PA4 WP, PA5 WC, PA6 UC-, PA7 UC
+const PAT_LAYOUT: u64 = 0x0007_0105_0007_0406;
 
 #[repr(C)]
 pub(crate) struct CpuLocalData {
@@ -113,6 +116,7 @@ pub fn activate_core(cpu_local: CpuLocalPtr) {
         write_to_msr(data_addr as u64, KERNEL_GS_BASE);
 
         init_syscall_msrs();
+        write_to_msr(PAT_LAYOUT, IA32_PAT);
     }
 }
 

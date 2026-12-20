@@ -40,6 +40,16 @@ impl AnonymousVmo {
         Ok(Self::with_reservation(size, Some(reservation)))
     }
 
+    pub fn new_contiguous(size: usize, pool: &Arc<PoolState>) -> Result<Arc<Self>, InvocationError> {
+        if size == 0 {
+            return Err(InvocationError::InvalidArgument);
+        }
+        let reservation = pool.reserve(size)?;
+        let frames = Frame4K::allocate_contiguous(size.div_ceil(PAGE_SIZE_4K)).ok_or(InvocationError::OutOfMemory)?;
+        let pages = frames.into_iter().enumerate().map(|(index, frame)| (index, Arc::new(frame))).collect();
+        Ok(Arc::new(Self { size, pages: IrqTicketLock::new(pages), _reservation: Some(reservation), touch_pool: None }))
+    }
+
     fn with_reservation(size: usize, reservation: Option<PoolReservation>) -> Arc<Self> {
         Arc::new(Self { size, pages: IrqTicketLock::new(BTreeMap::new()), _reservation: reservation, touch_pool: None })
     }

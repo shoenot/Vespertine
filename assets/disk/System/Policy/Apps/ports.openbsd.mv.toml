@@ -1,0 +1,8 @@
+# written by `nyx trust-unsafe` from /Programs/mv.app/manifest.toml
+app = "ports.openbsd.mv"
+
+[arguments]
+rights = ["traverse", "list", "read"]
+
+[cwd]
+rights = ["create", "traverse", "list", "read", "write", "remove"]

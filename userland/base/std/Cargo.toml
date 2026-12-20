@@ -10,7 +10,6 @@ bench = false
 [dependencies]
 vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
-vespertine-io = { workspace = true }
 vrt = { workspace = true }
 vsys = { workspace = true }
 vpacket = { workspace = true }

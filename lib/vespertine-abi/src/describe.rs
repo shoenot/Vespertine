@@ -9,4 +9,5 @@ pub enum View {
     TaskGroup = 3, // TaskGroupInfo
     DiskUsage = 4, // Volume disk usage
     System = 5,    // SysInfoSnapshot
+    Device = 6,    // DeviceInfo
 }

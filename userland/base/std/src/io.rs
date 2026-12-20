@@ -1,5 +1,5 @@
 use vespertine_abi::HandleID;
-pub use vespertine_io::{
+pub use vpacket::io::{
     Read,
     Write,
 };

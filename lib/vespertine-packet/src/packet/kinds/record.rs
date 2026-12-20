@@ -47,8 +47,8 @@ use crate::payload::{
 };
 use crate::{
     Error,
-    Write,
 };
+use crate::io::{IoError, Write};
 
 const MAX_NAME: usize = 128;
 const MAX_FIELDS: usize = 64;
@@ -203,7 +203,7 @@ pub fn encode_description(id: u32, name: &str, version: u32, fields: &[(&str, Fi
 
 pub fn write_description<W: Write>(sink: &W, id: u32, name: &str, version: u32, fields: &[(&str, FieldType)]) -> Result<(), W::Error>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     let payload = encode_description(id, name, version, fields)?;
     write_packet(sink, PacketRef::new(KIND_TYPE_DESCRIPTION, &payload))

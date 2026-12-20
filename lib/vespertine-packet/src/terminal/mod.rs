@@ -6,7 +6,7 @@ use vespertine_abi::packet::{
     KIND_REQUEST,
     START_PREFIX_LEN,
 };
-use vespertine_io::{
+use crate::io::{
     IoError,
     Read,
 };

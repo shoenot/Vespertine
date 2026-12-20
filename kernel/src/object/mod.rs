@@ -1,3 +1,5 @@
+pub mod device;
+pub mod dma;
 pub mod event;
 pub mod framebuffer;
 pub mod fs;

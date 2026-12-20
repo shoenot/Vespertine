@@ -4,7 +4,7 @@ use vespertine_abi::packet::{
     MAX_FRAME_BODY,
     MAX_SERVICE_PAYLOAD,
 };
-use vespertine_io::{
+use crate::io::{
     IoError,
     Read,
 };

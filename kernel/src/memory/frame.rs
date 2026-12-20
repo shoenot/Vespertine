@@ -3,6 +3,7 @@ use core::sync::atomic::{
     Ordering,
 };
 
+use alloc::vec::Vec;
 use hal::mmu::{
     DIRECT_MAP_OFFSET,
     PageSize,
@@ -55,6 +56,21 @@ impl Frame4K {
             core::ptr::write_bytes(frame.virt() as *mut u8, 0, PageSize::Size4K.bytes());
         }
         Some(frame)
+    }
+
+    pub fn allocate_contiguous(pages: usize) -> Option<Vec<Self>> {
+        let order = pages.next_power_of_two().trailing_zeros() as usize;
+        let base = ALLOCATOR.alloc_split(order).or_else(|| {
+            reclaim(true);
+            ALLOCATOR.alloc_split(order)
+        })?;
+        let page = PageSize::Size4K.bytes();
+        let mut frames: Vec<Self> = (0..1usize << order).map(|i| Self { phys: base + i * page }).collect();
+        frames.truncate(pages);
+        for frame in &frames {
+            unsafe { core::ptr::write_bytes(frame.virt() as *mut u8, 0, page) };
+        }
+        Some(frames)
     }
 
     pub fn phys(&self) -> usize { self.phys }

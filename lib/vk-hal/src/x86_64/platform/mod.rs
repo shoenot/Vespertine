@@ -30,9 +30,18 @@ pub struct InterruptOverride {
     pub flags: u16,
 }
 
+#[derive(Clone, Copy)]
+pub struct EcamRegion {
+    pub base: u64,
+    pub segment: u16,
+    pub start_bus: u8,
+    pub end_bus: u8
+}
+
 pub struct PlatformInfo {
     pub hpet_base: Option<usize>,
     pub century_register: u8,
+    pub ecam: Vec<EcamRegion>,
     pub ioapics: Vec<IoApicInfo>,
     pub interrupt_overrides: Vec<InterruptOverride>,
 }
@@ -57,6 +66,8 @@ pub(crate) fn map_mmio(phys: u64, size: usize) -> Option<usize> { (platform_hook
 pub(crate) fn hpet_base() -> Option<usize> { platform_info().hpet_base }
 
 pub(crate) fn century_register() -> u8 { platform_info().century_register }
+
+pub fn ecam_regions() -> &'static [EcamRegion] { &platform_info().ecam }
 
 pub(crate) fn ioapics() -> &'static [IoApicInfo] { &platform_info().ioapics }
 

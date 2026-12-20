@@ -4,7 +4,7 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     TYPE_U64,
 };
-use vespertine_io::Write;
+use crate::io::{IoError, Write};
 
 use crate::Error;
 use crate::packet::{
@@ -33,7 +33,7 @@ pub fn decode_u64_value(bytes: &[u8]) -> Result<u64, Error> {
 
 pub fn write_u64_value<W: Write + ?Sized>(sink: &W, value: u64) -> Result<(), W::Error>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     write_packet(sink, PacketRef::new(KIND_VALUE, &encode_u64_value(value)))
 }

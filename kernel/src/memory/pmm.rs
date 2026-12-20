@@ -158,6 +158,15 @@ impl Allocator {
         Some(block_addr)
     }
 
+    pub fn alloc_split(&mut self, order: usize) -> Option<usize> {
+        let block = self.alloc_order(order)?;
+        let first = block / PAGE_SIZE_4K;
+        for pfn in first..first + (1 << order) {
+            self.pfndb[pfn].flags.store(PF_KERNEL, Ordering::Relaxed);
+        }
+        Some(block)
+    }
+
     fn split_block(&mut self, addr: usize, mut order: usize, target_order: usize) {
         while order > target_order {
             order -= 1;

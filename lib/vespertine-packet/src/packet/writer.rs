@@ -9,7 +9,10 @@ use vespertine_abi::packet::{
     PacketLayout,
     StartPrefix,
 };
-use vespertine_io::IoError;
+use crate::io::{
+    IoError,
+    Write,
+};
 
 use super::record::{
     Field,
@@ -30,7 +33,6 @@ use crate::packet::PacketRef;
 use crate::packet::record::FieldType;
 use crate::{
     Error,
-    Write,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,7 +68,7 @@ pub struct ReplyWriter<'a, W> {
 
 impl<'a, W: Write> ReplyWriter<'a, W>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     pub fn new(sink: &'a W) -> Self { Self { sink, schemas: BTreeMap::new() } }
 

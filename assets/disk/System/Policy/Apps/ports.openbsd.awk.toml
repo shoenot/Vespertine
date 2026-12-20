@@ -1,0 +1,5 @@
+# written by `nyx trust-unsafe` from /Programs/awk.app/manifest.toml
+app = "ports.openbsd.awk"
+
+[arguments]
+rights = ["read"]

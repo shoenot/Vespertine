@@ -1,85 +1,72 @@
-use core::ptr::{
-    read_volatile,
-    write_volatile,
-};
+use core::ptr::{read_volatile, write_volatile};
 
 use hal::interrupts::compose_msi_message;
 use hal::mmu::DIRECT_MAP_OFFSET;
 
-use crate::drivers::pci::{
-    pci_bar_base,
-    pci_config_read_16,
-    pci_config_read_32,
-    pci_config_write_16,
-    pci_find_capability,
-};
+use crate::drivers::pci::PciFunction;
+use crate::drivers::pci::config::{PciAddress, find_capability, read_16, read_32, write_16, write_32};
+use crate::drivers::pci::enumerate::BarKind;
+use vespertine_hw::pci::regs::{MsiControl, MsiLayout, MsixControl, MsixLocation, PciCapability, msix_entry};
 use crate::interrupts::alloc::VectorBlock;
 use crate::memory::hal_map_mmio;
 
-const CAP_MSIX: u8 = 0x11;
-const MSIX_ENABLE: u16 = 1 << 15;
-const MSIX_FUNCTION_MASK: u16 = 1 << 14;
-const ENTRY_MASKED: u32 = 1;
-const COMMAND_INTX_DISABLE: u16 = 1 << 10;
-
 #[derive(Debug)]
 pub struct MsixTable {
-    bus: u8,
-    slot: u8,
-    func: u8,
-    cap: u8,
+    addr: PciAddress,
+    cap: u16,
     entries: usize,
-    table: *mut u32,
+    table: *mut u8,
 }
 
 unsafe impl Send for MsixTable {}
 unsafe impl Sync for MsixTable {}
 
 impl MsixTable {
-    pub fn locate(bus: u8, slot: u8, func: u8) -> Option<Self> {
-        let cap = pci_find_capability(bus, slot, func, CAP_MSIX)?;
-        let entries = (pci_config_read_16(bus, slot, func, cap + 2) & 0x7FF) as usize + 1;
-        let table_dw = pci_config_read_32(bus, slot, func, cap + 4);
-        let phys = pci_bar_base(bus, slot, func, (table_dw & 0x7) as u8)? + u64::from(table_dw & !0x7);
+    pub fn locate(function: &PciFunction) -> Option<Self> {
+        let addr = function.addr;
+        let cap = find_capability(addr, PciCapability::Msix)?;
+        let entries = MsixControl(read_16(addr, cap + MsixControl::OFFSET)).table_size();
+        let location = MsixLocation(read_32(addr, cap + MsixLocation::TABLE));
 
-        let first = phys & !0xFFF;
-        let last = (phys + entries as u64 * 16 - 1) & !0xFFF;
-        for page in (first..=last).step_by(4096) {
-            hal_map_mmio(page, 4096);
+        let bar = function.bars.get(location.bar()).copied().flatten()?;
+        let offset = location.offset() as u64;
+        let len = (entries * msix_entry::LEN) as u64;
+        if bar.kind == BarKind::Io || bar.base == 0 || offset + len > bar.size {
+            return None;
         }
 
-        Some(Self { bus, slot, func, cap, entries, table: (phys + *DIRECT_MAP_OFFSET as u64) as *mut u32 })
+        let phys = bar.base + offset;
+        hal_map_mmio(phys, len as usize)?;
+        Some(Self { addr, cap, entries, table: (phys + *DIRECT_MAP_OFFSET as u64) as *mut u8 })
     }
 
     pub fn len(&self) -> usize { self.entries }
 
     /// MSI-X on for the function, INTx off
     pub fn enable(&self) {
-        let cmd = pci_config_read_16(self.bus, self.slot, self.func, 0x4);
-        pci_config_write_16(self.bus, self.slot, self.func, 0x4, cmd | COMMAND_INTX_DISABLE);
-        let ctrl = pci_config_read_16(self.bus, self.slot, self.func, self.cap + 2);
-        pci_config_write_16(self.bus, self.slot, self.func, self.cap + 2, (ctrl | MSIX_ENABLE) & !MSIX_FUNCTION_MASK);
+        let control = MsixControl(read_16(self.addr, self.cap + MsixControl::OFFSET));
+        write_16(self.addr, self.cap + MsixControl::OFFSET, control.enabling());
     }
 
     pub fn disable(&self) {
-        let ctrl = pci_config_read_16(self.bus, self.slot, self.func, self.cap + 2);
-        pci_config_write_16(self.bus, self.slot, self.func, self.cap + 2, ctrl & !MSIX_ENABLE);
+        let control = MsixControl(read_16(self.addr, self.cap + MsixControl::OFFSET));
+        write_16(self.addr, self.cap + MsixControl::OFFSET, control.disabling());
     }
 
-    /// mask, rewrite, unmask: the device never sees a half-written address/data pair
-    pub fn program(&self, entry: usize, block: &VectorBlock) -> Result<(), ()> {
-        if entry >= self.entries {
-            return Err(());
-        }
-        let (lo, hi, data) = compose_msi_message(block.core as usize, block.base);
+    fn register(&self, entry: usize, field: usize) -> *mut u32 {
+        unsafe { self.table.add(entry * msix_entry::LEN + field).cast() }
+    }
+
+    pub fn program(&self, entry: usize, core: u32, vector: u8) -> Result<(), ()> {
+        if entry >= self.entries { return Err(()) };
+        let (lo, hi, data) = compose_msi_message(core as usize, vector);
+        let control = self.register(entry, msix_entry::VECTOR_CONTROL);
         unsafe {
-            let e = self.table.add(entry * 4);
-            let ctrl = e.add(3);
-            write_volatile(ctrl, read_volatile(ctrl) | ENTRY_MASKED);
-            write_volatile(e, lo);
-            write_volatile(e.add(1), hi);
-            write_volatile(e.add(2), data);
-            write_volatile(ctrl, read_volatile(ctrl) & !ENTRY_MASKED);
+            write_volatile(control, read_volatile(control) | msix_entry::MASKED);
+            write_volatile(self.register(entry, msix_entry::ADDRESS_LOW), lo);
+            write_volatile(self.register(entry, msix_entry::ADDRESS_HIGH), hi);
+            write_volatile(self.register(entry, msix_entry::DATA), data);
+            write_volatile(control, read_volatile(control) & !msix_entry::MASKED);
         }
         Ok(())
     }
@@ -88,10 +75,65 @@ impl MsixTable {
         if entry >= self.entries {
             return;
         }
+        let control = self.register(entry, msix_entry::VECTOR_CONTROL);
         unsafe {
-            let ctrl = self.table.add(entry * 4 + 3);
-            write_volatile(ctrl, read_volatile(ctrl) | ENTRY_MASKED);
-            let _ = read_volatile(ctrl);
+            write_volatile(control, read_volatile(control) | msix_entry::MASKED);
+            let _ = read_volatile(control);
         }
+    }
+}
+
+#[derive(Debug)]
+pub struct MsiCapability {
+    addr: PciAddress,
+    cap: u16,
+    layout: MsiLayout,
+    capable: u32,
+}
+
+impl MsiCapability {
+    pub fn locate(function: &PciFunction) -> Option<Self> {
+        let addr = function.addr;
+        let cap = find_capability(addr, PciCapability::Msi)?;
+        let control = MsiControl(read_16(addr, cap + MsiControl::OFFSET));
+        Some(Self { addr, cap, layout: control.layout(), capable: control.capable_vectors() })
+    }
+
+    pub fn capable_vectors(&self) -> u32 { self.capable }
+
+    /// writes the block's address and data and turns MSI on, with every vector masked where the device can mask
+    pub fn enable(&self, block: &VectorBlock) -> Result<(), ()> {
+        let (low, high, data) = compose_msi_message(block.core as usize, block.base);
+        match self.layout.address_high {
+            Some(at) => write_32(self.addr, self.cap + at, high),
+            None if high != 0 => return Err(()),
+            None => {},
+        }
+        write_32(self.addr, self.cap + self.layout.address_low, low);
+        write_16(self.addr, self.cap + self.layout.data, data as u16);
+        if let Some(at) = self.layout.mask {
+            write_32(self.addr, self.cap + at, u32::MAX);
+        }
+
+        let control = MsiControl(read_16(self.addr, self.cap + MsiControl::OFFSET));
+        let log2 = block.count.trailing_zeros() as u16;
+        write_16(self.addr, self.cap + MsiControl::OFFSET, control.with_enabled_vectors(log2) | MsiControl::ENABLE);
+        Ok(())
+    }
+
+    pub fn disable(&self) {
+        let control = read_16(self.addr, self.cap + MsiControl::OFFSET);
+        write_16(self.addr, self.cap + MsiControl::OFFSET, control & !MsiControl::ENABLE);
+    }
+
+    pub fn mask(&self, index: usize) { self.set_masked(index, true) }
+
+    pub fn unmask(&self, index: usize) { self.set_masked(index, false) }
+
+    fn set_masked(&self, index: usize, masked: bool) {
+        let Some(at) = self.layout.mask else { return };
+        let bits = read_32(self.addr, self.cap + at);
+        let bit = 1u32 << index;
+        write_32(self.addr, self.cap + at, if masked { bits | bit } else { bits & !bit });
     }
 }

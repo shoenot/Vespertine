@@ -17,7 +17,7 @@ use vespertine_abi::{
     SocketOp,
     SysError,
 };
-use vespertine_io::Read;
+use vpacket::io::Read;
 use vpacket::packet::{
     Packet,
     PipelineReadError,

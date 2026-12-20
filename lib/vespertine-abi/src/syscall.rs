@@ -33,6 +33,7 @@ pub enum SysError {
     TextBusy = 40,
     UnknownSyscall = 41,
     NotExecutable = 42,
+    ResourceBusy = 43,
 
     ThreadSpawnFail = 50,
 }
@@ -68,6 +69,7 @@ impl Display for SysError {
             SysError::TextBusy => write!(f, "SYSCALL ERROR: File is being executed"),
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
             SysError::NotExecutable => write!(f, "SYSCALL ERROR: Not executable"),
+            SysError::ResourceBusy => write!(f, "SYSCALL ERROR: Resource is busy"),
 
             SysError::ThreadSpawnFail => write!(f, "SYSCALL ERROR: Thread spawn failed"),
         }
@@ -104,6 +106,7 @@ impl SysError {
             40 => SysError::TextBusy,
             41 => SysError::UnknownSyscall,
             42 => SysError::NotExecutable,
+            43 => SysError::ResourceBusy,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,
         }

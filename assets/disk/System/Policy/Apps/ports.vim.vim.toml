@@ -1,0 +1,36 @@
+# written by `nyx trust-unsafe` from /Programs/vim.app/manifest.toml
+app = "ports.vim.vim"
+
+[[accept]]
+capability = "term-control"
+
+[arguments]
+rights = ["read", "write", "create"]
+
+[[bind]]
+rights = ["traverse", "list", "read"]
+tree = "/System/POSIX/share/vim"
+
+[[bind]]
+rights = ["traverse", "list", "read"]
+tree = "/System/POSIX/share/terminfo"
+
+[[bind]]
+at = "/bin"
+rights = ["traverse", "list", "read", "execute"]
+tree = "/System/POSIX/bin"
+
+[[bind]]
+home = true
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]
+
+[[bind]]
+capability = "launch"
+
+[[bind]]
+at = "/dev/null"
+device = "Null"
+rights = ["read", "write"]
+
+[cwd]
+rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]

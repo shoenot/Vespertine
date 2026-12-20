@@ -18,6 +18,9 @@ use super::{
 };
 use crate::{
     Error,
+};
+
+use crate::io::{
     IoError,
     Read,
 };

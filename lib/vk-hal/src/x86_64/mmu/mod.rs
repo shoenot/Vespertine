@@ -111,3 +111,10 @@ bitflags! {
         const NO_EXECUTE      = 1 << 63;
     }
 }
+
+impl PageFlags {
+    /// PAT index 3 (UC)
+    pub const CACHE_UNCACHED: Self = Self::NO_CACHE.union(Self::WRITE_THROUGH);
+    /// PAT index 5 (WC). 4K mappings only: large pages keep PAT in bit 12
+    pub const CACHE_WRITE_COMBINING_4K: Self = Self::PAT_4K.union(Self::WRITE_THROUGH);
+}

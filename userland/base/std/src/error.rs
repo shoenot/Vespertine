@@ -1,6 +1,6 @@
 use core::fmt::Display;
 
-use vespertine_io::IoError;
+use vpacket::io::IoError;
 use vsys::SysError;
 extern crate alloc;
 use alloc::format;
@@ -42,6 +42,7 @@ pub enum ErrorKind {
     IsDirectory,
     DirectoryNotEmpty,
     TypeMismatch,
+    ResourceBusy,
 }
 
 impl From<SysError> for Error {
@@ -66,6 +67,7 @@ impl From<SysError> for Error {
             SysError::IsDirectory => ErrorKind::IsDirectory,
             SysError::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
             SysError::TypeMismatch => ErrorKind::TypeMismatch,
+            SysError::ResourceBusy => ErrorKind::ResourceBusy,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
             _ => ErrorKind::Unknown,
         };
@@ -155,6 +157,7 @@ error_constructors! {
     is_directory => IsDirectory,
     directory_not_empty => DirectoryNotEmpty,
     io => Io,
+    resource_busy => ResourceBusy,
 }
 
 impl From<vpacket::Error> for Error {

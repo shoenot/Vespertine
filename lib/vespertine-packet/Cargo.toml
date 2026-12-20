@@ -8,7 +8,6 @@ test = false
 bench = false
 
 [dependencies]
-vespertine-io = { workspace = true }
 vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
 

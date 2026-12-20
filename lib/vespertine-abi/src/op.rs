@@ -249,6 +249,8 @@ pub enum MemPoolOp {
     CreateIoQueue { entries: usize },
     #[rights(CREATE)]
     CreatePort { capacity: usize },
+    #[rights(CREATE)]
+    AllocateContiguousVmo { size: usize },
 }
 
 #[repr(C)]
@@ -329,4 +331,33 @@ pub enum VolumeInventoryOp {
 pub enum PortOp {
     #[rights(MUTATE)]
     Subscribe { source: HandleID, cookie: u64, signals: Signal },
+}
+
+#[repr(C)]
+#[derive(Debug, Wire, Invoke)]
+pub enum DeviceInventoryOp {
+    /// this is exclusive, can't acquire while another Device for the node is live, or if the kernel owns it
+    #[rights(CREATE)]
+    Acquire { node: DeviceNodeId },
+}
+
+#[repr(C)]
+#[derive(Debug, Wire, Invoke)]
+pub enum DeviceOp {
+    #[rights(MUTATE)]
+    SetBusMaster { enabled: bool },
+    #[rights(READ)]
+    MapResource { index: u32, cache: DeviceCache },
+    #[rights(MUTATE)]
+    CreateInterrupt { index: u32, affinity: InterruptAffinity },
+    #[rights(MUTATE)]
+    ConfigureInterrupts { config: InterruptConfig },
+    #[rights(MUTATE)]
+    MapDma {
+        #[handle(READ)]
+        vmo: HandleID,
+        offset: usize,
+        len: usize,
+        direction: DmaDirection,
+    },
 }

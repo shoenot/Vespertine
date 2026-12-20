@@ -30,6 +30,9 @@ use crate::packet::{
 };
 use crate::{
     Error,
+};
+
+use crate::io::{
     IoError,
     Read,
     Write,

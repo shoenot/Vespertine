@@ -82,6 +82,12 @@ impl KernelObject for MemPool {
                 let authority = HandleAuthority::local(AccessRights::READ | AccessRights::MUTATE);
                 Ok(process.handles.write().insert_with_authority(port, authority).0)
             },
+            Invocation::MemPool(MemPoolOp::AllocateContiguousVmo { size }) => {
+                let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let backing = AnonymousVmo::new_contiguous(size, &self.state)?;
+                let rights = AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE;
+                Ok(proc.handles.write().insert(Arc::new(VmoObject::new(backing)), rights).0)
+            },
             _ => Err(InvocationError::UnsupportedOperation),
         }
     }

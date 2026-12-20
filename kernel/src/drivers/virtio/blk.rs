@@ -1,5 +1,6 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use vespertine_hw::pci::regs::{Command, header};
 use core::cmp;
 use core::pin::Pin;
 use core::ptr::{
@@ -32,6 +33,7 @@ use crate::cpu::{
     current_core_id,
     current_core_mut,
 };
+use crate::drivers::pci::config::{read_16, write_16};
 use crate::drivers::pci::msi::MsixTable;
 use crate::drivers::virtio::mmio::{
     VirtioBlockDriver,
@@ -175,7 +177,7 @@ unsafe fn bind_queue_vector(drv: &VirtioBlockDriver, msix: &MsixTable, i: usize,
         // fall back if core fails
         let block = allocate(1, 1, Affinity::Core((i % cores) as u32)).or_else(|()| allocate(1, 1, Affinity::Any)).ok()?;
         register(block.core, block.base, virtio_blk_irq_handler, state as *const VirtqueueState as usize);
-        if msix.program(i, &block).is_err() {
+        if msix.program(i, block.core, block.base).is_err() {
             free(block);
             return None;
         }
@@ -388,11 +390,12 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
             });
         }
 
-        let VirtioBlockDriver { bus, slot, func, .. } = drv;
-        let msix = MsixTable::locate(bus, slot, func);
+        let msix = MsixTable::locate(drv.function);
         let mut vectors = Vec::new();
         match &msix {
             Some(msix) => {
+                let command = Command(read_16(drv.function.addr, header::COMMAND));
+                write_16(drv.function.addr, header::COMMAND, (command | Command::INTX_DISABLE).bits());
                 msix.enable();
                 write_volatile(addr_of_mut!((*cfg).config_msix_vector), VIRTIO_MSI_NO_VECTOR);
                 for (i, state) in queues.iter().enumerate() {
@@ -402,7 +405,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
                     }
                 }
             },
-            None => klogln!(Warn, "VirtIO", "Block device {bus:02x}:{slot:02x}.{func} has no MSI-X, polling"),
+            None => klogln!(Warn, "VirtIO", "Block device {} has no MSI-X, polling", drv.function.addr),
         }
 
         for (i, state) in queues.iter().enumerate() {
@@ -424,7 +427,7 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
         klogln!(
             Info,
             "VirtIO",
-            "Block device {bus:02x}:{slot:02x}.{func}, MSI-X queues {}/{}, flush {}",
+            "Block device {}, MSI-X queues {}/{}, flush {}", drv.function.addr, 
             vectors.len(),
             queues.len(),
             if flush_supported { "supported" } else { "unsupported" }

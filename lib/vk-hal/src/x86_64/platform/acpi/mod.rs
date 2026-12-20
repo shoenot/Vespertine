@@ -3,6 +3,7 @@ pub mod hpet;
 pub mod madt;
 pub mod rsdp;
 pub mod sdt;
+pub mod mcfg;
 
 extern crate alloc;
 
@@ -20,6 +21,7 @@ pub fn load_platform_info(rsdp: Rsdp, direct_map_offset: usize) -> PlatformInfo 
     PlatformInfo {
         hpet_base: hpet::get_hpet_base_addr(&sdt),
         century_register: fadt::get_century_register(&sdt),
+        ecam: mcfg::parse_mcfg(&sdt),
         ioapics: madt
             .io_apics
             .iter()

@@ -81,6 +81,8 @@ pub enum Invocation {
     TaskGroup(TaskGroupOp),
     VolumeInventory(VolumeInventoryOp),
     Port(PortOp),
+    DeviceInventory(DeviceInventoryOp),
+    Device(DeviceOp),
 }
 
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> { Invocation::decode(bytes, 0) }

@@ -61,6 +61,9 @@ pub use execute::*;
 mod describe;
 pub use describe::*;
 
+mod device;
+pub use device::*;
+
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HandleID(pub usize);

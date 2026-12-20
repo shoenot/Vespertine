@@ -1,0 +1,8 @@
+# written by `nyx trust-unsafe` from /Programs/rmdir.app/manifest.toml
+app = "ports.openbsd.rmdir"
+
+[arguments]
+rights = ["traverse", "list", "read"]
+
+[cwd]
+rights = ["create", "traverse", "list", "read", "write", "remove"]

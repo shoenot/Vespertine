@@ -15,6 +15,5 @@ crate-type = ["staticlib"]
 [dependencies]
 vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
-vespertine-io = { workspace = true }
 vpacket = { workspace = true }
 vsys = { workspace = true }

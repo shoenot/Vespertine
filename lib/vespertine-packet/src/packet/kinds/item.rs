@@ -7,6 +7,7 @@ use vespertine_abi::packet::{
     MAX_SERVICE_PAYLOAD,
 };
 
+use crate::io::{IoError, Write};
 use crate::packet::{
     PacketRef,
     write_packet,
@@ -17,7 +18,6 @@ use crate::payload::{
 };
 use crate::{
     Error,
-    Write,
 };
 
 const ITEM_PREFIX_LEN: usize = 4;
@@ -44,7 +44,7 @@ pub fn encode_item(id: u32, value: &[u8]) -> Result<Vec<u8>, Error> {
 
 pub fn write_item<W: Write + ?Sized>(sink: &W, id: u32, value: &[u8]) -> Result<(), W::Error>
 where
-    W::Error: From<Error> + From<vespertine_io::IoError>,
+    W::Error: From<Error> + From<IoError>,
 {
     let payload = encode_item(id, value)?;
     write_packet(sink, PacketRef::new(KIND_ITEM, &payload))

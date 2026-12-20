@@ -54,6 +54,7 @@ impl From<InvocationError> for SysError {
             InvocationError::TypeMismatch => SysError::TypeMismatch,
             InvocationError::TextBusy => SysError::TextBusy,
             InvocationError::NotExecutable => SysError::NotExecutable,
+            InvocationError::ResourceBusy => SysError::ResourceBusy,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }

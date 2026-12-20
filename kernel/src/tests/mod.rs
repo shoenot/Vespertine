@@ -8,6 +8,7 @@ mod memory;
 mod objects;
 mod scheduler;
 mod shootdown;
+mod devices;
 pub(crate) mod support;
 mod thread_lifetime;
 
@@ -37,6 +38,7 @@ pub(crate) fn run_pre_vfs_tests() {
 pub(crate) async fn run_post_vfs_tests() {
     crate::klogln!(Info, "Tests", "Starting post-VFS diagnostics");
     objects::run().await;
+    devices::run().await;
     crate::object::namespace::resolver::tests::run().await;
     file_cache::run().await;
     crate::klogln!(Info, "Tests", "Post-VFS diagnostics passed");

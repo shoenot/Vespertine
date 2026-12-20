@@ -8,13 +8,9 @@ pub mod packet;
 pub mod payload;
 pub mod terminal;
 pub mod volume;
+pub mod io;
 
 pub use error::{
     Error,
     ErrorKind,
-};
-pub use vespertine_io::{
-    IoError,
-    Read,
-    Write,
 };
