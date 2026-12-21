@@ -176,6 +176,7 @@ dependencies = [
  "vespertine-async",
  "vespertine-common",
  "vespertine-driver",
+ "vespertine-link",
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
@@ -651,6 +652,7 @@ dependencies = [
  "vespertine-abi",
  "vespertine-async",
  "vespertine-common",
+ "vespertine-link",
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
@@ -673,6 +675,14 @@ dependencies = [
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
+]
+
+[[package]]
+name = "vespertine-link"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-std",
 ]
 
 [[package]]
@@ -765,6 +775,7 @@ dependencies = [
  "vespertine-abi",
  "vespertine-app",
  "vespertine-async",
+ "vespertine-link",
  "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",

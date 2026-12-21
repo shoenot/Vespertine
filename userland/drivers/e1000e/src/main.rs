@@ -2,11 +2,10 @@
 #![no_main]
 extern crate alloc;
 
-use core::cell::RefCell;
-
 use alloc::{rc::Rc, string::ToString};
 
 use vasync::{Handle, Runtime, interrupt::AsyncInterrupt};
+use vdriver::network::{publish_link, serve};
 use vespertine_abi::{InterruptAffinity, InterruptConfig};
 use vstd::{Error, StdResult, log::SystemLog};
 use alloc::format;
@@ -20,7 +19,6 @@ pub mod tx;
 pub mod nic;
 pub mod stats;
 
-const STATS_INTERVAL_NS: u64 = 2_000_000_000;
 const PENDING_WAITS: usize = 16;
 
 #[vapp::main]
@@ -50,49 +48,7 @@ async fn drive(handle: Handle, log: Rc<SystemLog>) -> StdResult<()> {
     nic.start();
     nic.update_link()?;
 
-    let nic = Rc::new(RefCell::new(nic));
-    handle.spawn(accumulate_stats(handle.clone(), Rc::clone(&nic), Rc::clone(&log)));
-
-    let mut arp_sent = false;
-    loop {
-        {
-            let mut nic = nic.borrow_mut();
-            if !arp_sent && nic.link_state.is_some() {
-                let frame = arp_request(nic.mac_address);
-                nic.send(&frame)?;
-                log.info("tx: ARP request for 10.0.2.2")?;
-                arp_sent = true;
-            }
-        }
-        interrupt.wait().await?;
-        nic.borrow_mut().handle_interrupt()?;
-    }
+    let accept = publish_link(&handle)?;
+    serve(&handle, &mut nic, &interrupt, &accept, &log).await
 }
 
-async fn accumulate_stats(handle: Handle, nic: Rc<RefCell<Nic>>, log: Rc<SystemLog>) {
-    loop {
-        if let Err(error) = handle.sleep(STATS_INTERVAL_NS).await {
-            let _ = log.error(&format!("stats timer stopped: {error}"));
-            return;
-        }
-        nic.borrow_mut().accumulate_stats();
-    }
-}
-
-/// who-has 10.0.2.2, tell 10.0.2.15
-fn arp_request(mac: MacAddress) -> [u8; 42] {
-    let mut frame = [0u8; 42];
-    frame[0..6].copy_from_slice(&[0xFF; 6]);            // destination: broadcast
-    frame[6..12].copy_from_slice(&mac.0);               // source
-    frame[12..14].copy_from_slice(&0x0806u16.to_be_bytes()); // ethertype ARP
-    frame[14..16].copy_from_slice(&1u16.to_be_bytes());      // htype ethernet
-    frame[16..18].copy_from_slice(&0x0800u16.to_be_bytes()); // ptype IPv4
-    frame[18] = 6;                                       // hlen
-    frame[19] = 4;                                       // plen
-    frame[20..22].copy_from_slice(&1u16.to_be_bytes());      // oper request
-    frame[22..28].copy_from_slice(&mac.0);              // sender MAC
-    frame[28..32].copy_from_slice(&[10, 0, 2, 15]);     // sender IP
-    // 32..38 target MAC stays zero
-    frame[38..42].copy_from_slice(&[10, 0, 2, 2]);      // target IP
-    frame
-}

@@ -58,7 +58,8 @@ impl KernelObject for VmoObject {
                 VmoOp::MapIntoProc { vaddr, len, vm_flags } => {
                     let permissions = vm_flags.into();
                     let device_len = self.vmo.device_mapping_len();
-                    if device_len.is_some_and(|limit| len > limit) {
+                    let anonymous_len = self.vmo.as_anonymous().map(|vmo| vmo.len().next_multiple_of(PageSize::Size4K.bytes()));
+                    if device_len.or(anonymous_len).is_some_and(|limit| len > limit) {
                         return Err(InvocationError::InvalidArgument);
                     }
 

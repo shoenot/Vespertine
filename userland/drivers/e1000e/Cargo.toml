@@ -17,3 +17,4 @@ vsys = { workspace = true }
 vdriver = { workspace = true }
 vapp = { workspace = true }
 vasync = { workspace = true }
+vlink = { workspace = true }

@@ -1,4 +1,5 @@
-use vdriver::{mmio::Mmio, network::NetworkStats};
+use vdriver::mmio::Mmio;
+use vlink::control::NetworkStats;
 
 use crate::regs::*;
 

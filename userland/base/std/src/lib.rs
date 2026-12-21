@@ -14,6 +14,7 @@ pub use exec::*;
 pub mod auth;
 pub mod builtin;
 pub mod device;
+pub mod event;
 pub mod fb;
 pub mod interrupt;
 pub mod launch_adapter;

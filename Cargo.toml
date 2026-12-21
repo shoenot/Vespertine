@@ -23,6 +23,7 @@ members = [
 	"userland/libraries/driver",
 	"userland/libraries/liner",
     "userland/libraries/libnyx",
+    "userland/libraries/link",
 
 	"userland/system/auth",
     "userland/system/dawn", 
@@ -71,6 +72,7 @@ vconfig = { package = "vespertine-config", path = "userland/libraries/config" }
 vdriver = { package = "vespertine-driver", path = "userland/libraries/driver" }
 vliner = { package = "vespertine-liner", path = "userland/libraries/liner" }
 libnyx    = { package = "libnyx", path = "userland/libraries/libnyx" }
+vlink    = { package = "vespertine-link", path = "userland/libraries/link" }
 
 [profile.dev]
 panic = "abort"

@@ -5,7 +5,7 @@ use vespertine_abi::{
 };
 use vsys::{
     sys_close,
-    sys_invoke,
+    sys_invoke, sys_set_event,
 };
 
 use crate::{
@@ -19,7 +19,7 @@ pub const SIGNAL: Signal = Signal::USER_0;
 /// does nothing without a readiness grant
 pub fn announce() -> Result<(), Error> {
     let Some(grant) = env::capability(CAP_READY) else { return Ok(()) };
-    sys_invoke(grant.id, &Invocation::SetEvent { signals: SIGNAL })?;
+    sys_set_event(grant.id, SIGNAL)?;
     let _ = sys_close(grant.id);
     Ok(())
 }

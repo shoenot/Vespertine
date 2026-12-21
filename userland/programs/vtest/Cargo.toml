@@ -14,4 +14,5 @@ vespertine-abi = { workspace = true }
 vsys = { workspace = true }
 vstd = { workspace = true }
 vapp = { workspace = true }
+vlink = { workspace = true }
 vasync = { workspace = true }

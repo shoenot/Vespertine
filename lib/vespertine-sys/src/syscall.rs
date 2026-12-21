@@ -610,3 +610,11 @@ unsafe impl ViewReply for DeviceInfo {
         }
     }
 }
+
+//----------------------------------------------------------//
+//---------------------- SIGNAL HELPERS --------------------//
+//----------------------------------------------------------//
+
+pub fn sys_set_event(handle: HandleID, signals: Signal) -> SyscallResult<()> {
+    sys_invoke(handle, &Invocation::SetEvent { signals }).map(|_| ())
+}

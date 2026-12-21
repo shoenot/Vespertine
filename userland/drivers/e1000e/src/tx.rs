@@ -54,10 +54,9 @@ impl TxRing {
     }
 
     pub fn send(&mut self, mmio: &Mmio, stats: &mut SoftCounters, frame: &[u8]) -> StdResult<()> {
-        self.reclaim(stats);
         if frame.len() < 14 || frame.len() > MAX_FRAME_LEN {
             stats.tx_dropped += 1;
-            return Err(Error::invalid_argument(format!("Invalid packet length {}", frame.len())));
+            return Ok(());
         }
         // if ring is full
         if (self.tail + 1) & (RING_LEN - 1) == self.clean {
@@ -85,5 +84,10 @@ impl TxRing {
 
         mmio.write(TDT, self.tail as u32);
         Ok(())
+    }
+
+    pub fn space(&mut self, stats: &mut SoftCounters) -> usize {
+        self.reclaim(stats);
+        (self.clean + RING_LEN - self.tail - 1) & (RING_LEN - 1)
     }
 }

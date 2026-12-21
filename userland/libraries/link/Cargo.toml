@@ -1,0 +1,15 @@
+[package]
+name = "vespertine-link"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vstd = { workspace = true }
+
+[lints]
+workspace = true

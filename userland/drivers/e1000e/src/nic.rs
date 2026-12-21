@@ -1,10 +1,11 @@
 use alloc::{format, rc::Rc};
 use vasync::Handle;
-use vdriver::{mmio::Mmio, network::NetworkStats};
+use vdriver::{mmio::Mmio, network::NetworkInterfaceController};
+use vlink::control::{LinkState, MacAddress, NetworkStats};
 use vespertine_abi::{DeviceCache, ResourceKind};
 use vstd::{Error, StdResult, device::Device, log::SystemLog, misc::scaled_filesize, time::Time};
 
-use crate::{regs::*, rx::RxRing, stats::{HwCounters, SoftCounters}, tx::TxRing};
+use crate::{desc::{MAX_FRAME_LEN, RING_LEN}, regs::*, rx::RxRing, stats::{HwCounters, SoftCounters}, tx::TxRing};
 
 /// interrupt ceiling: 976 x 256 ns = 250 us between interrupts, within the datasheet's suggested 651-5580
 const INTERRUPTS_PER_SECOND: u32 = 4000;
@@ -68,16 +69,6 @@ impl Nic {
         Ok(nic)
     }
 
-    pub fn accumulate_stats(&mut self) {
-        self.hw.accumulate(&self.mmio);
-    }
-
-    pub fn stats(&mut self) -> NetworkStats {
-        self.tx.reclaim(&mut self.soft);
-        self.accumulate_stats();
-        self.hw.network_stats(&self.soft)
-    }
-
     pub async fn reset(&mut self, handle: &Handle) -> StdResult<()> {
         self.mmio.write(IMC, u32::MAX);
         self.mmio.write(RCTL, 0);
@@ -121,7 +112,7 @@ impl Nic {
 
         let ral = self.mmio.read(RAL);
         let rah = self.mmio.read(RAH);
-        self.mac_address = MacAddress::from_receive_address(ral, Rah(rah))
+        self.mac_address = receive_address(ral, Rah(rah))
             .ok_or_else(|| Error::not_found("MAC address not set".into()))?;
 
         self.log.info(&format!("MAC Address: {}", self.mac_address))?;
@@ -142,7 +133,7 @@ impl Nic {
     pub fn start(&mut self) {
         self.mmio.write(ITR, ITR_INTERVAL);
         self.rx.enable(&self.mmio);
-        self.unmask(Cause::LSC | Cause::RXT0 | Cause::RXDMT0 | Cause::RXO);
+        self.unmask(Cause::LSC | Cause::RXT0 | Cause::RXDMT0 | Cause::RXO | Cause::TXDW);
     }
 
     pub fn update_link(&mut self) -> StdResult<()> {
@@ -165,34 +156,52 @@ impl Nic {
         };
         Ok(())
     }
+}
 
-    pub fn handle_interrupt(&mut self) -> StdResult<()> {
+impl NetworkInterfaceController for Nic {
+    const TICK_NS: u64 = 2_000_000_000;
+    const LINK_BUFFERS: u32 = 2 * RING_LEN as u32;
+
+    fn mac_address(&self) -> MacAddress { self.mac_address }
+
+    fn max_frame(&self) -> usize { MAX_FRAME_LEN }
+
+    fn link_state(&self) -> LinkState {
+        match self.link_state {
+            Some(link) => LinkState::Up {
+                speed_mbps: link.speed.mbps(),
+                duplex: match link.duplex {
+                    Duplex::Half => vlink::control::Duplex::Half,
+                    Duplex::Full => vlink::control::Duplex::Full,
+                },
+            },
+            None => LinkState::Down,
+        }
+    }
+
+    fn service(&mut self) -> StdResult<()> {
         let cause = Cause(self.mmio.read(ICR));
         if cause.contains(Cause::LSC) { self.update_link()? };
-        if cause.contains(Cause::RXT0) || cause.contains(Cause::RXDMT0) || cause.contains(Cause::RXO) {
-            let log = &self.log;
-            self.rx.poll(&self.mmio, &mut self.soft, |frame| {
-                let _ = match frame.get(12..14) {
-                    Some(&[hi, lo]) => {
-                        let ethertype = u16::from_be_bytes([hi, lo]);
-                        match (ethertype, frame.get(20..22), frame.get(22..28)) {
-                            (0x0806, Some(&[oh, ol]), Some(sender)) => {
-                                let mut mac = [0u8; 6];
-                                mac.copy_from_slice(sender);
-                                log.info(&format!("rx: ARP op {} from {}", u16::from_be_bytes([oh, ol]), MacAddress(mac)))
-                            },
-                            _ => log.info(&format!("rx: {} bytes, ethertype {ethertype:#06x}", frame.len())),
-                        }
-                    },
-                    _ => log.warn(&format!("rx: {}-byte runt", frame.len())),
-                };
-            })
-        }
         Ok(())
     }
 
-    pub fn send(&mut self, frame: &[u8]) -> StdResult<()> {
-        self.tx.send(&self.mmio, &mut self.soft, frame)
+    fn receive(&mut self, limit: usize, deliver: impl FnMut(&[u8]) -> StdResult<()>) -> StdResult<()> {
+        self.rx.poll(&self.mmio, &mut self.soft, limit, deliver)
+    }
+
+    fn tx_space(&mut self) -> usize { self.tx.space(&mut self.soft) }
+
+    fn send(&mut self, frame: &[u8]) -> StdResult<()> { self.tx.send(&self.mmio, &mut self.soft, frame) }
+
+    fn stats(&mut self) -> NetworkStats {
+        self.tx.reclaim(&mut self.soft);
+        self.hw.accumulate(&self.mmio);
+        self.hw.network_stats(&self.soft)
+    }
+
+    fn tick(&mut self) -> StdResult<()> {
+        self.hw.accumulate(&self.mmio);
+        Ok(())
     }
 }
 

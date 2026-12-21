@@ -52,9 +52,15 @@ impl RxRing {
 
     }
 
-    pub fn poll(&mut self, mmio: &Mmio, stats: &mut SoftCounters, mut deliver: impl FnMut(&[u8])) {
+    pub fn poll(&mut self, 
+        mmio: &Mmio, 
+        stats: &mut SoftCounters, 
+        mut limit: usize, 
+        mut deliver: impl FnMut(&[u8]) -> StdResult<()>
+    ) -> StdResult<()> {
         let mut frame = [0u8; BUFFER_LEN];
         let mut cleaned = None;
+        let mut result = Ok(());
 
         loop {
             let base = self.next * DESC_LEN;
@@ -70,20 +76,24 @@ impl RxRing {
             } else if !(RxErrors(desc.errors) & RxErrors::FRAME).is_empty() {
                 stats.rx_errors += 1;
             } else {
+                if limit == 0 { break };
+                limit -= 1;
                 let len = usize::from(desc.length).min(BUFFER_LEN);
                 self.buffers.copy_out(self.next * BUFFER_LEN, &mut frame[..len]);
                 stats.rx_packets += 1;
                 stats.rx_bytes += len as u64;
-                deliver(&frame[..len]);
+                result = deliver(&frame[..len]);
             }
 
             self.ring.write(base, RxDesc::empty(desc.addr));
             cleaned = Some(self.next);
             self.next = (self.next + 1) & (RING_LEN - 1);
+            if result.is_err() { break };
         }
 
         if let Some(slot) = cleaned {
             mmio.write(RDT, slot as u32);
         }
+        result
     }
 }

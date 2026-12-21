@@ -2,6 +2,7 @@ use core::fmt::{self, Display};
 
 use vdriver::mmio::Reg;
 use vespertine_abi::bitflags;
+use vlink::control::MacAddress;
 
 // control
 pub const CTRL:     Reg<u32> = Reg::new(0x0000);
@@ -79,6 +80,14 @@ impl Speed {
             Speed::Mb10 => 0b00,
             Speed::Mb100 => 0b01,
             Speed::Mb1000 => 0b10,
+        }
+    }
+
+    pub const fn mbps(self) -> u32 {
+        match self {
+            Speed::Mb10 => 10,
+            Speed::Mb100 => 100,
+            Speed::Mb1000 => 1000,
         }
     }
 }
@@ -400,26 +409,13 @@ bitflags! {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MacAddress(pub [u8; 6]);
-
-impl fmt::Display for MacAddress {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [a, b, c, d, e, g] = self.0;
-        write!(f, "{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{g:02x}")
+pub const fn receive_address(ral: u32, rah: Rah) -> Option<MacAddress> {
+    if !rah.contains(Rah::AV) {
+        return None;
     }
-}
-
-impl MacAddress {
-    /// RAL holds bytes 0-3, RAH bits 15:0 hold bytes 4-5. None unless RAH.AV is set
-    pub const fn from_receive_address(ral: u32, rah: Rah) -> Option<Self> {
-        if !rah.contains(Rah::AV) {
-            return None;
-        }
-        let low = ral.to_le_bytes();
-        let high = rah.0.to_le_bytes();
-        Some(Self([low[0], low[1], low[2], low[3], high[0], high[1]]))
-    }
+    let low = ral.to_le_bytes();
+    let high = rah.0.to_le_bytes();
+    Some(MacAddress([low[0], low[1], low[2], low[3], high[0], high[1]]))
 }
 
 // statistics

@@ -24,6 +24,19 @@ impl<'a, F> Readiness<'a, F> {
     }
 }
 
+impl Handle {
+    pub fn ready(&self, source: HandleID, signals: Signal) -> impl Future<Output = StdResult<()>> + '_ {
+        let mut subscribed = false;
+        Readiness::new(self, source, signals, move || {
+            if subscribed {
+                return Ok(Some(()));
+            }
+            subscribed = true;
+            Ok(None)
+        })
+    }
+}
+
 impl<T, F: FnMut() -> StdResult<Option<T>> + Unpin> Future for Readiness<'_, F> {
     type Output = StdResult<T>;
 
