@@ -2,7 +2,7 @@ use core::fmt::Display;
 
 use vpacket::io::IoError;
 use vsys::SysError;
-extern crate alloc;
+
 use alloc::format;
 use alloc::string::String;
 

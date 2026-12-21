@@ -7,6 +7,8 @@ pub use chunks::*;
 mod port;
 pub use port::*;
 use vstd::Error;
+mod async_test;
+pub use async_test::*;
 
 pub fn run_all() -> Result<(), Error> {
     asyncio::async_write_read()?;

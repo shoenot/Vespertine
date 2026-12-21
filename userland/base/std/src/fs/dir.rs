@@ -36,7 +36,7 @@ use crate::{
     ErrorKind,
 };
 
-extern crate alloc;
+
 
 use alloc::string::String;
 

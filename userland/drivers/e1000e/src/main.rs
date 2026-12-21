@@ -2,13 +2,14 @@
 #![no_main]
 extern crate alloc;
 
-use alloc::string::ToString;
+use core::cell::RefCell;
 
-use vdriver::{event::{EventKind, EventLoop}, mmio::{Mmio, Reg, RegValue}};
-use vespertine_abi::{DeviceCache, InterruptAffinity, InterruptConfig, ResourceKind};
-use vstd::{Error, env, interrupt::Interrupt, log::SystemLog, misc::scaled_filesize, time::{Time, get_monotonic_time}};
+use alloc::{rc::Rc, string::ToString};
+
+use vasync::{Handle, Runtime, interrupt::AsyncInterrupt};
+use vespertine_abi::{InterruptAffinity, InterruptConfig};
+use vstd::{Error, StdResult, log::SystemLog};
 use alloc::format;
-use vsys::NO_DEADLINE;
 
 use crate::{nic::Nic, regs::*};
 
@@ -20,54 +21,61 @@ pub mod nic;
 pub mod stats;
 
 const STATS_INTERVAL_NS: u64 = 2_000_000_000;
+const PENDING_WAITS: usize = 16;
 
 #[vapp::main]
 fn main() {
-    let log = SystemLog::connect();
+    let log = Rc::new(SystemLog::connect());
     if let Err(error) = run(&log) {
-        let message = error.to_string();
-        log.error(&message).expect("could not print error to log");
+        let _ = log.error(&error.to_string());
         vsys::sys_terminate(1);
     }
 }
 
-fn run(log: &SystemLog) -> Result<(), Error> {
-    let mut nic = Nic::create(log)?;
+fn run(log: &Rc<SystemLog>) -> StdResult<()> {
+    let runtime = Runtime::new(PENDING_WAITS)?;
+    runtime.block_on(drive(runtime.handle().clone(), Rc::clone(log)))?
+}
+
+async fn drive(handle: Handle, log: Rc<SystemLog>) -> StdResult<()> {
+    let mut nic = Nic::create(Rc::clone(&log), &handle).await?;
 
     let msi = InterruptConfig::Msi { vectors: 1, affinity: InterruptAffinity::Any };
     if nic.device.configure_interrupts(msi)? == 0 {
         return Err(Error::io("no MSI vector granted".into()));
     }
-
-    let interrupt = nic.device.create_interrupt(0, InterruptAffinity::Any)?;
-
-    let mut events = EventLoop::new(4)?;
-    let irq = events.add_interrupt(interrupt)?;
+    let interrupt = AsyncInterrupt::new(nic.device.create_interrupt(0, InterruptAffinity::Any)?, &handle);
 
     nic.device.set_bus_master(true)?;
     nic.start();
     nic.update_link()?;
-    let mut arp_sent = false;
 
-    let mut next_stats = get_monotonic_time()? as u64 + STATS_INTERVAL_NS;
+    let nic = Rc::new(RefCell::new(nic));
+    handle.spawn(accumulate_stats(handle.clone(), Rc::clone(&nic), Rc::clone(&log)));
+
+    let mut arp_sent = false;
     loop {
-        if !arp_sent && nic.link_state.is_some() {
-            nic.send(&arp_request(nic.mac_address))?;
-            log.info("tx: ARP request for 10.0.2.2")?;
-            arp_sent = true;
-        }
-        for event in events.wait(next_stats)? {
-            match event.kind {
-                EventKind::Interrupt(_) if event.token == irq => nic.handle_interrupt()?,
-                EventKind::Retired => return Err(Error::io("interrupt source was destroyed".into())),
-                other => log.warn(&format!("unexpected event: {other:?}"))?,
+        {
+            let mut nic = nic.borrow_mut();
+            if !arp_sent && nic.link_state.is_some() {
+                let frame = arp_request(nic.mac_address);
+                nic.send(&frame)?;
+                log.info("tx: ARP request for 10.0.2.2")?;
+                arp_sent = true;
             }
         }
-        let now = get_monotonic_time()? as u64;
-        if now >= next_stats {
-            nic.accumulate_stats();
-            next_stats = now + STATS_INTERVAL_NS;
+        interrupt.wait().await?;
+        nic.borrow_mut().handle_interrupt()?;
+    }
+}
+
+async fn accumulate_stats(handle: Handle, nic: Rc<RefCell<Nic>>, log: Rc<SystemLog>) {
+    loop {
+        if let Err(error) = handle.sleep(STATS_INTERVAL_NS).await {
+            let _ = log.error(&format!("stats timer stopped: {error}"));
+            return;
         }
+        nic.borrow_mut().accumulate_stats();
     }
 }
 

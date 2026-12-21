@@ -14,7 +14,7 @@ use vespertine_abi::{
 };
 use vrt::get_init_pkg;
 
-extern crate alloc;
+
 
 fn pkg() -> &'static ProcessInitPackage {
     let ptr = get_init_pkg();

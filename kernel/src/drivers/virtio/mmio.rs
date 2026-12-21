@@ -1,4 +1,3 @@
-use alloc::vec::Vec;
 use core::ptr::null_mut;
 
 use crate::drivers::pci::config::{capabilities, read_8, read_32};
@@ -58,7 +57,7 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
     let mut isr_cfg = null_mut();
     let mut device_cfg = null_mut();
 
-    let mut mapped_bars = [0; 6];
+    let _mapped_bars = [0; 6];
     for cap in virtio_capabilities(function.addr) {
         let Some(Bar { kind: BarKind::Mem32 | BarKind::Mem64, base, size, .. }) =
             function.bars.get(cap.bar_idx as usize).copied().flatten()

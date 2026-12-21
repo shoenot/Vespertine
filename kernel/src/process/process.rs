@@ -35,7 +35,6 @@ use super::current_process;
 use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::AsyncSleep;
 use crate::executor::waiter::AsyncWaiter;
-use crate::memory::vmm::VmPermissions;
 use crate::memory::vmo::{
     AnonymousVmo,
     PagedBackingStore,

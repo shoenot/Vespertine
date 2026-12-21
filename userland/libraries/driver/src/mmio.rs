@@ -2,6 +2,7 @@ use core::{marker::PhantomData, ops::{BitAnd, BitOr, BitXor, Not}, sync::atomic:
 
 use alloc::format;
 
+use vasync::Handle;
 use vespertine_abi::DeviceCache;
 use vstd::{Error, StdResult, device::Device, time::{Time, get_monotonic_time}, vmo::MappedVmo};
 
@@ -71,7 +72,7 @@ impl Mmio {
     pub fn modify<T: RegValue>(&self, reg: Reg<T>, f: impl FnOnce(T) -> T) { self.write(reg, f(self.read(reg))) }
 
     /// re-reads 'reg' until 'done' accepts it, sleeping 'interval_ns' between reads
-    pub fn poll<T: RegValue>(&self, reg: Reg<T>, interval_ns: usize, timeout_ns: usize, done: impl Fn(T) -> bool) -> StdResult<T> {
+    pub async fn poll<T: RegValue>(&self, handle: &Handle, reg: Reg<T>, interval_ns: usize, timeout_ns: usize, done: impl Fn(T) -> bool) -> StdResult<T> {
         let deadline = get_monotonic_time()?.saturating_add(timeout_ns);
         loop {
             let value = self.read(reg);
@@ -79,7 +80,7 @@ impl Mmio {
             if get_monotonic_time()? >= deadline {
                 return Err(Error::io(format!("register {:#x} timed out", reg.offset)));
             }
-            Time::sleep(interval_ns);
+            handle.sleep(interval_ns as u64).await?;
         }
     }
 

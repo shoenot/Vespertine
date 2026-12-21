@@ -1,4 +1,4 @@
-extern crate alloc;
+
 use alloc::vec::Vec;
 
 use vespertine_abi::{

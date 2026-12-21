@@ -28,7 +28,7 @@ use crate::{
     ErrorKind,
 };
 
-extern crate alloc;
+
 
 pub enum SeekFrom {
     Start(usize),

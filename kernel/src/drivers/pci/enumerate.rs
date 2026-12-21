@@ -2,7 +2,6 @@ use alloc::collections::btree_map::BTreeMap;
 use vespertine_hw::pci::regs::{BarRegister, BaseClass, HeaderLayout, HeaderType, MemoryBarType, PciCapability, PcieFlags, PciePortType, header, type0, type1, type2};
 use crate::drivers::pci::{PciAddress, config};
 use crate::klogln;
-use alloc::vec;
 use alloc::vec::Vec;
 use vespertine_hw::pci::regs::Command;
 

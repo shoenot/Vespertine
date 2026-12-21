@@ -12,6 +12,10 @@ tree = "/System/Core"
 rights = ["traverse", "list", "read", "write", "create", "remove"]
 
 [[bind]]
+tree = "/System/Drivers"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
 tree = "/System/POSIX"
 rights = ["traverse", "list", "read", "write", "create", "remove"]
 

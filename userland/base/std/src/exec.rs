@@ -34,7 +34,7 @@ pub use crate::launcher::{
     SuspendedProcess,
 };
 pub use crate::vreg::LaunchTarget;
-extern crate alloc;
+
 use alloc::vec::Vec;
 
 use vsys::{

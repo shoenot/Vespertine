@@ -1,4 +1,5 @@
-use alloc::format;
+use alloc::{format, rc::Rc};
+use vasync::Handle;
 use vdriver::{mmio::Mmio, network::NetworkStats};
 use vespertine_abi::{DeviceCache, ResourceKind};
 use vstd::{Error, StdResult, device::Device, log::SystemLog, misc::scaled_filesize, time::Time};
@@ -9,8 +10,8 @@ use crate::{regs::*, rx::RxRing, stats::{HwCounters, SoftCounters}, tx::TxRing};
 const INTERRUPTS_PER_SECOND: u32 = 4000;
 const ITR_INTERVAL: u32 = 1_000_000_000 / (256 * INTERRUPTS_PER_SECOND);
 
-pub struct Nic<'a> {
-    log: &'a SystemLog,
+pub struct Nic {
+    log: Rc<SystemLog>,
     pub mmio: Mmio,
     pub mac_address: MacAddress,
     pub link_state: Option<Link>,
@@ -27,8 +28,8 @@ pub struct Link {
     pub duplex: Duplex,
 }
 
-impl<'a> Nic<'a> {
-    pub fn create(log: &'a SystemLog) -> StdResult<Self> {
+impl Nic {
+    pub async fn create(log: Rc<SystemLog>, handle: &Handle) -> StdResult<Self> {
         let dev = vdriver::take_device()?;
         let info = dev.info()?;
         for (i, resource) in info.resources.iter().enumerate() {
@@ -62,7 +63,7 @@ impl<'a> Nic<'a> {
             hw: HwCounters::default(),
             device: dev,
         };
-        nic.reset()?;
+        nic.reset(handle).await?;
         nic.configure()?;
         Ok(nic)
     }
@@ -77,7 +78,7 @@ impl<'a> Nic<'a> {
         self.hw.network_stats(&self.soft)
     }
 
-    pub fn reset(&mut self) -> StdResult<()> {
+    pub async fn reset(&mut self, handle: &Handle) -> StdResult<()> {
         self.mmio.write(IMC, u32::MAX);
         self.mmio.write(RCTL, 0);
         self.mmio.write(TCTL, Tctl::PSP.bits());
@@ -85,15 +86,15 @@ impl<'a> Nic<'a> {
         Time::sleep_ms(10)?;
 
         self.mmio.set_bits(CTRL, Ctrl::GIO_MASTER_DISABLE.bits());
-        self.mmio.poll(STATUS, 100_000, 80_000_000, |reg| (reg & Status::GIO_MASTER_ENABLE.bits()) == 0)
+        self.mmio.poll(handle, STATUS, 100_000, 80_000_000, |reg| (reg & Status::GIO_MASTER_ENABLE.bits()) == 0).await
             .map_err(|error| error.context("could not disable GIO"))?;
 
         self.mmio.set_bits(CTRL, Ctrl::RST.bits());
         Time::sleep_ms(1)?;
 
-        self.mmio.poll(CTRL, 1_000_000, 50 * 1_000_000, |ctrl| ctrl & Ctrl::RST.bits() == 0)
+        self.mmio.poll(handle, CTRL, 1_000_000, 50 * 1_000_000, |ctrl| ctrl & Ctrl::RST.bits() == 0).await
             .map_err(|error| error.context("reset didn't complete"))?;
-        self.mmio.poll(EEC, 1_000_000, 50 * 1_000_000, |eecd| eecd & Eec::AUTO_RD.bits() != 0)
+        self.mmio.poll(handle, EEC, 1_000_000, 50 * 1_000_000, |eecd| eecd & Eec::AUTO_RD.bits() != 0).await
             .map_err(|error| error.context("NVM auto-read didn't complete"))?;
 
         self.mmio.write(IMC, u32::MAX);
@@ -169,7 +170,7 @@ impl<'a> Nic<'a> {
         let cause = Cause(self.mmio.read(ICR));
         if cause.contains(Cause::LSC) { self.update_link()? };
         if cause.contains(Cause::RXT0) || cause.contains(Cause::RXDMT0) || cause.contains(Cause::RXO) {
-            let log = self.log;
+            let log = &self.log;
             self.rx.poll(&self.mmio, &mut self.soft, |frame| {
                 let _ = match frame.get(12..14) {
                     Some(&[hi, lo]) => {
@@ -195,7 +196,7 @@ impl<'a> Nic<'a> {
     }
 }
 
-impl Drop for Nic<'_> {
+impl Drop for Nic {
     fn drop(&mut self) {
         self.mmio.write(IMC, u32::MAX);
         self.mmio.write(RCTL, 0);
