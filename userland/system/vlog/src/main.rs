@@ -26,7 +26,7 @@ use vstd::packet::ServicePacketReader;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
-use vstd::time::Time;
+use vstd::time::{Time, get_monotonic_time};
 use vstd::{
     Process,
     Write,
@@ -137,6 +137,7 @@ fn main() -> Result<(), Error> {
                         clients.swap_remove(i);
                         continue;
                     };
+                    let monotonic_time = get_monotonic_time()?;
                     let levelstr = level.as_str();
                     let record = build_record(&client.caller, levelstr, message);
 
@@ -156,7 +157,7 @@ fn main() -> Result<(), Error> {
                         let pid = client.caller.pid;
                         let message = String::from_utf8_lossy(message);
                         let message = message.trim_end_matches(['\r', '\n']).escape_debug();
-                        let line = format!("[{levelstr}] [{name} (PID: {pid})] {message}\r\n");
+                        let line = format!("[{monotonic_time}][{levelstr}] [{name} (PID: {pid})] {message}\r\n");
 
                         if let Err(e) = sink.write_all(line.as_bytes()) {
                             println!("[WARN] [vlog] Serial mirror stopped: {:?}", e);

@@ -4,6 +4,7 @@ extern crate alloc;
 pub mod dma;
 pub mod event;
 pub mod mmio;
+pub mod network;
 
 use core::sync::atomic::{AtomicBool, Ordering};
 

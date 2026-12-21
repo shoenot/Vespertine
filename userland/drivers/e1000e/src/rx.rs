@@ -3,7 +3,7 @@ use vdriver::{dma::DmaRegion, mmio::Mmio};
 use vespertine_abi::DmaDirection;
 use vstd::{Error, StdResult, device::Device};
 
-use crate::{desc::{BUFFER_LEN, DESC_LEN, RING_LEN, RxDesc, RxStatus}, regs::*};
+use crate::{desc::{BUFFER_LEN, DESC_LEN, RING_LEN, RxDesc, RxErrors, RxStatus}, regs::*, stats::SoftCounters};
 
 pub struct RxRing {
     /// contiguous, bidirectional
@@ -12,18 +12,20 @@ pub struct RxRing {
     buffers: DmaRegion,
     /// next slot
     next: usize,
+    /// inside a multi descriptor frame that's being dropped
+    discarding: bool,
 }
 
 impl RxRing {
     pub fn new(device: &Device) -> StdResult<Self> {
-        let ring = DmaRegion::contiguous(device, RING_LEN * 16, DmaDirection::Bidirectional)?;
+        let ring = DmaRegion::contiguous(device, RING_LEN * DESC_LEN, DmaDirection::Bidirectional)?;
         let buffers = DmaRegion::scattered(device, RING_LEN * BUFFER_LEN, DmaDirection::FromDevice)?;
         for i in 0..RING_LEN {
             let addr = buffers.device_addr(i * BUFFER_LEN, BUFFER_LEN)
                 .ok_or_else(|| Error::io(format!("RX buffer {i} has no device address")))?;
-            ring.write(i * 16, RxDesc { addr, length: 0, checksum: 0, status: 0, errors: 0, special: 0 });
+            ring.write(i * DESC_LEN, RxDesc { addr, length: 0, checksum: 0, status: 0, errors: 0, special: 0 });
         }
-        Ok(RxRing { ring, buffers, next: 0 })
+        Ok(RxRing { ring, buffers, next: 0, discarding: false })
     }
 
     pub fn program(&self, mmio: &Mmio) -> StdResult<()> {
@@ -34,7 +36,7 @@ impl RxRing {
         mmio.write(RDBAH, (base >> 32) as u32);
         mmio.write(RDLEN, len as u32);
         mmio.write(RDH, 0);
-        mmio.write(RDT, (RING_LEN - 1) as u32);
+        mmio.write(RDT, 0);
 
         mmio.write(RDTR, 0);
         mmio.write(RADV, 0);
@@ -42,7 +44,15 @@ impl RxRing {
         Ok(())
     }
 
-    pub fn poll(&mut self, mmio: &Mmio, mut deliver: impl FnMut(&[u8])) {
+    pub fn enable(&self, mmio: &Mmio) {
+        let rctl = Rctl::EN | Rctl::BAM | Rctl::SECRC | Rctl::LBM_NONE 
+            | Rctl::RDMTS_HALF | Rctl::DTYP_LEGACY | Rctl::MO_47_36 | Rctl::BSIZE_2048;
+        mmio.write(RCTL, rctl.bits());
+        mmio.write(RDT, (RING_LEN - 1) as u32);
+
+    }
+
+    pub fn poll(&mut self, mmio: &Mmio, stats: &mut SoftCounters, mut deliver: impl FnMut(&[u8])) {
         let mut frame = [0u8; BUFFER_LEN];
         let mut cleaned = None;
 
@@ -52,9 +62,18 @@ impl RxRing {
             if !status.contains(RxStatus::DD) { break };
             let desc = self.ring.read::<RxDesc>(base);
 
-            if status.contains(RxStatus::EOP) {
+            if !status.contains(RxStatus::EOP) {
+                self.discarding = true;
+            } else if self.discarding {
+                self.discarding = false;
+                stats.rx_length_errors += 1;
+            } else if !(RxErrors(desc.errors) & RxErrors::FRAME).is_empty() {
+                stats.rx_errors += 1;
+            } else {
                 let len = usize::from(desc.length).min(BUFFER_LEN);
                 self.buffers.copy_out(self.next * BUFFER_LEN, &mut frame[..len]);
+                stats.rx_packets += 1;
+                stats.rx_bytes += len as u64;
                 deliver(&frame[..len]);
             }
 
