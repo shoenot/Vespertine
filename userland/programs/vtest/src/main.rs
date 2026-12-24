@@ -30,7 +30,7 @@ fn main() {
     }
 }
 
-pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe";
+pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     let args = env::args();
@@ -42,9 +42,17 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "all" => tests::run_all()?,
         "asyncio" => tests::async_write_read()?,
         "async" => tests::run_async_test()?,
-        "link" => tests::link_test()?,
         "threads" => tests::thread_tests()?,
         "port" => tests::port_tests()?,
+        "event" => tests::event_test()?,
+        "ring" => tests::ring_test()?,
+        "network" => tests::network_test()?,
+        "network-echo" => tests::network_echo_test()?,
+        "network-cancel" => tests::network_cancel_test()?,
+        "network-reuse" => tests::network_reuse_test()?,
+        "network-drain" => tests::network_drain_test()?,
+        "network-reset" => tests::network_reset_test()?,
+        "network-stall" => tests::network_stall_test()?,
         "posix-packet-adapter" => tests::posix_packet_adapter_test()?,
 
         "interrupt" => return tests::interrupt_probe(),

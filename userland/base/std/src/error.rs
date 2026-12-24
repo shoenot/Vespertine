@@ -43,6 +43,10 @@ pub enum ErrorKind {
     DirectoryNotEmpty,
     TypeMismatch,
     ResourceBusy,
+    ConnectionRefused,
+    ConnectionReset,
+    NetworkUnreachable,
+    TimedOut,
 }
 
 impl From<SysError> for Error {
@@ -158,6 +162,10 @@ error_constructors! {
     directory_not_empty => DirectoryNotEmpty,
     io => Io,
     resource_busy => ResourceBusy,
+    connection_refused => ConnectionRefused,
+    connection_reset => ConnectionReset,
+    network_unreachable => NetworkUnreachable,
+    timeout => TimedOut,
 }
 
 impl From<vpacket::Error> for Error {

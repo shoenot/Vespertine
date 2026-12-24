@@ -1,0 +1,23 @@
+[package]
+name = "vnet"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "vnet"
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vrt = { workspace = true }
+vsys = { workspace = true }
+vlibc = { workspace = true }
+vstd = { workspace = true }
+vapp = { workspace = true }
+vlink = { workspace = true }
+vasync = { workspace = true }
+vrand = { workspace = true }
+
+[build-dependencies]
+bindgen = { version = "0.73", default-features = false, features = ["runtime"] }

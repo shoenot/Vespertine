@@ -1,17 +1,12 @@
-use crate::{TARGET_NAME, copy_file, create_dir, packages, run_cmd};
+use crate::{USERLAND_TARGET, copy_file, create_dir, packages, run_cmd, userland_target};
 use std::{fs, path::Path, process::Command};
+
 pub(crate) fn compile(root: &Path, names: &[String]) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
-        .env(
-            "RUSTFLAGS",
-            format!(
-                "-C relocation-model=static -C link-arg=-T{}",
-                root.join("scripts/userland.ld").display()
-            ),
-        )
-        .args(["build", "--release", "--target", TARGET_NAME]);
-
+        .env("RUSTFLAGS", format!("-C link-arg=-T{}", root.join("scripts/userland.ld").display()))
+        .args(["build", "--release"]);
+    userland_target(root, &mut cmd);
     for name in names {
         cmd.arg("-p").arg(name);
     }
@@ -44,7 +39,7 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
     let driver_crates = members(&drivers)?;
     let all: Vec<_> = services.iter().chain(&apps).chain(&driver_crates).cloned().collect();
     compile(root, &all)?;
-    let release = root.join("target").join(TARGET_NAME).join("release");
+    let release = root.join("target").join(USERLAND_TARGET).join("release");
 
     let staged = packages::RecipeStage::new(root, &system.join("package.toml"))?;
     let bin = staged.artifacts.join("bin");

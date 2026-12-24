@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use vespertine_abi::tag::{CAP_DEVICE_PUBLISH, CAP_DRIVER_DEVICE};
+use vespertine_abi::tag::{CAP_DEVICE_PUBLISH, CAP_DRIVER_DEVICE, CAP_READY};
 use vespertine_abi::{AccessRights as R, Delegation, DeviceNodeFlags, DeviceNodeId, ProcSignalSet};
 use vstd::Process;
 use vstd::device::{DeviceInventory, DeviceNodeExt};
@@ -11,7 +11,7 @@ use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vsys::{sys_device_acquire, sys_duplicate};
 
-use crate::boot::{BootCaps, Running, create_pool, service_binding};
+use crate::boot::{BootCaps, Running, await_ready, create_pool, readiness, service_binding};
 use crate::construct::{AbsPath, ChildSpec, Image, Slot, Stdio, View, construct};
 use crate::handle::Owned;
 use crate::issue;
@@ -59,7 +59,8 @@ fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: De
     let executable = format!("/Volumes/Root/System/Drivers/{}", entry.driver);
     let executable = Owned::new(resolve_from(&Path::new(&executable), view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
 
-    construct(caps.procman, ChildSpec {
+    let (event, ready) = readiness()?;
+    let process = construct(caps.procman, ChildSpec {
         name: entry.driver.into(),
         exec_path: None,
         image: Image::Static(executable),
@@ -81,6 +82,7 @@ fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: De
                 descendant_rights: R::new(),
                 delegation: Delegation::Local,
             },
+            Slot { tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new(), delegation: Delegation::Local },
         ],
         stdio: Stdio { source: None, sink: None, report: Owned::duplicate(env::report(), R::WRITE)? },
         invocation_name: entry.driver.into(),
@@ -90,5 +92,7 @@ fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: De
         caught: ProcSignalSet::EMPTY,
         suspended: false,
         task_group: None,
-    })
+    })?;
+    await_ready(&event, &process)?;
+    Ok(process)
 }

@@ -1,0 +1,6 @@
+[submodule "userland/system/vnet/lwip"]
+	path = userland/system/vnet/lwip
+	url = https://git.savannah.gnu.org/git/lwip.git
+[submodule "lib/vespertine-libc"]
+	path = lib/vespertine-libc
+	url = https://github.com/shoenot/vlibc

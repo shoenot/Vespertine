@@ -23,7 +23,7 @@ use vstd::packet::{Packet, PacketRef, Reply, ReplyBody, ServicePacketReader, dec
 use vstd::portal::{create_portal, offer_handle};
 use vstd::socket::Socket;
 use vstd::time::get_monotonic_time;
-use vstd::{Error, StdResult, env};
+use vstd::{Error, StdResult, env, ready};
 use vsys::sys_close;
 
 const ACCEPT_LEN: usize = 8;
@@ -106,6 +106,7 @@ pub fn publish_link(handle: &Handle) -> StdResult<AsyncSocket> {
     let linked = link_object(publisher.id, &name, portal.handle());
     let _ = sys_close(publisher.id);
     linked?;
+    ready::announce()?;
     Ok(AsyncSocket::new(accept, handle))
 }
 
@@ -301,7 +302,7 @@ pub async fn serve<N: NetworkInterfaceController>(
                 let active = session.as_mut().expect("only a session reads control packets");
                 Some(match packet {
                     Ok(Some(packet)) => active.request(nic, packet).await,
-                    Ok(None) => Err(Error::end_of_stream("netstack closed the session".into())),
+                    Ok(None) => Err(Error::end_of_stream("vnet closed the session".into())),
                     Err(error) => Err(error),
                 })
             },

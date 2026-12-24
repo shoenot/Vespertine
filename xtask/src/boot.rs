@@ -1,4 +1,4 @@
-use crate::{TARGET_NAME, copy_file, create_dir, remove_dir, run_cmd};
+use crate::{KERNEL_TARGET, USERLAND_TARGET, copy_file, create_dir, remove_dir, run_cmd};
 use std::{path::Path, process::Command};
 
 static ASM_FILES: &[(&str, &str)] = &[
@@ -40,7 +40,7 @@ pub(crate) fn build_kernel(root: &Path, features: Option<&str>) -> Result<(), St
         "kernel",
         "--release",
         "--target",
-        TARGET_NAME,
+        KERNEL_TARGET,
     ]);
 
     match revision.as_deref().map(str::trim) {
@@ -62,9 +62,9 @@ pub(crate) fn build_iso(root: &Path, iso_path: &Path, disk: &Path, root_slot: u3
     create_dir(&iso_root.join("boot/limine"))?;
     create_dir(&iso_root.join("EFI/BOOT"))?;
 
-    let kernel_elf = root.join("target").join(TARGET_NAME).join("release/kernel");
+    let kernel_elf = root.join("target").join(KERNEL_TARGET).join("release/kernel");
     copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
-    let dawn_elf = root.join("target").join(TARGET_NAME).join("release/dawn");
+    let dawn_elf = root.join("target").join(USERLAND_TARGET).join("release/dawn");
     copy_file(&dawn_elf, &iso_root.join("boot/vespertine.initrd"))?;
     let record = crate::disk::root_boot_record(disk, root_slot)?;
     std::fs::write(iso_root.join("boot/boot-volumes.bin"), record)

@@ -9,13 +9,19 @@ pub use port::*;
 use vstd::Error;
 mod async_test;
 pub use async_test::*;
-mod link;
-pub use link::*;
+mod event;
+pub use event::*;
+mod ring;
+pub use ring::*;
+mod network;
+pub use network::*;
 
 pub fn run_all() -> Result<(), Error> {
     asyncio::async_write_read()?;
     threads::thread_tests()?;
     port::port_tests()?;
+    event::event_test()?;
+    ring::ring_test()?;
     Ok(())
 }
 

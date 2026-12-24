@@ -21,6 +21,7 @@ pub mod launch_adapter;
 pub mod launcher;
 pub mod log;
 pub mod misc;
+pub mod net;
 pub mod notifications;
 pub mod packet;
 pub mod payload;

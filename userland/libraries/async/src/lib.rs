@@ -12,3 +12,4 @@ pub mod socket;
 pub use executor::{Handle, Runtime};
 pub use time::Sleep;
 pub use race::race;
+pub use race::try_join;

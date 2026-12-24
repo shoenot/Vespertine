@@ -57,14 +57,16 @@ impl Event {
         Ok(())
     }
 
-    fn set(&self, signals: Signal) -> Result<(), InvocationError> {
-        Self::validate(signals)?;
+    fn update(&self, set: Signal, clear: Signal) -> Result<(), InvocationError> {
+        Self::validate(set)?;
+        Self::validate(clear)?;
         let wakers = {
             let mut state = self.state.lock();
-            let newly_set = signals.bits() & !state.signals.bits();
-            state.signals = signals;
-            if newly_set == 0 {
-                return Ok(());
+            let old = state.signals.bits();
+            let new = (old & !clear.bits()) | set.bits();
+            state.signals = Signal(new);
+            if new & !old == 0 {
+                return Ok(())
             }
             state.waiters.take_wakers()
         };
@@ -87,8 +89,8 @@ impl KernelObject for Event {
 
     async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
         match invocation {
-            Invocation::SetEvent { signals } => {
-                self.set(signals)?;
+            Invocation::SetEvent { set, clear } => {
+                self.update(set, clear)?;
                 Ok(0)
             },
             Invocation::Wait(signals) => {

@@ -21,6 +21,7 @@ pub const CAP_LAUNCHER_CONNECT: CapabilityID = CapabilityID(0x2100);
 pub const CAP_VREG_CONNECT: CapabilityID = CapabilityID(0x2101);
 pub const CAP_AUTH_CONNECT: CapabilityID = CapabilityID(0x2102);
 pub const CAP_LINK_CONNECT: CapabilityID = CapabilityID(0x2103);
+pub const CAP_NETWORK_CONNECT: CapabilityID = CapabilityID(0x2104);
 
 pub const CAP_APP_TERM_REQUEST: CapabilityID = CapabilityID(0x3000);
 pub const CAP_APP_TERM_REPLY: CapabilityID = CapabilityID(0x3001);

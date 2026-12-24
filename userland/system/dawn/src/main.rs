@@ -22,9 +22,7 @@ use vstd::prelude::*;
 use vstd::proc::Waiter;
 
 use crate::boot::{
-    BootCaps,
-    PROVIDERS,
-    Running,
+    BootCaps, NETWORK, PROVIDERS, Running,
 };
 use crate::launch::Launcher;
 
@@ -58,7 +56,22 @@ fn main() -> Result<(), Error> {
     }
 
     let log = Arc::new(boot::connect_log(&view)?);
-    running.extend(drivers::start_drivers(&caps, &view, &log)?);
+    let drivers = drivers::start_drivers(&caps, &view, &log)?;
+    let networked = !drivers.is_empty();
+    running.extend(drivers);
+    if networked {
+        match boot::start(&caps, &view, &NETWORK) {
+            Ok(process) => {
+                running.push(process);
+                println!("[INFO] [dawn] {} ready", NETWORK.name);
+            },
+            Err(error) => {
+                let message = format!("dawn: {error:?}");
+                println!("[WARN] {message}");
+                let _ = log.warn(&message);
+            },
+        }
+    }
     let account = issue::default_account(&view).map_err(|error| error.context("issuing the desktop account"))?;
     let launcher = Arc::new(Launcher { caps, view, account, volumes, log: log.clone(), adapters: Default::default() });
 

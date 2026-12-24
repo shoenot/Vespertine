@@ -8,6 +8,7 @@ members = [
     "lib/vespertine-abi-derive",
     "lib/vespertine-common",
     "lib/vespertine-hw",
+    "lib/vespertine-libc",
     "lib/vespertine-sys",
     "lib/vespertine-packet",
     "lib/vespertine-rand",
@@ -30,6 +31,7 @@ members = [
     "userland/system/vlog",
 	"userland/system/vreg",
 	"userland/system/posixer",
+	"userland/system/vnet",
 
 	"userland/drivers/e1000e",
 
@@ -55,6 +57,7 @@ vespertine-abi    = { package = "vespertine-abi", path = "lib/vespertine-abi" }
 vespertine-abi-derive = { package = "vespertine-abi-derive", path = "lib/vespertine-abi-derive" }
 vespertine-common  = { package = "vespertine-common", path = "lib/vespertine-common" }
 vespertine-hw  = { package = "vespertine-hw", path = "lib/vespertine-hw" }
+vlibc    = { package = "vespertine-libc", path = "lib/vespertine-libc" }
 vpacket    = { package = "vespertine-packet", path = "lib/vespertine-packet" }
 vsys    = { package = "vespertine-sys", path = "lib/vespertine-sys" }
 vrand    = { package = "vespertine-rand", path = "lib/vespertine-rand" }

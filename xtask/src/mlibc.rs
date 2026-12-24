@@ -1,7 +1,5 @@
 use crate::{
-    TARGET_NAME, abi, checkout, copy_file, create_dir,
-    packages::{self, sysroot},
-    run_cmd,
+    USERLAND_TARGET, abi, checkout, copy_file, create_dir, packages::{self, sysroot}, run_cmd, userland_target,
 };
 use std::{fs, path::Path, process::Command};
 use libnyx::manifest::PackageInfo;
@@ -17,23 +15,16 @@ pub(crate) fn build_libvespertine(root: &Path) -> Result<(), String> {
     abi::sync(root, false)?;
     let target_dir = root.join("target/ports/libvespertine");
     let mut cargo = Command::new("cargo");
-    cargo
-        .current_dir(root)
+    cargo.current_dir(root)
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("RUSTFLAGS", "-C relocation-model=pic")
-        .args([
-            "build",
-            "--release",
-            "--target",
-            TARGET_NAME,
-            "-p",
-            "libvespertine",
-        ])
+        .args(["build", "--release", "-p", "libvespertine"])
         .arg("--target-dir")
         .arg(&target_dir);
+    userland_target(root, &mut cargo);
     run_cmd(cargo, "building libvespertine")?;
 
-    let archive = target_dir.join(TARGET_NAME).join("release/libvespertine.a");
+    let archive = target_dir.join(USERLAND_TARGET).join("release/libvespertine.a");
     let include = root.join("lib/libvespertine/include/vespertine");
 
     let staged = packages::stage(

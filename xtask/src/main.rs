@@ -18,7 +18,16 @@ use clap::{Parser, Subcommand};
 
 pub const TOOLCHAIN_DIR: &str = "projects/vespertine/toolchain";
 
-const TARGET_NAME: &str = "x86_64-unknown-none";
+const KERNEL_TARGET: &str = "x86_64-unknown-none";
+const USERLAND_TARGET: &str = "x86_64-unknown-vespertine";
+
+fn userland_target(root: &Path, cargo: &mut Command) {
+    cargo
+        .arg("--target")
+        .arg(root.join("targets").join(USERLAND_TARGET).with_extension("json"))
+        .args(["-Zjson-target-spec", "-Zbuild-std=core,alloc,compiler_builtins", "-Zbuild-std-features=compiler-builtins-mem"]);
+}
+
 #[derive(Parser)]
 #[command(name = "xtask", about = "vespertine build & run toolchain")]
 struct Cli {

@@ -201,25 +201,26 @@ pub struct Provider {
 pub const PROVIDERS: &[Provider] = &[
     Provider { name: "vlog", memory: 16 * MIB, trees: &[("/System/Logs", WRITE_TREE)], services: &[], devices: &[("Serial", R::WRITE)] },
     Provider { name: "auth", memory: 16 * MIB, trees: &[("/System/Accounts", READ_TREE)], services: &["Log"], devices: &[] },
-    Provider {
-        name: "vreg",
-        memory: 16 * MIB,
-        trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
-        services: &["Log"],
-        devices: &[],
-    },
+    Provider { name: "vreg", memory: 16 * MIB, trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)], services: &["Log"], devices: &[] },
 ];
+
+pub const NETWORK: Provider = Provider { name: "vnet", memory: 64 * MIB, trees: &[], services: &["Log"], devices: &[("Link0", R::READ)] };
+
 pub struct Running {
     pub name: alloc::string::String,
     pub process: Process,
 }
 
-/// construct a provider and wait until it announces readiness
+pub fn readiness() -> Result<(Owned, Owned), Error> {
+    let event = Owned::new(HandleID(sys_create_event()?));
+    let grant = Owned::new(sys_duplicate(event.id(), R::MUTATE, R::new())?);
+    Ok((event, grant))
+}
+
 pub fn start(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<Running, Error> {
     let context = |error: Error| error.context(format_args!("starting provider '{}'", provider.name));
 
-    let event = Owned::new(HandleID(sys_create_event().map_err(|error| context(error.into()))?));
-    let ready = Owned::new(sys_duplicate(event.id(), R::MUTATE, R::new()).map_err(|error| context(error.into()))?);
+    let (event, ready) = readiness().map_err(context)?;
     let spec = provider_spec(caps, view, provider, ready).map_err(context)?;
     let process = construct(caps.procman, spec).map_err(context)?;
 
@@ -297,7 +298,7 @@ pub fn create_pool(memory_manager: HandleID, limit: usize) -> Result<Owned, Erro
     Ok(Owned::new(HandleID(pool)))
 }
 
-fn await_ready(event: &Owned, process: &Process) -> Result<(), Error> {
+pub fn await_ready(event: &Owned, process: &Process) -> Result<(), Error> {
     let deadline = get_monotonic_time()?.saturating_add(READY_TIMEOUT_NS);
     let mut waiter = Waiter::new().on(event.id(), vstd::ready::SIGNAL).on(process.handle(), Signal::TERMINATED);
 

@@ -94,18 +94,22 @@ static mut INITIAL_PACKAGE: *const ProcessInitPackage = null();
 
 pub fn get_init_pkg() -> *const ProcessInitPackage { unsafe { INITIAL_PACKAGE } }
 
+#[unsafe(naked)]
 #[unsafe(no_mangle)]
-pub extern "sysv64" fn _start(initpkg_ptr: *const ProcessInitPackage) -> ! {
-    unsafe {
-        INITIAL_PACKAGE = initpkg_ptr;
-    }
+pub unsafe extern "sysv64" fn _start() -> ! {
+    core::arch::naked_asm!(
+        "xor ebp, ebp",
+        "and rsp, -16",
+        "call {start}",
+        "ud2",
+        start = sym start,
+    )
+}
 
+extern "sysv64" fn start(initpkg_ptr: *const ProcessInitPackage) -> ! {
+    unsafe { INITIAL_PACKAGE = initpkg_ptr };
     init_heap();
-
-    unsafe {
-        main(initpkg_ptr);
-    }
-
+    unsafe { main(initpkg_ptr) };
     sys_terminate(0);
 }
 

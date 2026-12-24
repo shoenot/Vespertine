@@ -1,7 +1,7 @@
 use core::{ptr, sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64}};
 
 use vespertine_abi::{HandleID, VmFlags};
-use vsys::{sys_allocate_contiguous_vmo, sys_allocate_vmo, sys_close, sys_map_vmo, sys_munmap};
+use vsys::{sys_allocate_contiguous_vmo, sys_allocate_vmo, sys_close, sys_create_sub_pool, sys_map_vmo, sys_munmap};
 
 use crate::{Error, StdResult, env};
 
@@ -18,6 +18,31 @@ unsafe impl SharedAtomic for AtomicU64 {}
 pub struct Vmo {
     handle: HandleID,
     size: usize,
+}
+
+#[derive(Debug)]
+pub struct MemoryPool {
+    handle: HandleID,
+}
+
+impl MemoryPool {
+    pub fn create(limit: usize) -> StdResult<Self> { 
+        Ok(Self { handle: sys_create_sub_pool(env::memory_pool(), limit)? })
+    }
+
+    pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
+
+    pub fn handle(&self) -> HandleID { self.handle }
+
+    pub fn allocate(&self, size: usize) -> StdResult<Vmo> {
+        Ok(Vmo::from_handle(sys_allocate_vmo(self.handle, size)?, size))
+    }
+}
+
+impl Drop for MemoryPool {
+    fn drop(&mut self) {
+        let _ = sys_close(self.handle);
+    }
 }
 
 #[derive(Debug)]

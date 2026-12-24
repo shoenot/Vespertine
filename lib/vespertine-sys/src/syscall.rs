@@ -370,6 +370,10 @@ pub fn sys_allocate_contiguous_vmo(pool: HandleID, size: usize) -> SyscallResult
     sys_invoke(pool, &Invocation::MemPool(op)).map(HandleID)
 }
 
+pub fn sys_create_sub_pool(pool: HandleID, limit: usize) -> SyscallResult<HandleID> {
+    sys_invoke(pool, &Invocation::MemPool(MemPoolOp::CreateSubPool { limit })).map(HandleID)
+}
+
 //----------------------------------------------------------//
 //--------------------- PROCESS HELPERS --------------------//
 //----------------------------------------------------------//
@@ -616,5 +620,10 @@ unsafe impl ViewReply for DeviceInfo {
 //----------------------------------------------------------//
 
 pub fn sys_set_event(handle: HandleID, signals: Signal) -> SyscallResult<()> {
-    sys_invoke(handle, &Invocation::SetEvent { signals }).map(|_| ())
+    sys_update_event(handle, signals, Signal::USER_0 | Signal::USER_1 | Signal::USER_2)
+}
+
+pub fn sys_update_event(handle: HandleID, set: Signal, clear: Signal) -> SyscallResult<()> {
+    let op = &Invocation::SetEvent { set, clear };
+    sys_invoke(handle, op).map(|_| ())
 }

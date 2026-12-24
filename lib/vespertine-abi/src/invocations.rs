@@ -60,7 +60,8 @@ pub enum Invocation {
     },
     #[rights(MUTATE)]
     SetEvent {
-        signals: Signal,
+        set: Signal,
+        clear: Signal,
     },
 
     // non generic invocations

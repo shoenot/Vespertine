@@ -47,7 +47,7 @@ impl DriverEnd {
     pub fn refill(&mut self) -> StdResult<()> {
         for raw in self.rx_free.drain()? {
             if self.spare.len() == self.pool.buffers() as usize {
-                return Err(Error::io("netstack handed over more receive buffers than exist".into()));
+                return Err(Error::io("vnet handed over more receive buffers than exist".into()));
             }
             self.spare.push(self.pool.buffer(raw)?);
         }
