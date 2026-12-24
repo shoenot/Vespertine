@@ -20,7 +20,12 @@ use core::ptr::{
 use core::sync::atomic::AtomicUsize;
 
 use vespertine_abi::{
-    HandleID, Invocation, MemPoolOp, ProcessInitPackage, VmFlags, VmoOp,
+    HandleID,
+    Invocation,
+    MemPoolOp,
+    ProcessInitPackage,
+    VmFlags,
+    VmoOp,
 };
 use vespertine_common::slab::SlabAllocator;
 use vsys::{

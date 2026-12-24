@@ -4,31 +4,89 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::fmt;
-use core::sync::atomic::{AtomicBool, Ordering};
-
-use async_trait::async_trait;
-use hal::mmu::{PageFlags, PhysAddr};
-use vespertine_abi::{
-    AccessRights, BusKind, DEVICE_NODE_PROPERTIES, Delegation, DeviceCache, DeviceInfo, DeviceInventoryOp, DeviceNode,
-    DeviceNodeFlags, DeviceNodeId, DeviceOp, DeviceProperty, DeviceResource, DmaDirection, InterruptAffinity,
-    InterruptConfig, Invocation, PropertyKey, ResourceFlags, ResourceKind, View,
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
 };
 
-use crate::drivers::pci::enumerate::{BarKind, FunctionKind};
-use crate::drivers::pci::function::{BarCache, Baseline, PciDevice, PciError, kernel_owned, reset};
-use crate::drivers::pci::msi::{MsiCapability, MsixTable};
-use crate::drivers::pci::{self, PciAddress, PciFunction};
+use async_trait::async_trait;
+use hal::mmu::{
+    PageFlags,
+    PhysAddr,
+};
+use vespertine_abi::{
+    AccessRights,
+    BusKind,
+    DEVICE_NODE_PROPERTIES,
+    Delegation,
+    DeviceCache,
+    DeviceInfo,
+    DeviceInventoryOp,
+    DeviceNode,
+    DeviceNodeFlags,
+    DeviceNodeId,
+    DeviceOp,
+    DeviceProperty,
+    DeviceResource,
+    DmaDirection,
+    InterruptAffinity,
+    InterruptConfig,
+    Invocation,
+    PropertyKey,
+    ResourceFlags,
+    ResourceKind,
+    View,
+};
+
+use crate::drivers::pci::enumerate::{
+    BarKind,
+    FunctionKind,
+};
+use crate::drivers::pci::function::{
+    BarCache,
+    Baseline,
+    PciDevice,
+    PciError,
+    kernel_owned,
+    reset,
+};
+use crate::drivers::pci::msi::{
+    MsiCapability,
+    MsixTable,
+};
+use crate::drivers::pci::{
+    self,
+    PciAddress,
+    PciFunction,
+};
 use crate::executor::Executor;
-use crate::interrupts::alloc::{Affinity, VectorBlock, free};
+use crate::interrupts::alloc::{
+    Affinity,
+    VectorBlock,
+    free,
+};
 use crate::klogln;
 use crate::memory::vmo::DeviceVmo;
-use crate::object::dma::{DmaMapping, DmaPins};
+use crate::object::dma::{
+    DmaMapping,
+    DmaPins,
+};
 use crate::object::interrupt::Interrupt;
-use crate::object::invoke::{InvocationError, InvokeContext};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
 use crate::object::vmo::VmoObject;
-use crate::object::{HandleAuthority, InvocationResult, KernelObject};
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    KernelObject,
+};
 use crate::process::current_process;
-use crate::sync::{IrqTicketLock, KernelOnceCell};
+use crate::sync::{
+    IrqTicketLock,
+    KernelOnceCell,
+};
 
 impl From<PciError> for InvocationError {
     fn from(error: PciError) -> Self {
@@ -96,7 +154,7 @@ pub fn init_inventory(kernel_drivers: &[PciAddress]) {
                 function,
                 kernel_owned: kernel_owned(function) || kernel_drivers.contains(&function.addr),
                 claimed: AtomicBool::new(false),
-                baseline: Baseline::capture(function)
+                baseline: Baseline::capture(function),
             })
             .collect()
     });
@@ -106,14 +164,10 @@ pub fn init_inventory(kernel_drivers: &[PciAddress]) {
 pub fn inventory() -> Arc<DeviceInventory> { INVENTORY.get().expect("device inventory not initialized").clone() }
 
 fn node_id(addr: PciAddress) -> DeviceNodeId {
-    DeviceNodeId(
-        u64::from(addr.segment) << 16 | u64::from(addr.bus) << 8 | u64::from(addr.device) << 3 | u64::from(addr.function),
-    )
+    DeviceNodeId(u64::from(addr.segment) << 16 | u64::from(addr.bus) << 8 | u64::from(addr.device) << 3 | u64::from(addr.function))
 }
 
-pub fn bytes_of<T: Copy>(value: &T) -> &[u8] {
-    unsafe { core::slice::from_raw_parts((value as *const T).cast(), size_of::<T>()) }
-}
+pub fn bytes_of<T: Copy>(value: &T) -> &[u8] { unsafe { core::slice::from_raw_parts((value as *const T).cast(), size_of::<T>()) } }
 
 const NO_PROPERTY: DeviceProperty = DeviceProperty { key: PropertyKey(0), reserved: 0, value: 0 };
 
@@ -255,10 +309,8 @@ impl KernelObject for DeviceInventory {
                 let pci = PciDevice::open(node.function).await;
                 let state = Arc::new(DeviceState { node, pci, dma: IrqTicketLock::new(Dma { bus_master: false, parked: Vec::new() }) });
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let authority = HandleAuthority::direct(
-                    AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE,
-                    Delegation::Explicit,
-                );
+                let authority =
+                    HandleAuthority::direct(AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE, Delegation::Explicit);
                 Ok(process.handles.write().insert_with_authority(Arc::new(Device(state)), authority).0)
             },
             _ => Err(InvocationError::UnsupportedOperation),

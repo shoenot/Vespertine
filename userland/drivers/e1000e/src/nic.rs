@@ -1,11 +1,38 @@
-use alloc::{format, rc::Rc};
-use vasync::Handle;
-use vdriver::{mmio::Mmio, network::NetworkInterfaceController};
-use vlink::control::{LinkState, MacAddress, NetworkStats};
-use vespertine_abi::{DeviceCache, ResourceKind};
-use vstd::{Error, StdResult, device::Device, log::SystemLog, misc::scaled_filesize, time::Time};
+use alloc::format;
+use alloc::rc::Rc;
 
-use crate::{desc::{MAX_FRAME_LEN, RING_LEN}, regs::*, rx::RxRing, stats::{HwCounters, SoftCounters}, tx::TxRing};
+use vasync::Handle;
+use vdriver::mmio::Mmio;
+use vdriver::network::NetworkInterfaceController;
+use vespertine_abi::{
+    DeviceCache,
+    ResourceKind,
+};
+use vlink::control::{
+    LinkState,
+    MacAddress,
+    NetworkStats,
+};
+use vstd::device::Device;
+use vstd::log::SystemLog;
+use vstd::misc::scaled_filesize;
+use vstd::time::Time;
+use vstd::{
+    Error,
+    StdResult,
+};
+
+use crate::desc::{
+    MAX_FRAME_LEN,
+    RING_LEN,
+};
+use crate::regs::*;
+use crate::rx::RxRing;
+use crate::stats::{
+    HwCounters,
+    SoftCounters,
+};
+use crate::tx::TxRing;
 
 /// interrupt ceiling: 976 x 256 ns = 250 us between interrupts, within the datasheet's suggested 651-5580
 const INTERRUPTS_PER_SECOND: u32 = 4000;
@@ -36,12 +63,14 @@ impl Nic {
         for (i, resource) in info.resources.iter().enumerate() {
             match resource.kind {
                 ResourceKind::ABSENT => {},
-                ResourceKind::MEMORY => log.info(&format!("BAR{}: Memory, size: {}", i, scaled_filesize(resource.size as u128, 1024, 0)))?,
+                ResourceKind::MEMORY => {
+                    log.info(&format!("BAR{}: Memory, size: {}", i, scaled_filesize(resource.size as u128, 1024, 0)))?
+                },
                 ResourceKind::IO => log.info(&format!("BAR{}: I/O, size: {}", i, scaled_filesize(resource.size as u128, 1024, 0)))?,
                 _ => log.warn("unknown resourcekind found")?,
             }
         }
-        if info.msi_vectors > 0 { 
+        if info.msi_vectors > 0 {
             log.info(&format!("{} MSI vectors", info.msi_vectors))?;
         } else {
             log.error("zero MSI vectors!")?;
@@ -52,7 +81,7 @@ impl Nic {
         let mmio = Mmio::new(&dev, 0, DeviceCache::Uncached)?;
         let rx = RxRing::new(&dev)?;
         let tx = TxRing::new(&dev)?;
-        
+
         let mut nic = Self {
             log,
             mmio,
@@ -77,15 +106,21 @@ impl Nic {
         Time::sleep_ms(10)?;
 
         self.mmio.set_bits(CTRL, Ctrl::GIO_MASTER_DISABLE.bits());
-        self.mmio.poll(handle, STATUS, 100_000, 80_000_000, |reg| (reg & Status::GIO_MASTER_ENABLE.bits()) == 0).await
+        self.mmio
+            .poll(handle, STATUS, 100_000, 80_000_000, |reg| (reg & Status::GIO_MASTER_ENABLE.bits()) == 0)
+            .await
             .map_err(|error| error.context("could not disable GIO"))?;
 
         self.mmio.set_bits(CTRL, Ctrl::RST.bits());
         Time::sleep_ms(1)?;
 
-        self.mmio.poll(handle, CTRL, 1_000_000, 50 * 1_000_000, |ctrl| ctrl & Ctrl::RST.bits() == 0).await
+        self.mmio
+            .poll(handle, CTRL, 1_000_000, 50 * 1_000_000, |ctrl| ctrl & Ctrl::RST.bits() == 0)
+            .await
             .map_err(|error| error.context("reset didn't complete"))?;
-        self.mmio.poll(handle, EEC, 1_000_000, 50 * 1_000_000, |eecd| eecd & Eec::AUTO_RD.bits() != 0).await
+        self.mmio
+            .poll(handle, EEC, 1_000_000, 50 * 1_000_000, |eecd| eecd & Eec::AUTO_RD.bits() != 0)
+            .await
             .map_err(|error| error.context("NVM auto-read didn't complete"))?;
 
         self.mmio.write(IMC, u32::MAX);
@@ -112,8 +147,7 @@ impl Nic {
 
         let ral = self.mmio.read(RAL);
         let rah = self.mmio.read(RAH);
-        self.mac_address = receive_address(ral, Rah(rah))
-            .ok_or_else(|| Error::not_found("MAC address not set".into()))?;
+        self.mac_address = receive_address(ral, Rah(rah)).ok_or_else(|| Error::not_found("MAC address not set".into()))?;
 
         self.log.info(&format!("MAC Address: {}", self.mac_address))?;
 
@@ -139,7 +173,9 @@ impl Nic {
     pub fn update_link(&mut self) -> StdResult<()> {
         let status = Status(self.mmio.read(STATUS));
         let state = status.contains(Status::LU).then(|| Link { speed: status.speed(), duplex: status.duplex() });
-        if self.link_state == state { return Ok(()) };
+        if self.link_state == state {
+            return Ok(());
+        };
         self.link_state = state;
         match state {
             Some(link) => {
@@ -181,7 +217,9 @@ impl NetworkInterfaceController for Nic {
 
     fn service(&mut self) -> StdResult<()> {
         let cause = Cause(self.mmio.read(ICR));
-        if cause.contains(Cause::LSC) { self.update_link()? };
+        if cause.contains(Cause::LSC) {
+            self.update_link()?
+        };
         Ok(())
     }
 

@@ -608,9 +608,14 @@ pub fn sys_device_acquire(inventory: HandleID, node: DeviceNodeId) -> SyscallRes
 
 unsafe impl ViewReply for DeviceInfo {
     const VIEW: View = View::Device;
-    fn empty() -> Self { 
-        DeviceInfo { node: DeviceNodeId(0), config_len: 0, msix_vectors: 0, msi_vectors: 0, reserved: 0, 
-            resources: [DeviceResource { kind: ResourceKind::ABSENT, flags: ResourceFlags::new(), size: 0 }; 6] 
+    fn empty() -> Self {
+        DeviceInfo {
+            node: DeviceNodeId(0),
+            config_len: 0,
+            msix_vectors: 0,
+            msi_vectors: 0,
+            reserved: 0,
+            resources: [DeviceResource { kind: ResourceKind::ABSENT, flags: ResourceFlags::new(), size: 0 }; 6],
         }
     }
 }

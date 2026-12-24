@@ -2,9 +2,17 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::task::Waker;
 
-use vespertine_abi::{HandleID, PortEvent, PortEventKind, Signal};
+use vespertine_abi::{
+    HandleID,
+    PortEvent,
+    PortEventKind,
+    Signal,
+};
 use vstd::StdResult;
-use vstd::port::{Port, Subscription};
+use vstd::port::{
+    Port,
+    Subscription,
+};
 
 const BATCH: usize = 64;
 const EMPTY: PortEvent = PortEvent { cookie: 0, observed: Signal::new(), kind: PortEventKind::Signaled };

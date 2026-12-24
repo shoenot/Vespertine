@@ -1,4 +1,7 @@
-use core::future::{Future, poll_fn};
+use core::future::{
+    Future,
+    poll_fn,
+};
 use core::pin::pin;
 use core::task::Poll;
 
@@ -29,5 +32,6 @@ pub async fn try_join<E>(a: impl Future<Output = Result<(), E>>, b: impl Future<
             b_done = true;
         }
         if a_done && b_done { Poll::Ready(Ok(())) } else { Poll::Pending }
-    }).await
+    })
+    .await
 }

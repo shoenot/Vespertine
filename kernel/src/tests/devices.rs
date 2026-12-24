@@ -4,20 +4,50 @@ use alloc::vec;
 use hal::mmu::DIRECT_MAP_OFFSET;
 use vespertine_abi::op::MemPoolOp;
 use vespertine_abi::{
-    AccessRights, DeviceCache, DeviceInfo, DeviceInventoryOp, DeviceNode, DeviceNodeFlags, DeviceOp, DmaDirection,
-    DmaSegment, HandleID, InterruptAffinity, InterruptConfig, Invocation, PropertyKey, Signal, View,
+    AccessRights,
+    DeviceCache,
+    DeviceInfo,
+    DeviceInventoryOp,
+    DeviceNode,
+    DeviceNodeFlags,
+    DeviceOp,
+    DmaDirection,
+    DmaSegment,
+    HandleID,
+    InterruptAffinity,
+    InterruptConfig,
+    Invocation,
+    PropertyKey,
+    Signal,
+    View,
 };
-use vespertine_hw::pci::regs::{Command, header};
+use vespertine_hw::pci::regs::{
+    Command,
+    header,
+};
 
 use crate::drivers::pci::config::read_16;
 use crate::executor::async_sleep::sleep_async_ns;
 use crate::klogln;
-use crate::memory::{Frame4K, PAGE_SIZE_4K, hal_map_mmio};
+use crate::memory::{
+    Frame4K,
+    PAGE_SIZE_4K,
+    hal_map_mmio,
+};
 use crate::object::device::inventory;
-use crate::object::invoke::InvocationError::{AccessDenied, InvalidArgument, ResourceBusy};
+use crate::object::invoke::InvocationError::{
+    AccessDenied,
+    InvalidArgument,
+    ResourceBusy,
+};
 use crate::object::invoke::InvokeContext;
 use crate::object::mempool::MemPool;
-use crate::object::vfs::{kernel_close, kernel_duplicate, kernel_invoke, kernel_register_obj};
+use crate::object::vfs::{
+    kernel_close,
+    kernel_duplicate,
+    kernel_invoke,
+    kernel_register_obj,
+};
 use crate::object::vmo::VmoObject;
 use crate::process::current_process;
 
@@ -40,8 +70,7 @@ fn property(node: &DeviceNode, key: PropertyKey) -> Option<u64> {
 }
 
 fn is(node: &DeviceNode, (vendor, device): (u16, u16)) -> bool {
-    property(node, PropertyKey::PCI_VENDOR) == Some(u64::from(vendor)) &&
-        property(node, PropertyKey::PCI_DEVICE) == Some(u64::from(device))
+    property(node, PropertyKey::PCI_VENDOR) == Some(u64::from(vendor)) && property(node, PropertyKey::PCI_DEVICE) == Some(u64::from(device))
 }
 
 /// the VMO behind a handle, for looking inside it
@@ -69,9 +98,7 @@ unsafe fn write_register(registers: usize, offset: usize, value: u32) {
     unsafe { core::ptr::write_volatile((registers + offset) as *mut u32, value) }
 }
 
-unsafe fn read_register(registers: usize, offset: usize) -> u32 {
-    unsafe { core::ptr::read_volatile((registers + offset) as *const u32) }
-}
+unsafe fn read_register(registers: usize, offset: usize) -> u32 { unsafe { core::ptr::read_volatile((registers + offset) as *const u32) } }
 
 /// waits up to 100 ms for the interrupt to become readable
 async fn fired(handle: HandleID) -> bool {
@@ -171,8 +198,7 @@ pub(super) async fn run() {
     let pool = kernel_register_obj(Arc::new(MemPool::new(Some(64 * PAGE_SIZE_4K), None)), AccessRights::CREATE);
     let allocate = Invocation::MemPool(MemPoolOp::AllocateContiguousVmo { size: DMA_PAGES * PAGE_SIZE_4K });
     let buffer = HandleID(kernel_invoke(pool, allocate, ctx).await.unwrap());
-    let map_dma =
-        |vmo, direction| Invocation::Device(DeviceOp::MapDma { vmo, offset: 0, len: DMA_PAGES * PAGE_SIZE_4K, direction });
+    let map_dma = |vmo, direction| Invocation::Device(DeviceOp::MapDma { vmo, offset: 0, len: DMA_PAGES * PAGE_SIZE_4K, direction });
     let mapping = HandleID(kernel_invoke(device, map_dma(buffer, DmaDirection::Bidirectional), ctx).await.unwrap());
 
     let mut segments = [DmaSegment { address: 0, len: 0 }; 4];

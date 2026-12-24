@@ -1,5 +1,3 @@
-
-
 use vespertine_abi::packet::{
     PUBLISH_HAS_DISPLAY,
     PUBLISH_NONBLOCK,

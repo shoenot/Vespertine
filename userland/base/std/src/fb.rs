@@ -1,7 +1,11 @@
 use core::slice;
 
 use vespertine_abi::{
-    AccessRights, HandleID, Invocation, VmFlags, VmoOp,
+    AccessRights,
+    HandleID,
+    Invocation,
+    VmFlags,
+    VmoOp,
 };
 use vsys::{
     sys_close,

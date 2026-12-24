@@ -5,7 +5,8 @@ use vespertine_abi::{
 };
 use vsys::{
     sys_close,
-    sys_invoke, sys_set_event,
+    sys_invoke,
+    sys_set_event,
 };
 
 use crate::{

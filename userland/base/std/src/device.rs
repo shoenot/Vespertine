@@ -3,18 +3,46 @@ use alloc::vec::Vec;
 
 use vespertine_abi::HandleID;
 pub use vespertine_abi::{
-    BusKind, DEVICE_NODE_PROPERTIES, DeviceCache, DeviceInfo, DeviceNode, DeviceNodeFlags, DeviceNodeId, DeviceProperty,
-    DeviceResource, DmaDirection, DmaSegment, InterruptAffinity, InterruptConfig, PropertyKey, ResourceFlags, ResourceKind,
+    BusKind,
+    DEVICE_NODE_PROPERTIES,
+    DeviceCache,
+    DeviceInfo,
+    DeviceNode,
+    DeviceNodeFlags,
+    DeviceNodeId,
+    DeviceProperty,
+    DeviceResource,
+    DmaDirection,
+    DmaSegment,
+    InterruptAffinity,
+    InterruptConfig,
+    PropertyKey,
+    ResourceFlags,
+    ResourceKind,
 };
 use vespertine_hw::pci::config::ConfigSpace;
 use vsys::{
-    sys_close, sys_describe, sys_device_acquire, sys_device_configure_interrupts, sys_device_create_interrupt,
-    sys_device_map_dma, sys_device_map_resource, sys_device_set_bus_master, sys_read, sys_write,
+    sys_close,
+    sys_describe,
+    sys_device_acquire,
+    sys_device_configure_interrupts,
+    sys_device_create_interrupt,
+    sys_device_map_dma,
+    sys_device_map_resource,
+    sys_device_set_bus_master,
+    sys_read,
+    sys_write,
 };
 
 use crate::interrupt::Interrupt;
-use crate::vmo::{MappedVmo, Vmo};
-use crate::{Error, StdResult};
+use crate::vmo::{
+    MappedVmo,
+    Vmo,
+};
+use crate::{
+    Error,
+    StdResult,
+};
 
 unsafe trait Record: Copy {}
 
@@ -84,12 +112,10 @@ impl DeviceInventory {
     pub fn nodes(&self) -> StdResult<Vec<DeviceNode>> { read_records(self.handle) }
 
     /// exclusive: fails with ResourceBusy while another Device for the node is live
-    pub fn acquire(&self, node: DeviceNodeId) -> StdResult<Device> {
-        Ok(Device::from_handle(sys_device_acquire(self.handle, node)?))
-    }
+    pub fn acquire(&self, node: DeviceNodeId) -> StdResult<Device> { Ok(Device::from_handle(sys_device_acquire(self.handle, node)?)) }
 }
 
-/// claim is released (and the device reset) only once this handle 
+/// claim is released (and the device reset) only once this handle
 /// and every BAR mapping, Interrupt and DmaMapping made from it are gone
 #[derive(Debug)]
 pub struct Device {
@@ -186,5 +212,3 @@ impl DmaMapping {
 impl Drop for DmaMapping {
     fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
-
-

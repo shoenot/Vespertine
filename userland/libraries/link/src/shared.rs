@@ -4,9 +4,15 @@ use alloc::sync::Arc;
 use vespertine_abi::Signal;
 use vstd::event::Event;
 use vstd::vmo::SharedVmo;
-use vstd::{Error, StdResult};
+use vstd::{
+    Error,
+    StdResult,
+};
 
-use crate::ring::{Entry, RingLayout};
+use crate::ring::{
+    Entry,
+    RingLayout,
+};
 
 pub const BUFFER_LEN: usize = 2048;
 pub const MAX_BUFFERS: u32 = 1 << 16;
@@ -110,9 +116,7 @@ impl LinkLayout {
 }
 
 impl Pool {
-    pub(crate) fn new(region: Arc<SharedVmo>, layout: &LinkLayout, buffers: u32) -> Self {
-        Self { region, offset: layout.pool, buffers }
-    }
+    pub(crate) fn new(region: Arc<SharedVmo>, layout: &LinkLayout, buffers: u32) -> Self { Self { region, offset: layout.pool, buffers } }
 
     pub(crate) fn region(&self) -> &SharedVmo { &self.region }
 

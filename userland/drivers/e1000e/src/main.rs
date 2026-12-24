@@ -2,22 +2,36 @@
 #![no_main]
 extern crate alloc;
 
-use alloc::{rc::Rc, string::ToString};
+use alloc::rc::Rc;
+use alloc::string::ToString;
 
-use vasync::{Handle, Runtime, interrupt::AsyncInterrupt};
-use vdriver::network::{publish_link, serve};
-use vespertine_abi::{InterruptAffinity, InterruptConfig};
-use vstd::{Error, StdResult, log::SystemLog};
-use alloc::format;
+use vasync::interrupt::AsyncInterrupt;
+use vasync::{
+    Handle,
+    Runtime,
+};
+use vdriver::network::{
+    publish_link,
+    serve,
+};
+use vespertine_abi::{
+    InterruptAffinity,
+    InterruptConfig,
+};
+use vstd::log::SystemLog;
+use vstd::{
+    Error,
+    StdResult,
+};
 
-use crate::{nic::Nic, regs::*};
+use crate::nic::Nic;
 
-pub mod regs;
 pub mod desc;
-pub mod rx;
-pub mod tx;
 pub mod nic;
+pub mod regs;
+pub mod rx;
 pub mod stats;
+pub mod tx;
 
 const PENDING_WAITS: usize = 16;
 
@@ -51,4 +65,3 @@ async fn drive(handle: Handle, log: Rc<SystemLog>) -> StdResult<()> {
     let accept = publish_link(&handle)?;
     serve(&handle, &mut nic, &interrupt, &accept, &log).await
 }
-

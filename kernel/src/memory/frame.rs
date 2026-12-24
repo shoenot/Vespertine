@@ -1,17 +1,17 @@
+use alloc::vec::Vec;
 use core::sync::atomic::{
     AtomicBool,
     Ordering,
 };
 
-use alloc::vec::Vec;
 use hal::mmu::{
     DIRECT_MAP_OFFSET,
     PageSize,
 };
 
+use crate::memory::ALLOCATOR;
 use crate::memory::pmm::buddy_free_load;
 use crate::memory::vmo::reclaim_page_cache;
-use crate::memory::ALLOCATOR;
 
 /// free frames kept in reserve. below this, frame allocations give back page cache first
 /// so that the kernel heap can still finds pages.

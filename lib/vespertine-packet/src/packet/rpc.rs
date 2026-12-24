@@ -9,6 +9,11 @@ use vespertine_abi::packet::{
     MAX_SERVICE_PAYLOAD,
 };
 
+use crate::Error;
+use crate::io::{
+    IoError,
+    Write,
+};
 use crate::packet::{
     PacketRef,
     write_packet,
@@ -17,10 +22,6 @@ use crate::payload::{
     PayloadReader,
     write_u32,
 };
-use crate::{
-    Error,
-};
-use crate::io::{IoError, Write};
 
 // both request and reply have an 8 byte prefix
 const PREFIX_LEN: usize = 8;

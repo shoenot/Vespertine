@@ -3,15 +3,12 @@ use vespertine_common::bitflags;
 
 use crate::WireField;
 
-
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DeviceNodeId(pub u64);
 
 impl WireField for DeviceNodeId {
-    fn decode(bytes: &[u8], at: usize) -> Result<Self, crate::SysError> {
-        Ok(Self(u64::decode(bytes, at)?))
-    }
+    fn decode(bytes: &[u8], at: usize) -> Result<Self, crate::SysError> { Ok(Self(u64::decode(bytes, at)?)) }
 }
 
 #[repr(transparent)]

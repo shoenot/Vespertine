@@ -66,7 +66,7 @@ impl Event {
             let new = (old & !clear.bits()) | set.bits();
             state.signals = Signal(new);
             if new & !old == 0 {
-                return Ok(())
+                return Ok(());
             }
             state.waiters.take_wakers()
         };

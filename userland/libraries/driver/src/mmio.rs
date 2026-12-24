@@ -1,16 +1,30 @@
-use core::{marker::PhantomData, ops::{BitAnd, BitOr, BitXor, Not}, sync::atomic::{Ordering, compiler_fence}};
-
 use alloc::format;
+use core::marker::PhantomData;
+use core::ops::{
+    BitAnd,
+    BitOr,
+    BitXor,
+    Not,
+};
+use core::sync::atomic::{
+    Ordering,
+    compiler_fence,
+};
 
 use vasync::Handle;
 use vespertine_abi::DeviceCache;
-use vstd::{Error, StdResult, device::Device, time::{Time, get_monotonic_time}, vmo::MappedVmo};
+use vstd::device::Device;
+use vstd::time::{
+    Time,
+    get_monotonic_time,
+};
+use vstd::vmo::MappedVmo;
+use vstd::{
+    Error,
+    StdResult,
+};
 
-pub trait RegValue: Copy 
-    + Not<Output = Self> 
-    + BitOr<Output = Self> 
-    + BitAnd<Output = Self>
-    + BitXor<Output = Self> {}
+pub trait RegValue: Copy + Not<Output = Self> + BitOr<Output = Self> + BitAnd<Output = Self> + BitXor<Output = Self> {}
 
 impl RegValue for u8 {}
 impl RegValue for u16 {}
@@ -29,10 +43,7 @@ impl<T: RegValue> Reg<T> {
 
     /// stride is the number of bytes between indexed elements
     pub const fn at(self, index: usize, stride: usize) -> Self {
-        Self::new(self.offset
-            .checked_add(index.checked_mul(stride).expect("integer overflow"))
-            .expect("integer overflow")
-        )
+        Self::new(self.offset.checked_add(index.checked_mul(stride).expect("integer overflow")).expect("integer overflow"))
     }
 }
 
@@ -41,9 +52,7 @@ pub struct Mmio {
 }
 
 impl Mmio {
-    pub fn new(device: &Device, bar: u32, cache: DeviceCache) -> StdResult<Self> {
-        Ok(Self { region: device.map_resource(bar, cache)? })
-    }
+    pub fn new(device: &Device, bar: u32, cache: DeviceCache) -> StdResult<Self> { Ok(Self { region: device.map_resource(bar, cache)? }) }
 
     pub fn len(&self) -> usize { self.region.len() }
 
@@ -55,7 +64,7 @@ impl Mmio {
             reg.offset,
             self.region.len()
         );
-        unsafe { self.region.as_ptr().add(reg.offset).cast() } 
+        unsafe { self.region.as_ptr().add(reg.offset).cast() }
     }
 
     pub fn read<T: RegValue>(&self, reg: Reg<T>) -> T {
@@ -72,11 +81,20 @@ impl Mmio {
     pub fn modify<T: RegValue>(&self, reg: Reg<T>, f: impl FnOnce(T) -> T) { self.write(reg, f(self.read(reg))) }
 
     /// re-reads 'reg' until 'done' accepts it, sleeping 'interval_ns' between reads
-    pub async fn poll<T: RegValue>(&self, handle: &Handle, reg: Reg<T>, interval_ns: usize, timeout_ns: usize, done: impl Fn(T) -> bool) -> StdResult<T> {
+    pub async fn poll<T: RegValue>(
+        &self,
+        handle: &Handle,
+        reg: Reg<T>,
+        interval_ns: usize,
+        timeout_ns: usize,
+        done: impl Fn(T) -> bool,
+    ) -> StdResult<T> {
         let deadline = get_monotonic_time()?.saturating_add(timeout_ns);
         loop {
             let value = self.read(reg);
-            if done(value) { return Ok(value) };
+            if done(value) {
+                return Ok(value);
+            };
             if get_monotonic_time()? >= deadline {
                 return Err(Error::io(format!("register {:#x} timed out", reg.offset)));
             }
@@ -84,12 +102,7 @@ impl Mmio {
         }
     }
 
-    pub fn set_bits<T: RegValue>(&self, reg: Reg<T>, set: T) {
-        self.modify(reg, |old| old | set);
-    }
+    pub fn set_bits<T: RegValue>(&self, reg: Reg<T>, set: T) { self.modify(reg, |old| old | set); }
 
-
-    pub fn clear_bits<T: RegValue>(&self, reg: Reg<T>, clear: T) {
-        self.modify(reg, |old| old & !clear);
-    }
+    pub fn clear_bits<T: RegValue>(&self, reg: Reg<T>, clear: T) { self.modify(reg, |old| old & !clear); }
 }

@@ -46,7 +46,5 @@ impl Port {
 }
 
 impl Drop for Port {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }

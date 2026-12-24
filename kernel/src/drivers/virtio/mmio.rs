@@ -1,14 +1,22 @@
 use core::ptr::null_mut;
 
-use crate::drivers::pci::config::{capabilities, read_8, read_32};
-use crate::drivers::pci::enumerate::{Bar, BarKind};
 use vespertine_hw::pci::regs::PciCapability;
+
+use crate::drivers::pci::config::{
+    capabilities,
+    read_8,
+    read_32,
+};
+use crate::drivers::pci::enumerate::{
+    Bar,
+    BarKind,
+};
 use crate::drivers::pci::{
-    self, PciAddress, PciFunction,
+    self,
+    PciAddress,
+    PciFunction,
 };
-use crate::memory::{
-    hal_map_mmio,
-};
+use crate::memory::hal_map_mmio;
 
 #[derive(Debug)]
 pub struct VirtioCapability {
@@ -85,14 +93,7 @@ pub fn init_virtio() -> Option<VirtioBlockDriver> {
         return None;
     }
 
-    Some(VirtioBlockDriver {
-        function,
-        common_cfg,
-        notify_base,
-        notify_off_multiplier,
-        isr_cfg,
-        device_cfg,
-    })
+    Some(VirtioBlockDriver { function, common_cfg, notify_base, notify_off_multiplier, isr_cfg, device_cfg })
 }
 
 fn virtio_capabilities(addr: PciAddress) -> impl Iterator<Item = VirtioCapability> {

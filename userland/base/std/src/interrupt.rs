@@ -1,5 +1,9 @@
 use vespertine_abi::HandleID;
-use vsys::{NO_DEADLINE, sys_close, sys_take};
+use vsys::{
+    NO_DEADLINE,
+    sys_close,
+    sys_take,
+};
 
 use crate::StdResult;
 

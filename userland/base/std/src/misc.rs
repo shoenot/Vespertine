@@ -1,6 +1,5 @@
-
-use alloc::string::String;
 use alloc::format;
+use alloc::string::String;
 
 static SUFFIXES: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 

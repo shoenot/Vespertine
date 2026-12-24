@@ -17,6 +17,7 @@ use vespertine_abi::{
     Signal,
 };
 
+use crate::drivers::pci::function::InterruptTarget;
 use crate::executor::waiter::{
     AsyncWaiter,
     WaiterList,
@@ -32,9 +33,7 @@ use crate::interrupts::trap::{
     register,
     unregister,
 };
-use crate::object::device::{
-    DeviceState,
-};
+use crate::object::device::DeviceState;
 use crate::object::invoke::{
     InvocationError,
     InvokeContext,
@@ -47,7 +46,6 @@ use crate::object::{
     take,
     take_buffer,
 };
-use crate::drivers::pci::function::InterruptTarget;
 use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]

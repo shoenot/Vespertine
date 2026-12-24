@@ -4,12 +4,12 @@ use vespertine_abi::packet::{
     MAX_FRAME_BODY,
     MAX_SERVICE_PAYLOAD,
 };
+
+use crate::Error;
 use crate::io::{
     IoError,
     Read,
 };
-
-use crate::Error;
 use crate::packet::Packet;
 use crate::packet::transport::{
     Assembly,

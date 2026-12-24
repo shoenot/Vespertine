@@ -7,7 +7,11 @@ use vespertine_abi::packet::{
     MAX_SERVICE_PAYLOAD,
 };
 
-use crate::io::{IoError, Write};
+use crate::Error;
+use crate::io::{
+    IoError,
+    Write,
+};
 use crate::packet::{
     PacketRef,
     write_packet,
@@ -15,9 +19,6 @@ use crate::packet::{
 use crate::payload::{
     PayloadReader,
     write_u32,
-};
-use crate::{
-    Error,
 };
 
 const ITEM_PREFIX_LEN: usize = 4;

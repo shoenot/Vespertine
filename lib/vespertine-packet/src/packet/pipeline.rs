@@ -16,10 +16,7 @@ use super::{
     PacketReader,
     format_packet_value,
 };
-use crate::{
-    Error,
-};
-
+use crate::Error;
 use crate::io::{
     IoError,
     Read,

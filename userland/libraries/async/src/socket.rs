@@ -1,12 +1,30 @@
 use core::task::Poll;
 
 use vespertine_abi::Signal;
-use vstd::packet::{Packet, PacketReader, PacketRef, PendingPacketWrite};
+use vstd::packet::{
+    Packet,
+    PacketReader,
+    PacketRef,
+    PendingPacketWrite,
+};
 use vstd::socket::Socket;
-use vstd::{Error, ErrorKind, Read, StdResult, Write};
+use vstd::{
+    Error,
+    ErrorKind,
+    Read,
+    StdResult,
+    Write,
+};
 
-use crate::{AsyncRead, AsyncWrite, Handle};
-use crate::readiness::{Readiness, would_block};
+use crate::readiness::{
+    Readiness,
+    would_block,
+};
+use crate::{
+    AsyncRead,
+    AsyncWrite,
+    Handle,
+};
 
 pub struct AsyncSocket {
     socket: Socket,
@@ -47,12 +65,7 @@ impl AsyncRead for AsyncSocket {
     async fn read(&self, buf: &mut [u8]) -> StdResult<usize> {
         let reader = self.socket.try_reader();
 
-        Readiness::new(
-            &self.handle,
-            self.socket.handle(),
-            Signal::READABLE,
-            || would_block(reader.read(buf)),
-        ).await
+        Readiness::new(&self.handle, self.socket.handle(), Signal::READABLE, || would_block(reader.read(buf))).await
     }
 }
 
@@ -61,11 +74,6 @@ impl AsyncWrite for AsyncSocket {
         let writer = self.socket.try_writer();
         let signals = Signal::WRITABLE | Signal::PEER_CLOSED;
 
-        Readiness::new(
-            &self.handle,
-            self.socket.handle(),
-            signals,
-            || would_block(writer.write(buf)),
-        ).await
+        Readiness::new(&self.handle, self.socket.handle(), signals, || would_block(writer.write(buf))).await
     }
 }

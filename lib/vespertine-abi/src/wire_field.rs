@@ -1,5 +1,12 @@
 use crate::{
-    AccessRights, CapabilityID, HandleID, ProcSignalSet, Signal, SysError, UserID, VmFlags,
+    AccessRights,
+    CapabilityID,
+    HandleID,
+    ProcSignalSet,
+    Signal,
+    SysError,
+    UserID,
+    VmFlags,
 };
 
 const BAD: SysError = SysError::InvalidArgument;

@@ -26,7 +26,10 @@ use vstd::packet::ServicePacketReader;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
-use vstd::time::{Time, get_monotonic_time};
+use vstd::time::{
+    Time,
+    get_monotonic_time,
+};
 use vstd::{
     Process,
     Write,

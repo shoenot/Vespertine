@@ -1,58 +1,61 @@
-use core::fmt::{self, Display};
+use core::fmt::{
+    self,
+    Display,
+};
 
 use vdriver::mmio::Reg;
 use vespertine_abi::bitflags;
 use vlink::control::MacAddress;
 
 // control
-pub const CTRL:     Reg<u32> = Reg::new(0x0000);
-pub const STATUS:   Reg<u32> = Reg::new(0x0008);
-pub const EEC:      Reg<u32> = Reg::new(0x0010);
+pub const CTRL: Reg<u32> = Reg::new(0x0000);
+pub const STATUS: Reg<u32> = Reg::new(0x0008);
+pub const EEC: Reg<u32> = Reg::new(0x0010);
 pub const CTRL_EXT: Reg<u32> = Reg::new(0x0018);
 
-// flow control 
-pub const FCAL:     Reg<u32> = Reg::new(0x0028);
-pub const FCAH:     Reg<u32> = Reg::new(0x002C);
-pub const FCT:      Reg<u32> = Reg::new(0x0030);
-pub const FCTTV:    Reg<u32> = Reg::new(0x0170);
+// flow control
+pub const FCAL: Reg<u32> = Reg::new(0x0028);
+pub const FCAH: Reg<u32> = Reg::new(0x002C);
+pub const FCT: Reg<u32> = Reg::new(0x0030);
+pub const FCTTV: Reg<u32> = Reg::new(0x0170);
 
 // interrupts
-pub const ICR:      Reg<u32> = Reg::new(0x00C0);
-pub const ITR:      Reg<u32> = Reg::new(0x00C4);    // min interrupt interval
-pub const IMS:      Reg<u32> = Reg::new(0x00D0);
-pub const IMC:      Reg<u32> = Reg::new(0x00D8);
+pub const ICR: Reg<u32> = Reg::new(0x00C0);
+pub const ITR: Reg<u32> = Reg::new(0x00C4); // min interrupt interval
+pub const IMS: Reg<u32> = Reg::new(0x00D0);
+pub const IMC: Reg<u32> = Reg::new(0x00D8);
 
 // rx
-pub const RCTL:     Reg<u32> = Reg::new(0x0100);
-pub const RDBAL:    Reg<u32> = Reg::new(0x2800);
-pub const RDBAH:    Reg<u32> = Reg::new(0x2804);
-pub const RDLEN:    Reg<u32> = Reg::new(0x2808);
-pub const RDH:      Reg<u32> = Reg::new(0x2810);
-pub const RDT:      Reg<u32> = Reg::new(0x2818);
-pub const RDTR:     Reg<u32> = Reg::new(0x2820);
-pub const RADV:     Reg<u32> = Reg::new(0x282C);
-pub const RXCSUM:   Reg<u32> = Reg::new(0x5000);
+pub const RCTL: Reg<u32> = Reg::new(0x0100);
+pub const RDBAL: Reg<u32> = Reg::new(0x2800);
+pub const RDBAH: Reg<u32> = Reg::new(0x2804);
+pub const RDLEN: Reg<u32> = Reg::new(0x2808);
+pub const RDH: Reg<u32> = Reg::new(0x2810);
+pub const RDT: Reg<u32> = Reg::new(0x2818);
+pub const RDTR: Reg<u32> = Reg::new(0x2820);
+pub const RADV: Reg<u32> = Reg::new(0x282C);
+pub const RXCSUM: Reg<u32> = Reg::new(0x5000);
 
 // tx
-pub const TCTL:     Reg<u32> = Reg::new(0x0400);
-pub const TIPG:     Reg<u32> = Reg::new(0x0410);
-pub const TDBAL:    Reg<u32> = Reg::new(0x3800);
-pub const TDBAH:    Reg<u32> = Reg::new(0x3804);
-pub const TDLEN:    Reg<u32> = Reg::new(0x3808);
-pub const TDH:      Reg<u32> = Reg::new(0x3810);
-pub const TDT:      Reg<u32> = Reg::new(0x3818);
-pub const TXDCTL:   Reg<u32> = Reg::new(0x3828);
-pub const TIDV:     Reg<u32> = Reg::new(0x3820);
-pub const TADV:     Reg<u32> = Reg::new(0x382C);
-pub const TARC:     Reg<u32> = Reg::new(0x3840);
+pub const TCTL: Reg<u32> = Reg::new(0x0400);
+pub const TIPG: Reg<u32> = Reg::new(0x0410);
+pub const TDBAL: Reg<u32> = Reg::new(0x3800);
+pub const TDBAH: Reg<u32> = Reg::new(0x3804);
+pub const TDLEN: Reg<u32> = Reg::new(0x3808);
+pub const TDH: Reg<u32> = Reg::new(0x3810);
+pub const TDT: Reg<u32> = Reg::new(0x3818);
+pub const TXDCTL: Reg<u32> = Reg::new(0x3828);
+pub const TIDV: Reg<u32> = Reg::new(0x3820);
+pub const TADV: Reg<u32> = Reg::new(0x382C);
+pub const TARC: Reg<u32> = Reg::new(0x3840);
 
 // address filters
 /// multicast table entry i is MTA.at(i, 4)
-pub const MTA:      Reg<u32> = Reg::new(0x5200);
-pub const RAL:      Reg<u32> = Reg::new(0x5400);
-pub const RAH:      Reg<u32> = Reg::new(0x5404);
+pub const MTA: Reg<u32> = Reg::new(0x5200);
+pub const RAL: Reg<u32> = Reg::new(0x5400);
+pub const RAH: Reg<u32> = Reg::new(0x5404);
 
-pub const GCR:      Reg<u32> = Reg::new(0x5B00);
+pub const GCR: Reg<u32> = Reg::new(0x5B00);
 
 /// MTA is a 4096-bit multicast hash table with 128 32-bit registers
 pub const MTA_ENTRIES: usize = 128;
@@ -209,9 +212,7 @@ bitflags! {
 impl Status {
     pub const fn speed(self) -> Speed { Speed::decode(self.0 >> 6) }
 
-    pub const fn duplex(self) -> Duplex {
-        if self.contains(Status::FD) { Duplex::Full } else { Duplex::Half }
-    }
+    pub const fn duplex(self) -> Duplex { if self.contains(Status::FD) { Duplex::Full } else { Duplex::Half } }
 }
 
 bitflags! {
@@ -342,7 +343,10 @@ impl Tctl {
 
     /// CT = 15 (16 attempts) and COLD per 4.6.6: 63 full duplex, 511 half duplex
     pub const fn collision(duplex: Duplex) -> Self {
-        let distance = match duplex { Duplex::Full => 0x3F, Duplex::Half => 0x1FF };
+        let distance = match duplex {
+            Duplex::Full => 0x3F,
+            Duplex::Half => 0x1FF,
+        };
         Self((0x0F << 4) | (distance << 12))
     }
 }
@@ -421,60 +425,60 @@ pub const fn receive_address(ral: u32, rah: Rah) -> Option<MacAddress> {
 // statistics
 // every register resets on read and sticks at its maximum instead of wrapping.
 // for 64 bit L/H pairs, reading H resets
-pub const CRCERRS:  Reg<u32> = Reg::new(0x4000);
+pub const CRCERRS: Reg<u32> = Reg::new(0x4000);
 pub const ALGNERRC: Reg<u32> = Reg::new(0x4004);
-pub const RXERRC:   Reg<u32> = Reg::new(0x400C);
-pub const MPC:      Reg<u32> = Reg::new(0x4010);
-pub const SCC:      Reg<u32> = Reg::new(0x4014);
-pub const ECOL:     Reg<u32> = Reg::new(0x4018);
-pub const MCC:      Reg<u32> = Reg::new(0x401C);
-pub const LATECOL:  Reg<u32> = Reg::new(0x4020);
-pub const COLC:     Reg<u32> = Reg::new(0x4028);
-pub const DC:       Reg<u32> = Reg::new(0x4030);
-pub const TNCRS:    Reg<u32> = Reg::new(0x4034);
-pub const CEXTERR:  Reg<u32> = Reg::new(0x403C);
-pub const RLEC:     Reg<u32> = Reg::new(0x4040);
-pub const XONRXC:   Reg<u32> = Reg::new(0x4048);
-pub const XONTXC:   Reg<u32> = Reg::new(0x404C);
-pub const XOFFRXC:  Reg<u32> = Reg::new(0x4050);
-pub const XOFFTXC:  Reg<u32> = Reg::new(0x4054);
-pub const FCRUC:    Reg<u32> = Reg::new(0x4058);
-pub const PRC64:    Reg<u32> = Reg::new(0x405C);
-pub const PRC127:   Reg<u32> = Reg::new(0x4060);
-pub const PRC255:   Reg<u32> = Reg::new(0x4064);
-pub const PRC511:   Reg<u32> = Reg::new(0x4068);
-pub const PRC1023:  Reg<u32> = Reg::new(0x406C);
-pub const PRC1522:  Reg<u32> = Reg::new(0x4070);
-pub const GPRC:     Reg<u32> = Reg::new(0x4074);
-pub const BPRC:     Reg<u32> = Reg::new(0x4078);
-pub const MPRC:     Reg<u32> = Reg::new(0x407C);
-pub const GPTC:     Reg<u32> = Reg::new(0x4080);
-pub const GORCL:    Reg<u32> = Reg::new(0x4088);
-pub const GORCH:    Reg<u32> = Reg::new(0x408C);
-pub const GOTCL:    Reg<u32> = Reg::new(0x4090);
-pub const GOTCH:    Reg<u32> = Reg::new(0x4094);
-pub const RNBC:     Reg<u32> = Reg::new(0x40A0);
-pub const RUC:      Reg<u32> = Reg::new(0x40A4);
-pub const RFC:      Reg<u32> = Reg::new(0x40A8);
-pub const ROC:      Reg<u32> = Reg::new(0x40AC);
-pub const RJC:      Reg<u32> = Reg::new(0x40B0);
-pub const MNGPRC:   Reg<u32> = Reg::new(0x40B4);
-pub const MPDC:     Reg<u32> = Reg::new(0x40B8);
-pub const MNGPTC:   Reg<u32> = Reg::new(0x40BC);
-pub const TORL:     Reg<u32> = Reg::new(0x40C0);
-pub const TORH:     Reg<u32> = Reg::new(0x40C4);
-pub const TOTL:     Reg<u32> = Reg::new(0x40C8);
-pub const TOTH:     Reg<u32> = Reg::new(0x40CC);
-pub const TPR:      Reg<u32> = Reg::new(0x40D0);
-pub const TPT:      Reg<u32> = Reg::new(0x40D4);
-pub const PTC64:    Reg<u32> = Reg::new(0x40D8);
-pub const PTC127:   Reg<u32> = Reg::new(0x40DC);
-pub const PTC255:   Reg<u32> = Reg::new(0x40E0);
-pub const PTC511:   Reg<u32> = Reg::new(0x40E4);
-pub const PTC1023:  Reg<u32> = Reg::new(0x40E8);
-pub const PTC1522:  Reg<u32> = Reg::new(0x40EC);
-pub const MPTC:     Reg<u32> = Reg::new(0x40F0);
-pub const BPTC:     Reg<u32> = Reg::new(0x40F4);
-pub const TSCTC:    Reg<u32> = Reg::new(0x40F8);
-pub const TSCTFC:   Reg<u32> = Reg::new(0x40FC);
-pub const IAC:      Reg<u32> = Reg::new(0x4100);
+pub const RXERRC: Reg<u32> = Reg::new(0x400C);
+pub const MPC: Reg<u32> = Reg::new(0x4010);
+pub const SCC: Reg<u32> = Reg::new(0x4014);
+pub const ECOL: Reg<u32> = Reg::new(0x4018);
+pub const MCC: Reg<u32> = Reg::new(0x401C);
+pub const LATECOL: Reg<u32> = Reg::new(0x4020);
+pub const COLC: Reg<u32> = Reg::new(0x4028);
+pub const DC: Reg<u32> = Reg::new(0x4030);
+pub const TNCRS: Reg<u32> = Reg::new(0x4034);
+pub const CEXTERR: Reg<u32> = Reg::new(0x403C);
+pub const RLEC: Reg<u32> = Reg::new(0x4040);
+pub const XONRXC: Reg<u32> = Reg::new(0x4048);
+pub const XONTXC: Reg<u32> = Reg::new(0x404C);
+pub const XOFFRXC: Reg<u32> = Reg::new(0x4050);
+pub const XOFFTXC: Reg<u32> = Reg::new(0x4054);
+pub const FCRUC: Reg<u32> = Reg::new(0x4058);
+pub const PRC64: Reg<u32> = Reg::new(0x405C);
+pub const PRC127: Reg<u32> = Reg::new(0x4060);
+pub const PRC255: Reg<u32> = Reg::new(0x4064);
+pub const PRC511: Reg<u32> = Reg::new(0x4068);
+pub const PRC1023: Reg<u32> = Reg::new(0x406C);
+pub const PRC1522: Reg<u32> = Reg::new(0x4070);
+pub const GPRC: Reg<u32> = Reg::new(0x4074);
+pub const BPRC: Reg<u32> = Reg::new(0x4078);
+pub const MPRC: Reg<u32> = Reg::new(0x407C);
+pub const GPTC: Reg<u32> = Reg::new(0x4080);
+pub const GORCL: Reg<u32> = Reg::new(0x4088);
+pub const GORCH: Reg<u32> = Reg::new(0x408C);
+pub const GOTCL: Reg<u32> = Reg::new(0x4090);
+pub const GOTCH: Reg<u32> = Reg::new(0x4094);
+pub const RNBC: Reg<u32> = Reg::new(0x40A0);
+pub const RUC: Reg<u32> = Reg::new(0x40A4);
+pub const RFC: Reg<u32> = Reg::new(0x40A8);
+pub const ROC: Reg<u32> = Reg::new(0x40AC);
+pub const RJC: Reg<u32> = Reg::new(0x40B0);
+pub const MNGPRC: Reg<u32> = Reg::new(0x40B4);
+pub const MPDC: Reg<u32> = Reg::new(0x40B8);
+pub const MNGPTC: Reg<u32> = Reg::new(0x40BC);
+pub const TORL: Reg<u32> = Reg::new(0x40C0);
+pub const TORH: Reg<u32> = Reg::new(0x40C4);
+pub const TOTL: Reg<u32> = Reg::new(0x40C8);
+pub const TOTH: Reg<u32> = Reg::new(0x40CC);
+pub const TPR: Reg<u32> = Reg::new(0x40D0);
+pub const TPT: Reg<u32> = Reg::new(0x40D4);
+pub const PTC64: Reg<u32> = Reg::new(0x40D8);
+pub const PTC127: Reg<u32> = Reg::new(0x40DC);
+pub const PTC255: Reg<u32> = Reg::new(0x40E0);
+pub const PTC511: Reg<u32> = Reg::new(0x40E4);
+pub const PTC1023: Reg<u32> = Reg::new(0x40E8);
+pub const PTC1522: Reg<u32> = Reg::new(0x40EC);
+pub const MPTC: Reg<u32> = Reg::new(0x40F0);
+pub const BPTC: Reg<u32> = Reg::new(0x40F4);
+pub const TSCTC: Reg<u32> = Reg::new(0x40F8);
+pub const TSCTFC: Reg<u32> = Reg::new(0x40FC);
+pub const IAC: Reg<u32> = Reg::new(0x4100);

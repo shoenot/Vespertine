@@ -1,3 +1,4 @@
+use alloc::string::String;
 use alloc::vec;
 use core::fmt::Display;
 
@@ -35,10 +36,6 @@ use crate::{
     Error,
     ErrorKind,
 };
-
-
-
-use alloc::string::String;
 
 pub struct Dir(HandleID);
 

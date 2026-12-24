@@ -1,10 +1,9 @@
+use alloc::format;
+use alloc::string::String;
 use core::fmt::Display;
 
 use vpacket::io::IoError;
 use vsys::SysError;
-
-use alloc::format;
-use alloc::string::String;
 
 use crate::fs::PathError;
 

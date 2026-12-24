@@ -1,9 +1,27 @@
 use alloc::collections::btree_map::BTreeMap;
-use vespertine_hw::pci::regs::{BarRegister, BaseClass, HeaderLayout, HeaderType, MemoryBarType, PciCapability, PcieFlags, PciePortType, header, type0, type1, type2};
-use crate::drivers::pci::{PciAddress, config};
-use crate::klogln;
 use alloc::vec::Vec;
-use vespertine_hw::pci::regs::Command;
+
+use vespertine_hw::pci::regs::{
+    BarRegister,
+    BaseClass,
+    Command,
+    HeaderLayout,
+    HeaderType,
+    MemoryBarType,
+    PciCapability,
+    PcieFlags,
+    PciePortType,
+    header,
+    type0,
+    type1,
+    type2,
+};
+
+use crate::drivers::pci::{
+    PciAddress,
+    config,
+};
+use crate::klogln;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PciFunction {
@@ -21,7 +39,7 @@ pub struct PciFunction {
 
 #[derive(Debug, Clone, Copy)]
 pub enum FunctionKind {
-    Endpoint { subsystem_vendor: u16, subsystem_id: u16, },
+    Endpoint { subsystem_vendor: u16, subsystem_id: u16 },
     Bridge { secondary: u8, subordinate: u8 },
     CardBus,
 }
@@ -37,9 +55,7 @@ impl BusSet {
         fresh
     }
 
-    fn contains(&self, bus: u8) -> bool {
-        self.0[bus as usize / 64] & (1 << (bus % 64)) != 0
-    }
+    fn contains(&self, bus: u8) -> bool { self.0[bus as usize / 64] & (1 << (bus % 64)) != 0 }
 }
 
 struct Pending {
@@ -99,13 +115,9 @@ fn walk(segment: u16, pending: &mut Vec<Pending>, visited: &mut BusSet, found: &
     }
 }
 
-fn present(addr: PciAddress) -> bool { 
-    !matches!(config::read_16(addr, header::VENDOR_ID), 0xFFFF | 0x0000) 
-}
+fn present(addr: PciAddress) -> bool { !matches!(config::read_16(addr, header::VENDOR_ID), 0xFFFF | 0x0000) }
 
-fn bus_populated(segment: u16, bus: u8) -> bool {
-    (0..32).any(|device| present(PciAddress { segment, bus, device, function: 0 }))
-}
+fn bus_populated(segment: u16, bus: u8) -> bool { (0..32).any(|device| present(PciAddress { segment, bus, device, function: 0 })) }
 
 const HOST_BRIDGE_SUBCLASS: u8 = 0x00;
 
@@ -134,11 +146,16 @@ fn probe(addr: PciAddress, parent: Option<PciAddress>) -> Option<PciFunction> {
     let host_bridge = BaseClass::from(base_class) == BaseClass::Bridge && subclass == HOST_BRIDGE_SUBCLASS;
     let bars = read_bars(addr, bar_count, host_bridge);
     Some(PciFunction {
-        addr, parent, kind,
-        vendor_id: id as u16, device_id: (id >> 16) as u16,
-        class: base_class, subclass,
-        prog_if: (class >> 8) as u8, revision: class as u8,
-        bars
+        addr,
+        parent,
+        kind,
+        vendor_id: id as u16,
+        device_id: (id >> 16) as u16,
+        class: base_class,
+        subclass,
+        prog_if: (class >> 8) as u8,
+        revision: class as u8,
+        bars,
     })
 }
 
@@ -150,7 +167,11 @@ fn is_downstream_port(bridge: PciAddress) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BarKind { Mem32, Mem64, Io }
+pub enum BarKind {
+    Mem32,
+    Mem64,
+    Io,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct Bar {

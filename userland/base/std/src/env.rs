@@ -14,8 +14,6 @@ use vespertine_abi::{
 };
 use vrt::get_init_pkg;
 
-
-
 fn pkg() -> &'static ProcessInitPackage {
     let ptr = get_init_pkg();
     if ptr.is_null() {

@@ -1,30 +1,80 @@
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use vstd::fs::link_object;
-use core::future::{Future, pending};
+use core::future::{
+    Future,
+    pending,
+};
 use core::num::NonZeroU32;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
 
 use vasync::interrupt::AsyncInterrupt;
 use vasync::socket::AsyncSocket;
-use vasync::{AsyncRead, AsyncWrite};
-use vasync::{Handle, race};
-use vespertine_abi::packet::{KIND_ITEM, KIND_REPLY};
-use vespertine_abi::tag::{CAP_DEVICE_PUBLISH, CAP_LINK_CONNECT};
-use vespertine_abi::{AccessRights, HandleID};
+use vasync::{
+    AsyncRead,
+    AsyncWrite,
+    Handle,
+    race,
+};
+use vespertine_abi::packet::{
+    KIND_ITEM,
+    KIND_REPLY,
+};
+use vespertine_abi::tag::{
+    CAP_DEVICE_PUBLISH,
+    CAP_LINK_CONNECT,
+};
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+};
 use vlink::control::{
-    Hello, LinkState, MacAddress, NetworkStats, OP_HELLO, OP_START, OP_STATS, Offer, STATUS_INVALID_REQUEST,
-    STATUS_VERSION_MISMATCH, VERSION, status_from_error,
+    Hello,
+    LinkState,
+    MacAddress,
+    NetworkStats,
+    OP_HELLO,
+    OP_START,
+    OP_STATS,
+    Offer,
+    STATUS_INVALID_REQUEST,
+    STATUS_VERSION_MISMATCH,
+    VERSION,
+    status_from_error,
 };
 use vlink::driver::DriverEnd;
-use vlink::{BELL, BUFFER_LEN, Frame};
+use vlink::{
+    BELL,
+    BUFFER_LEN,
+    Frame,
+};
+use vstd::fs::link_object;
 use vstd::log::SystemLog;
-use vstd::packet::{Packet, PacketRef, Reply, ReplyBody, ServicePacketReader, decode_request, encode_item, encode_reply};
-use vstd::portal::{create_portal, offer_handle};
+use vstd::packet::{
+    Packet,
+    PacketRef,
+    Reply,
+    ReplyBody,
+    ServicePacketReader,
+    decode_request,
+    encode_item,
+    encode_reply,
+};
+use vstd::portal::{
+    create_portal,
+    offer_handle,
+};
 use vstd::socket::Socket;
 use vstd::time::get_monotonic_time;
-use vstd::{Error, StdResult, env, ready};
+use vstd::{
+    Error,
+    StdResult,
+    env,
+    ready,
+};
 use vsys::sys_close;
 
 const ACCEPT_LEN: usize = 8;
@@ -39,7 +89,7 @@ pub trait NetworkInterfaceController {
     const LINK_BUFFERS: u32;
 
     fn mac_address(&self) -> MacAddress;
-    
+
     /// the largest frame that send accepts, without FCS
     fn max_frame(&self) -> usize;
 
@@ -101,8 +151,8 @@ fn now() -> StdResult<u64> { Ok(get_monotonic_time()? as u64) }
 /// publish the device in /Devices
 pub fn publish_link(handle: &Handle) -> StdResult<AsyncSocket> {
     let name = env::args().into_iter().next().ok_or_else(|| Error::invalid_argument("launched without a link name".into()))?;
-    let publisher = env::capability(CAP_DEVICE_PUBLISH)
-        .ok_or_else(|| Error::access_denied("launched without a device publisher".into()))?;
+    let publisher =
+        env::capability(CAP_DEVICE_PUBLISH).ok_or_else(|| Error::access_denied("launched without a device publisher".into()))?;
     let (portal, accept) = create_portal(CAP_LINK_CONNECT, SESSION_RIGHTS)?;
     let linked = link_object(publisher.id, &name, portal.handle());
     let _ = sys_close(publisher.id);
@@ -239,10 +289,10 @@ impl Session {
 
 /// main service loop, returns only on a driver fault, or when the portal is gone
 pub async fn serve<N: NetworkInterfaceController>(
-    handle: &Handle, 
-    nic: &mut N, 
-    interrupt: &AsyncInterrupt, 
-    accept: &AsyncSocket, 
+    handle: &Handle,
+    nic: &mut N,
+    interrupt: &AsyncInterrupt,
+    accept: &AsyncSocket,
     log: &SystemLog,
 ) -> StdResult<()> {
     let mut session: Option<Session> = None;
@@ -254,11 +304,7 @@ pub async fn serve<N: NetworkInterfaceController>(
         let wake = {
             let on_interrupt = async { Wake::Interrupt(interrupt.wait().await) };
             let on_tick = async { Wake::Tick(handle.sleep_until(next_tick).await) };
-            let on_accept = if session.is_none() {
-                Some(async { Wake::Accept(accept.read(&mut accepted).await) })
-            } else {
-                None
-            };
+            let on_accept = if session.is_none() { Some(async { Wake::Accept(accept.read(&mut accepted).await) }) } else { None };
             let (on_control, on_bell) = match &mut session {
                 Some(Session { control, reader, link }) => {
                     let on_bell = match link {

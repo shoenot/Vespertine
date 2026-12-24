@@ -1,9 +1,16 @@
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::{
+    Cell,
+    RefCell,
+};
 use core::future::Future;
 use core::pin::Pin;
-use core::task::{Context, Poll, Waker};
+use core::task::{
+    Context,
+    Poll,
+    Waker,
+};
 
 use vstd::StdResult;
 use vstd::time::get_monotonic_time;

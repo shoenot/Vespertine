@@ -1,10 +1,23 @@
-use core::{ptr, sync::atomic::{Ordering, compiler_fence}};
+use alloc::format;
+use core::ptr;
+use core::sync::atomic::{
+    Ordering,
+    compiler_fence,
+};
 
 use vespertine_abi::DmaDirection;
-use vstd::{Error, StdResult, device::{Device, DmaMapping}, vmo::{MappedVmo, Vmo}};
-
-use alloc::format;
-
+use vstd::device::{
+    Device,
+    DmaMapping,
+};
+use vstd::vmo::{
+    MappedVmo,
+    Vmo,
+};
+use vstd::{
+    Error,
+    StdResult,
+};
 
 const PAGE: usize = 4096;
 
@@ -31,7 +44,9 @@ impl DmaRegion {
     }
 
     fn create(device: &Device, size: usize, contiguous: bool, direction: DmaDirection) -> StdResult<Self> {
-        let len = size.checked_next_multiple_of(PAGE).filter(|&len| len != 0)
+        let len = size
+            .checked_next_multiple_of(PAGE)
+            .filter(|&len| len != 0)
             .ok_or_else(|| Error::invalid_argument(format!("bad DMA region size {size}")))?;
 
         let vmo = if contiguous { Vmo::allocate_contiguous(len)? } else { Vmo::allocate(len)? };
@@ -73,9 +88,7 @@ impl DmaRegion {
         value
     }
 
-    pub fn write<T: DmaValue>(&self, offset: usize, value: T) {
-        unsafe { self.ptr::<T>(offset, size_of::<T>()).write_volatile(value) }
-    }
+    pub fn write<T: DmaValue>(&self, offset: usize, value: T) { unsafe { self.ptr::<T>(offset, size_of::<T>()).write_volatile(value) } }
 
     pub fn copy_in(&self, offset: usize, bytes: &[u8]) {
         unsafe { ptr::copy_nonoverlapping(bytes.as_ptr(), self.ptr::<u8>(offset, bytes.len()), bytes.len()) }

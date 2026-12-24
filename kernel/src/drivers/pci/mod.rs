@@ -1,14 +1,18 @@
-use core::fmt::{self, Display};
-
 use alloc::vec::Vec;
+use core::fmt::{
+    self,
+    Display,
+};
 
-use crate::{klogln, sync::KernelOnceCell};
 use vespertine_hw::pci::class::pci_class_name;
+
+use crate::klogln;
+use crate::sync::KernelOnceCell;
 
 pub mod config;
 pub mod enumerate;
-pub mod msi;
 pub mod function;
+pub mod msi;
 
 pub use config::PciAddress;
 pub use enumerate::PciFunction;

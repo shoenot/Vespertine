@@ -1,7 +1,11 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use vstd::{Error, ErrorKind, StdResult};
+use vstd::{
+    Error,
+    ErrorKind,
+    StdResult,
+};
 
 #[allow(async_fn_in_trait)]
 pub trait AsyncRead {
@@ -12,24 +16,20 @@ pub trait AsyncRead {
         let mut buf = [0u8; 4096];
         loop {
             let count = self.read(&mut buf).await?;
-            if count == 0 { return Ok(bytes) };
+            if count == 0 {
+                return Ok(bytes);
+            };
             bytes.extend_from_slice(&buf[..count]);
         }
     }
 
     async fn read_to_string(&self) -> StdResult<String> {
         let bytes = self.read_to_end().await?;
-        String::from_utf8(bytes).map_err(|_| {
-            Error::invalid_encoding("stream contains invalid UTF-8".into())
-        })
+        String::from_utf8(bytes).map_err(|_| Error::invalid_encoding("stream contains invalid UTF-8".into()))
     }
 
     async fn read_exact(&self, buf: &mut [u8]) -> StdResult<()> {
-        if self.read_exact_or_eof(buf).await? {
-            Ok(())
-        } else {
-            Err(Error::end_of_stream("unexpected end of stream".into()))
-        }
+        if self.read_exact_or_eof(buf).await? { Ok(()) } else { Err(Error::end_of_stream("unexpected end of stream".into())) }
     }
 
     async fn read_exact_or_eof(&self, mut buf: &mut [u8]) -> StdResult<bool> {
@@ -38,7 +38,9 @@ pub trait AsyncRead {
         while !buf.is_empty() {
             let count = self.read(buf).await?;
             if count == 0 {
-                if buf.len() == expected { return Ok(false) }
+                if buf.len() == expected {
+                    return Ok(false);
+                }
                 return Err(Error::end_of_stream("unexpected end of stream".into()));
             }
             buf = &mut buf[count..];

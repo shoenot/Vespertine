@@ -4,9 +4,12 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     TYPE_U64,
 };
-use crate::io::{IoError, Write};
 
 use crate::Error;
+use crate::io::{
+    IoError,
+    Write,
+};
 use crate::packet::{
     PacketRef,
     write_packet,

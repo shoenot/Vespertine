@@ -1,13 +1,30 @@
-use core::{fmt::Display, ops::RangeInclusive};
-
 use alloc::vec::Vec;
-use hal::{io::{
-    inb, inl, inw, outb, outl, outw
-}, mmu::DIRECT_MAP_OFFSET, platform};
-use vespertine_common::once::KernelOnceCell;
+use core::fmt::Display;
+use core::ops::RangeInclusive;
 
-use crate::{klogln, memory::hal_map_mmio, sync::IrqTicketLock};
-use vespertine_hw::pci::regs::{ExtendedCapabilityHeader, ExtendedPciCapability, HeaderType, PciCapability, Status, header};
+use hal::io::{
+    inb,
+    inl,
+    inw,
+    outb,
+    outl,
+    outw,
+};
+use hal::mmu::DIRECT_MAP_OFFSET;
+use hal::platform;
+use vespertine_common::once::KernelOnceCell;
+use vespertine_hw::pci::regs::{
+    ExtendedCapabilityHeader,
+    ExtendedPciCapability,
+    HeaderType,
+    PciCapability,
+    Status,
+    header,
+};
+
+use crate::klogln;
+use crate::memory::hal_map_mmio;
+use crate::sync::IrqTicketLock;
 
 static SEGMENTS: KernelOnceCell<Vec<Segment>> = KernelOnceCell::new();
 static LEGACY: IrqTicketLock<()> = IrqTicketLock::new(());
@@ -36,7 +53,7 @@ impl Display for PciAddress {
 }
 
 pub struct Segment {
-    pub id: u16, 
+    pub id: u16,
     pub buses: RangeInclusive<u8>,
     ecam: Option<usize>,
 }
@@ -77,9 +94,7 @@ fn route(addr: PciAddress, offset: u16) -> Route {
     }
 }
 
-pub fn config_len(addr: PciAddress) -> u16 {
-    if matches!(route(addr, 0x100), Route::Ecam(_)) { 0x1000 } else { 0x100 }
-}
+pub fn config_len(addr: PciAddress) -> u16 { if matches!(route(addr, 0x100), Route::Ecam(_)) { 0x1000 } else { 0x100 } }
 
 pub fn read_32(addr: PciAddress, offset: u16) -> u32 {
     debug_assert!(offset < 0x1000 && offset % 4 == 0);
@@ -135,7 +150,8 @@ pub fn write_8(addr: PciAddress, offset: u16, value: u8) {
 
 /// select a legacy config address
 unsafe fn legacy_select(addr: PciAddress, offset: u8) {
-    let value = 0x8000_0000 | u32::from(addr.bus) << 16 | u32::from(addr.device) << 11 | u32::from(addr.function) << 8 | u32::from(offset & 0xFC);
+    let value =
+        0x8000_0000 | u32::from(addr.bus) << 16 | u32::from(addr.device) << 11 | u32::from(addr.function) << 8 | u32::from(offset & 0xFC);
     unsafe { outl(CONFIG_ADDRESS, value) }
 }
 

@@ -35,7 +35,7 @@ pub struct EcamRegion {
     pub base: u64,
     pub segment: u16,
     pub start_bus: u8,
-    pub end_bus: u8
+    pub end_bus: u8,
 }
 
 pub struct PlatformInfo {

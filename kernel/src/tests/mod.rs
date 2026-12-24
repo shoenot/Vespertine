@@ -1,6 +1,7 @@
 //! Boot diagnostics shared across kernel subsystems.
 //! Subsystem tests that need private internals live beside their implementation.
 
+mod devices;
 mod file_cache;
 mod futex;
 mod interrupts;
@@ -8,7 +9,6 @@ mod memory;
 mod objects;
 mod scheduler;
 mod shootdown;
-mod devices;
 pub(crate) mod support;
 mod thread_lifetime;
 

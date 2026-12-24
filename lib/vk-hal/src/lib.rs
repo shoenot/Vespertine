@@ -90,9 +90,9 @@ pub mod boot {
 pub mod platform {
     pub use crate::x86_64::platform::{
         PlatformInit,
+        ecam_regions,
         init,
         init_early,
-        ecam_regions,
     };
 }
 

@@ -351,8 +351,14 @@ pub fn network_drain_test() -> Result<(), Error> {
 }
 
 pub fn network_client_test() -> Result<(), Error> {
-    use vstd::{Read, Write};
-    use vstd::net::{Network, TcpStream};
+    use vstd::net::{
+        Network,
+        TcpStream,
+    };
+    use vstd::{
+        Read,
+        Write,
+    };
 
     fn shared<T: Send + Sync>() {}
 
@@ -386,15 +392,9 @@ pub fn network_client_test() -> Result<(), Error> {
 
     drop(writer);
 
-    assert_eq!(
-        stream.read_to_end()?,
-        b"hello from Vespertine",
-    );
+    assert_eq!(stream.read_to_end()?, b"hello from Vespertine",);
 
-    assert_eq!(
-        stream.read(&mut [0; 1])?,
-        0,
-    );
+    assert_eq!(stream.read(&mut [0; 1])?, 0,);
 
     Ok(())
 }

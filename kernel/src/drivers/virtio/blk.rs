@@ -1,6 +1,5 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use vespertine_hw::pci::regs::{Command, header};
 use core::cmp;
 use core::pin::Pin;
 use core::ptr::{
@@ -27,13 +26,20 @@ use hal::interrupts::{
     enable_interrupts,
     interrupts_enabled,
 };
+use vespertine_hw::pci::regs::{
+    Command,
+    header,
+};
 
 use crate::cpu::{
     NUM_CORES,
     current_core_id,
     current_core_mut,
 };
-use crate::drivers::pci::config::{read_16, write_16};
+use crate::drivers::pci::config::{
+    read_16,
+    write_16,
+};
 use crate::drivers::pci::msi::MsixTable;
 use crate::drivers::virtio::mmio::{
     VirtioBlockDriver,
@@ -427,7 +433,8 @@ pub fn init_block_device() -> Option<VirtioBlockDevice> {
         klogln!(
             Info,
             "VirtIO",
-            "Block device {}, MSI-X queues {}/{}, flush {}", drv.function.addr, 
+            "Block device {}, MSI-X queues {}/{}, flush {}",
+            drv.function.addr,
             vectors.len(),
             queues.len(),
             if flush_supported { "supported" } else { "unsupported" }

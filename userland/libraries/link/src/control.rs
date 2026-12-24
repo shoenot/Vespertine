@@ -5,11 +5,22 @@ use core::num::NonZeroU32;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vstd::packet::RecordDescriptor;
-use vstd::packet::record::{Field, NUMBER, encode_record};
+use vstd::packet::record::{
+    Field,
+    NUMBER,
+    encode_record,
+};
 use vstd::portal::PortalOfferId;
-use vstd::{Error, ErrorKind, StdResult};
+use vstd::{
+    Error,
+    ErrorKind,
+    StdResult,
+};
 
-use crate::shared::{BUFFER_LEN, MAX_BUFFERS};
+use crate::shared::{
+    BUFFER_LEN,
+    MAX_BUFFERS,
+};
 
 pub const VERSION: u64 = 1;
 
@@ -23,12 +34,8 @@ pub const STATUS_INTERNAL_ERROR: NonZeroU32 = NonZeroU32::new(3).unwrap();
 
 pub const MIN_FRAME_LEN: usize = 60;
 
-pub const HELLO_RECORD: RecordDescriptor = RecordDescriptor {
-    id: TYPE_FIRST_RECORD,
-    name: "vespertine.link.Hello",
-    version: 1,
-    fields: &[("version", NUMBER)],
-};
+pub const HELLO_RECORD: RecordDescriptor =
+    RecordDescriptor { id: TYPE_FIRST_RECORD, name: "vespertine.link.Hello", version: 1, fields: &[("version", NUMBER)] };
 
 pub const OFFER_RECORD: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD + 1,
@@ -178,14 +185,17 @@ impl Hello {
 
 impl Offer {
     pub fn encode(&self) -> StdResult<Vec<u8>> {
-        encode_numbers(OFFER_RECORD, &[
-            self.mac.to_bits(),
-            self.max_frame as u64,
-            u64::from(self.buffers),
-            self.vmo as u64,
-            self.driver_bell as u64,
-            self.stack_bell as u64,
-        ])
+        encode_numbers(
+            OFFER_RECORD,
+            &[
+                self.mac.to_bits(),
+                self.max_frame as u64,
+                u64::from(self.buffers),
+                self.vmo as u64,
+                self.driver_bell as u64,
+                self.stack_bell as u64,
+            ],
+        )
     }
 
     pub fn decode(bytes: &[u8]) -> StdResult<Self> {
@@ -237,20 +247,23 @@ impl LinkState {
 
 impl NetworkStats {
     pub fn encode(&self) -> StdResult<Vec<u8>> {
-        encode_numbers(STATS_RECORD, &[
-            self.rx_packets,
-            self.rx_bytes,
-            self.rx_missed,
-            self.rx_errors,
-            self.rx_crc_errors,
-            self.rx_length_errors,
-            self.rx_multicast,
-            self.tx_packets,
-            self.tx_bytes,
-            self.tx_dropped,
-            self.tx_errors,
-            self.collisions,
-        ])
+        encode_numbers(
+            STATS_RECORD,
+            &[
+                self.rx_packets,
+                self.rx_bytes,
+                self.rx_missed,
+                self.rx_errors,
+                self.rx_crc_errors,
+                self.rx_length_errors,
+                self.rx_multicast,
+                self.tx_packets,
+                self.tx_bytes,
+                self.tx_dropped,
+                self.tx_errors,
+                self.collisions,
+            ],
+        )
     }
 
     pub fn decode(bytes: &[u8]) -> StdResult<Self> {

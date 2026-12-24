@@ -1,15 +1,31 @@
+use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use alloc::boxed::Box;
 
 use async_trait::async_trait;
-use vespertine_abi::{DmaSegment, Invocation};
+use vespertine_abi::{
+    DmaSegment,
+    Invocation,
+};
 
 use crate::memory::vmo::PagedBackingStore;
-use crate::memory::{Frame4K, PAGE_SIZE_4K};
-use crate::object::device::{DeviceState, bytes_of};
-use crate::object::invoke::{InvocationError, InvokeContext};
-use crate::object::{HandleAuthority, InvocationResult, KernelObject};
+use crate::memory::{
+    Frame4K,
+    PAGE_SIZE_4K,
+};
+use crate::object::device::{
+    DeviceState,
+    bytes_of,
+};
+use crate::object::invoke::{
+    InvocationError,
+    InvokeContext,
+};
+use crate::object::{
+    HandleAuthority,
+    InvocationResult,
+    KernelObject,
+};
 
 #[derive(Debug)]
 pub struct DmaPins {

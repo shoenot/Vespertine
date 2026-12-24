@@ -8,12 +8,12 @@ use vespertine_abi::packet::{
     START_PREFIX_LEN,
     StartPrefix,
 };
+
+use crate::Error;
 use crate::io::{
     IoError,
     Read,
 };
-
-use crate::Error;
 use crate::packet::{
     Packet,
     header_error,

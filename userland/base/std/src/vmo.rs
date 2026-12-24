@@ -1,9 +1,29 @@
-use core::{ptr, sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64}};
+use core::ptr;
+use core::sync::atomic::{
+    AtomicU8,
+    AtomicU16,
+    AtomicU32,
+    AtomicU64,
+};
 
-use vespertine_abi::{HandleID, VmFlags};
-use vsys::{sys_allocate_contiguous_vmo, sys_allocate_vmo, sys_close, sys_create_sub_pool, sys_map_vmo, sys_munmap};
+use vespertine_abi::{
+    HandleID,
+    VmFlags,
+};
+use vsys::{
+    sys_allocate_contiguous_vmo,
+    sys_allocate_vmo,
+    sys_close,
+    sys_create_sub_pool,
+    sys_map_vmo,
+    sys_munmap,
+};
 
-use crate::{Error, StdResult, env};
+use crate::{
+    Error,
+    StdResult,
+    env,
+};
 
 /// an atomic that may be referenced in place inside shared memory.
 /// it must be a plain atomic integer: same size and alignment as the integer, with no locks or pointers inside.
@@ -26,23 +46,17 @@ pub struct MemoryPool {
 }
 
 impl MemoryPool {
-    pub fn create(limit: usize) -> StdResult<Self> { 
-        Ok(Self { handle: sys_create_sub_pool(env::memory_pool(), limit)? })
-    }
+    pub fn create(limit: usize) -> StdResult<Self> { Ok(Self { handle: sys_create_sub_pool(env::memory_pool(), limit)? }) }
 
     pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
 
     pub fn handle(&self) -> HandleID { self.handle }
 
-    pub fn allocate(&self, size: usize) -> StdResult<Vmo> {
-        Ok(Vmo::from_handle(sys_allocate_vmo(self.handle, size)?, size))
-    }
+    pub fn allocate(&self, size: usize) -> StdResult<Vmo> { Ok(Vmo::from_handle(sys_allocate_vmo(self.handle, size)?, size)) }
 }
 
 impl Drop for MemoryPool {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
 #[derive(Debug)]
@@ -124,13 +138,9 @@ impl SharedVmo {
 }
 
 impl Drop for Vmo {
-    fn drop(&mut self) {
-        let _ = sys_close(self.handle);
-    }
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
 impl Drop for MappedVmo {
-    fn drop(&mut self) {
-        let _ = sys_munmap(env::self_handle(), self.ptr as usize, self.len);
-    }
+    fn drop(&mut self) { let _ = sys_munmap(env::self_handle(), self.ptr as usize, self.len); }
 }

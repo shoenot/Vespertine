@@ -4,7 +4,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use vasync::socket::AsyncSocket;
-use vasync::{AsyncRead, AsyncWrite};
 use vasync::{
     Handle,
     race,

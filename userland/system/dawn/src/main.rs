@@ -5,13 +5,13 @@ extern crate alloc;
 
 mod boot;
 mod construct;
+mod drivers;
 mod elf;
 mod handle;
 mod issue;
 mod launch;
 mod plan;
 mod session;
-mod drivers;
 
 use alloc::format;
 use alloc::vec::Vec;
@@ -22,7 +22,10 @@ use vstd::prelude::*;
 use vstd::proc::Waiter;
 
 use crate::boot::{
-    BootCaps, NETWORK, PROVIDERS, Running,
+    BootCaps,
+    NETWORK,
+    PROVIDERS,
+    Running,
 };
 use crate::launch::Launcher;
 

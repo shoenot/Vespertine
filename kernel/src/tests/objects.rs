@@ -1,4 +1,7 @@
-use vespertine_abi::op::{MemPoolOp, VmFlags};
+use vespertine_abi::op::{
+    MemPoolOp,
+    VmFlags,
+};
 use vespertine_abi::{
     AccessRights,
     FileOp,

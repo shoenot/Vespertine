@@ -18,6 +18,12 @@ use super::{
     decode_u64_value,
     write_request,
 };
+use crate::Error;
+use crate::io::{
+    IoError,
+    Read,
+    Write,
+};
 use crate::packet::record::{
     RecordSchema,
     SchemaTable,
@@ -27,15 +33,6 @@ use crate::packet::{
     ServicePacketReader,
     decode_item,
     rpc,
-};
-use crate::{
-    Error,
-};
-
-use crate::io::{
-    IoError,
-    Read,
-    Write,
 };
 
 #[derive(Debug)]

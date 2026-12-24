@@ -3,17 +3,62 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use vespertine_hw::pci::regs::{
-    BaseClass, BridgeControl, Command, ExtendedPciCapability, MsiControl, MsixControl, MsixLocation, PciCapability, PcieDeviceCapabilities, PcieDeviceControl, PcieDeviceControl2, PcieDeviceStatus, PcieFlags, PcieLinkControl, PowerControl, PowerState, ResizableBarControl, header, msix_entry, sriov, type1
+    BaseClass,
+    BridgeControl,
+    Command,
+    ExtendedPciCapability,
+    MsiControl,
+    MsixControl,
+    MsixLocation,
+    PciCapability,
+    PcieDeviceCapabilities,
+    PcieDeviceControl,
+    PcieDeviceControl2,
+    PcieDeviceStatus,
+    PcieFlags,
+    PcieLinkControl,
+    PowerControl,
+    PowerState,
+    ResizableBarControl,
+    header,
+    msix_entry,
+    sriov,
+    type1,
 };
 
 use crate::drivers::pci::config::{
-    capabilities, config_len, extended_capabilities, find_capability, read_8, read_16, read_32, write_8, write_16, write_32,
+    capabilities,
+    config_len,
+    extended_capabilities,
+    find_capability,
+    read_8,
+    read_16,
+    read_32,
+    write_8,
+    write_16,
+    write_32,
 };
-use crate::drivers::pci::enumerate::{Bar, BarKind, FunctionKind};
-use crate::drivers::pci::msi::{MsiCapability, MsixTable};
-use crate::drivers::pci::{self, PciAddress, PciFunction};
+use crate::drivers::pci::enumerate::{
+    Bar,
+    BarKind,
+    FunctionKind,
+};
+use crate::drivers::pci::msi::{
+    MsiCapability,
+    MsixTable,
+};
+use crate::drivers::pci::{
+    self,
+    PciAddress,
+    PciFunction,
+};
 use crate::executor::async_sleep::sleep_async_ns;
-use crate::interrupts::alloc::{Affinity, VectorBlock, allocate, free};
+use crate::interrupts::alloc::{
+    Affinity,
+    VectorBlock,
+    allocate,
+    free,
+};
 use crate::memory::PAGE_SIZE_4K;
 use crate::sync::IrqTicketLock;
 
@@ -277,9 +322,7 @@ fn write_denied(f: &PciFunction) -> Vec<Range<u16>> {
                 denied.push(at..at + control.capability_len());
             },
             PciCapability::Msix => denied.push(at..at + MsixControl::CAPABILITY_LEN),
-            PciCapability::Vendor
-                if f.vendor_id == VIRTIO_VENDOR && read_8(f.addr, at + VIRTIO_CAP_CFG_TYPE) == VIRTIO_PCI_CAP_PCI_CFG =>
-            {
+            PciCapability::Vendor if f.vendor_id == VIRTIO_VENDOR && read_8(f.addr, at + VIRTIO_CAP_CFG_TYPE) == VIRTIO_PCI_CAP_PCI_CFG => {
                 denied.push(at..at + VIRTIO_PCI_CFG_LEN)
             },
             _ => {},

@@ -2,17 +2,25 @@
 extern crate alloc;
 
 mod executor;
+pub mod interrupt;
+mod io;
+pub mod net;
+mod race;
 mod reactor;
 mod readiness;
-mod race;
-mod time;
-mod io;
-pub mod interrupt;
 pub mod socket;
-pub mod net;
+mod time;
 
-pub use executor::{Handle, Runtime};
+pub use executor::{
+    Handle,
+    Runtime,
+};
+pub use io::{
+    AsyncRead,
+    AsyncWrite,
+};
+pub use race::{
+    race,
+    try_join,
+};
 pub use time::Sleep;
-pub use race::race;
-pub use race::try_join;
-pub use io::{AsyncRead, AsyncWrite};

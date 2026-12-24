@@ -1,33 +1,46 @@
 use std::ffi::OsStr;
-
-use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{
+    Path,
+    PathBuf,
+};
 use std::process::Command;
+use std::{
+    env,
+    fs,
+};
 
 const SOURCE_DIRS: &[&str] = &["core", "core/ipv4", "core/ipv6"];
 const SOURCE_FILES: &[&str] = &["netif/ethernet.c"];
 
-const WARNINGS: &[&str] = &[
-    "-Wall",
-    "-Wextra",
-    "-Wno-tautological-constant-out-of-range-compare",
-];
+const WARNINGS: &[&str] = &["-Wall", "-Wextra", "-Wno-tautological-constant-out-of-range-compare"];
 
 const BINDINGS: &[&str] = &[
-    "lwip_init", "netif_.*", "pbuf_.*", "sys_check_timeouts", "sys_timeouts_sleeptime",
-    "dhcp_.*", "etharp_output", "ethip6_output", "ethernet_input", 
-
+    "lwip_init",
+    "netif_.*",
+    "pbuf_.*",
+    "sys_check_timeouts",
+    "sys_timeouts_sleeptime",
+    "dhcp_.*",
+    "etharp_output",
+    "ethip6_output",
+    "ethernet_input",
     "dns_gethostbyname_addrtype",
-
-    "tcp_new_ip_type", "tcp_arg", "tcp_recv", "tcp_sent", "tcp_err", "tcp_connect",
-    "tcp_write", "tcp_output", "tcp_recved", "tcp_close", "tcp_abort", "tcp_shutdown",
+    "tcp_new_ip_type",
+    "tcp_arg",
+    "tcp_recv",
+    "tcp_sent",
+    "tcp_err",
+    "tcp_connect",
+    "tcp_write",
+    "tcp_output",
+    "tcp_recved",
+    "tcp_close",
+    "tcp_abort",
+    "tcp_shutdown",
 ];
 
-const CONSTANTS: &[&str] = &[
-    "NETIF_FLAG_.*", "ETH_HWADDR_LEN", "SIZEOF_ETH_HDR", "LWIP_DNS_ADDRTYPE_.*",
-    "TCP_WRITE_FLAG_COPY", "TCP_WND", "TF_WND_SCALE",
-];
+const CONSTANTS: &[&str] =
+    &["NETIF_FLAG_.*", "ETH_HWADDR_LEN", "SIZEOF_ETH_HDR", "LWIP_DNS_ADDRTYPE_.*", "TCP_WRITE_FLAG_COPY", "TCP_WND", "TF_WND_SCALE"];
 
 const TYPES: &[&str] = &["err_enum_t", "lwip_ip_addr_type"];
 
@@ -50,8 +63,7 @@ fn bindings(header: &Path, includes: &[&Path], cflags: &str, out: &Path) {
     for kind in TYPES {
         builder = builder.allowlist_type(kind);
     }
-    builder.generate().expect("generating lwIP's bindings")
-        .write_to_file(out.join("lwip.rs")).expect("writing lwIP's bindings");
+    builder.generate().expect("generating lwIP's bindings").write_to_file(out.join("lwip.rs")).expect("writing lwIP's bindings");
 }
 
 fn run(mut command: Command) {

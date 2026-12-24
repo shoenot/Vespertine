@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-
 use crate::secure_zero;
 
 const BLOCK_SIZE: usize = 64;

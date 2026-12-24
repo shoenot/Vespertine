@@ -28,7 +28,9 @@ use hal::interrupts::{
     interrupts_enabled,
 };
 use hal::mmu::pager::{
-    PageTable, Pager, PagerError,
+    PageTable,
+    Pager,
+    PagerError,
 };
 pub use hal::mmu::{
     DIRECT_MAP_OFFSET,
@@ -36,7 +38,10 @@ pub use hal::mmu::{
     PhysAddr,
 };
 use hal::mmu::{
-    FrameAllocator, VirtAddr, get_cr3, load_cr3,
+    FrameAllocator,
+    VirtAddr,
+    get_cr3,
+    load_cr3,
 };
 use heap::*;
 use pmm::*;
@@ -281,7 +286,10 @@ pub fn hal_map_mmio(phys: u64, size: usize) -> Option<usize> {
         let phys = PhysAddr(at as usize);
         if at % LARGE == 0 && end - at >= LARGE {
             match pager.map_page(virt, phys, flags, PageSize::Size2M, &mut alloc) {
-                Ok(()) => { at += LARGE; continue },
+                Ok(()) => {
+                    at += LARGE;
+                    continue;
+                },
                 Err(PagerError::AlreadyMapped) => {},
                 Err(_) => return None,
             }

@@ -1,36 +1,49 @@
 use alloc::sync::Arc;
+
 use vespertine_abi::Signal;
 use vpacket::packet::encode_u64_value;
-use crate::StdResult;
-use crate::env;
-use crate::net::protocol::BELL;
-use crate::net::protocol::BELL_RIGHTS;
-use crate::net::protocol::EVENT_RIGHTS;
-use crate::net::protocol::Hello;
-use crate::net::protocol::MAX_HOST_LEN;
-use crate::net::protocol::NETWORK_SERVICE;
-use crate::net::protocol::OP_CLOSE;
-use crate::net::protocol::OP_HELLO;
-use crate::net::protocol::OP_OPEN;
-use crate::net::protocol::Open;
-use crate::net::protocol::Opened;
-use crate::net::protocol::POOL_RIGHTS;
-use crate::net::protocol::REGION_RIGHTS;
-use crate::net::protocol::VERSION;
-use crate::net::protocol::region;
-use crate::packet::CallError;
-use crate::packet::ServiceClient;
 
-use crate::Error;
-use crate::net::protocol::Failure;
-use crate::portal::accept_handle;
-use crate::portal::offer_handle;
-use crate::portal::revoke_offer;
+use crate::event::Event;
+use crate::net::protocol::{
+    BELL,
+    BELL_RIGHTS,
+    EVENT_RIGHTS,
+    Failure,
+    Hello,
+    MAX_HOST_LEN,
+    NETWORK_SERVICE,
+    OP_CLOSE,
+    OP_HELLO,
+    OP_OPEN,
+    Open,
+    Opened,
+    POOL_RIGHTS,
+    REGION_RIGHTS,
+    VERSION,
+    region,
+};
+use crate::packet::{
+    CallError,
+    ServiceClient,
+};
+use crate::portal::{
+    accept_handle,
+    offer_handle,
+    revoke_offer,
+};
 use crate::proc::Waiter;
-use crate::vmo::SharedVmo;
-use crate::vmo::Vmo;
-use crate::{event::Event, socket::Socket, vmo::MemoryPool};
+use crate::socket::Socket;
 use crate::sync::Mutex;
+use crate::vmo::{
+    MemoryPool,
+    SharedVmo,
+    Vmo,
+};
+use crate::{
+    Error,
+    StdResult,
+    env,
+};
 
 pub(super) struct Session {
     control: Mutex<ServiceClient<Socket>>,
@@ -71,19 +84,13 @@ impl Session {
         Ok(Arc::new(Self { control: Mutex::new(client), socket, bell, lost: Event::create()?, _pool: pool }))
     }
 
-    fn fail(&self) {
-        let _ = self.lost.update(Signal::USER_0, Signal::new());
-    }
+    fn fail(&self) { let _ = self.lost.update(Signal::USER_0, Signal::new()); }
 
-    pub fn ring(&self) -> StdResult<()> {
-        self.bell.update(BELL, Signal::new()).inspect_err(|_| self.fail())
-    }
+    pub fn ring(&self) -> StdResult<()> { self.bell.update(BELL, Signal::new()).inspect_err(|_| self.fail()) }
 
     pub fn wait(&self, event: &Event, signal: Signal) -> StdResult<()> {
-        let mut wait = Waiter::new()
-            .on(event.handle(), signal)
-            .on(self.socket.handle(), Signal::PEER_CLOSED)
-            .on(self.lost.handle(), Signal::USER_0);
+        let mut wait =
+            Waiter::new().on(event.handle(), signal).on(self.socket.handle(), Signal::PEER_CLOSED).on(self.lost.handle(), Signal::USER_0);
 
         wait.wait()?;
 
@@ -112,7 +119,9 @@ impl Session {
 
             if result.is_err() {
                 let _ = revoke_offer(handle, offer);
-                if client.session_handle().is_err() { self.fail() };
+                if client.session_handle().is_err() {
+                    self.fail()
+                };
             }
             result?
         };
@@ -124,10 +133,7 @@ impl Session {
     }
 
     pub(super) fn failure_sources(&self) -> [(vespertine_abi::HandleID, Signal); 2] {
-        [
-            (self.socket.handle(), Signal::PEER_CLOSED),
-            (self.lost.handle(), Signal::USER_0),
-        ]
+        [(self.socket.handle(), Signal::PEER_CLOSED), (self.lost.handle(), Signal::USER_0)]
     }
 }
 

@@ -9,10 +9,6 @@ use vespertine_abi::packet::{
     PacketLayout,
     StartPrefix,
 };
-use crate::io::{
-    IoError,
-    Write,
-};
 
 use super::record::{
     Field,
@@ -29,11 +25,13 @@ use super::{
     write_item,
     write_reply,
 };
+use crate::Error;
+use crate::io::{
+    IoError,
+    Write,
+};
 use crate::packet::PacketRef;
 use crate::packet::record::FieldType;
-use crate::{
-    Error,
-};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct RecordDescriptor {

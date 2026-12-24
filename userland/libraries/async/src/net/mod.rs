@@ -1,11 +1,24 @@
 use vespertine_abi::Signal;
-
 use vstd::net::TcpStream;
-use vstd::net::protocol::{READABLE, WRITABLE};
-use vstd::{Error, StdResult};
+use vstd::net::protocol::{
+    READABLE,
+    WRITABLE,
+};
+use vstd::{
+    Error,
+    StdResult,
+};
 
-use crate::readiness::{Readiness, would_block};
-use crate::{AsyncRead, AsyncWrite, Handle, race};
+use crate::readiness::{
+    Readiness,
+    would_block,
+};
+use crate::{
+    AsyncRead,
+    AsyncWrite,
+    Handle,
+    race,
+};
 
 pub struct AsyncTcpStream {
     stream: TcpStream,
@@ -13,9 +26,7 @@ pub struct AsyncTcpStream {
 }
 
 impl AsyncTcpStream {
-    pub fn new(stream: TcpStream, handle: &Handle) -> Self {
-        Self { stream, handle: handle.clone() }
-    }
+    pub fn new(stream: TcpStream, handle: &Handle) -> Self { Self { stream, handle: handle.clone() } }
 
     pub fn stream(&self) -> &TcpStream { &self.stream }
 
@@ -24,12 +35,7 @@ impl AsyncTcpStream {
     pub fn finish(&self) -> StdResult<()> { self.stream.finish() }
 
     async fn io(&self, signal: Signal, mut attempt: impl FnMut() -> StdResult<usize> + Unpin) -> StdResult<usize> {
-        let progress = Readiness::new(
-            &self.handle,
-            self.stream.event().handle(),
-            signal,
-            || would_block(attempt()),
-        );
+        let progress = Readiness::new(&self.handle, self.stream.event().handle(), signal, || would_block(attempt()));
 
         let disconnected = async {
             let [(a, sa), (b, sb)] = self.stream.session_failure_sources();
@@ -41,13 +47,9 @@ impl AsyncTcpStream {
 }
 
 impl AsyncRead for AsyncTcpStream {
-    async fn read(&self, buf: &mut [u8]) -> StdResult<usize> {
-        self.io(READABLE, || self.stream.try_read(buf)).await
-    }
+    async fn read(&self, buf: &mut [u8]) -> StdResult<usize> { self.io(READABLE, || self.stream.try_read(buf)).await }
 }
 
 impl AsyncWrite for AsyncTcpStream {
-    async fn write(&self, buf: &[u8]) -> StdResult<usize> {
-        self.io(WRITABLE, || self.stream.try_write(buf)).await
-    }
+    async fn write(&self, buf: &[u8]) -> StdResult<usize> { self.io(WRITABLE, || self.stream.try_write(buf)).await }
 }

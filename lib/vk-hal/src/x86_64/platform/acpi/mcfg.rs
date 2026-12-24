@@ -2,8 +2,11 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::ptr;
 
-use crate::x86_64::platform::{EcamRegion, acpi::sdt::{ACPISDTHeader, SDTArray}};
-
+use crate::x86_64::platform::EcamRegion;
+use crate::x86_64::platform::acpi::sdt::{
+    ACPISDTHeader,
+    SDTArray,
+};
 
 #[repr(C, packed)]
 #[derive(Copy, Clone, Debug)]

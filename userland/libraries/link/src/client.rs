@@ -1,21 +1,51 @@
 use alloc::format;
 use alloc::vec::Vec;
 
-use vasync::Handle;
 use vasync::socket::AsyncSocket;
-use vasync::{AsyncRead, AsyncWrite};
+use vasync::{
+    AsyncRead,
+    AsyncWrite,
+    Handle,
+};
 use vespertine_abi::AccessRights as R;
-use vespertine_abi::packet::{KIND_ITEM, KIND_REQUEST};
+use vespertine_abi::packet::{
+    KIND_ITEM,
+    KIND_REQUEST,
+};
 use vespertine_abi::tag::CAP_LINK_CONNECT;
 use vstd::event::Event;
-use vstd::fs::{Path, resolve_from};
-use vstd::packet::{Packet, PacketRef, ReplyBody, Request, ServicePacketReader, decode_item, decode_reply, encode_request};
-use vstd::portal::{accept_handle, connect};
+use vstd::fs::{
+    Path,
+    resolve_from,
+};
+use vstd::packet::{
+    Packet,
+    PacketRef,
+    ReplyBody,
+    Request,
+    ServicePacketReader,
+    decode_item,
+    decode_reply,
+    encode_request,
+};
+use vstd::portal::{
+    accept_handle,
+    connect,
+};
 use vstd::socket::Socket;
-use vstd::{Error, StdResult, env};
+use vstd::{
+    Error,
+    StdResult,
+    env,
+};
 use vsys::sys_close;
 
-use crate::control::{Hello, OP_HELLO, Offer, VERSION};
+use crate::control::{
+    Hello,
+    OP_HELLO,
+    Offer,
+    VERSION,
+};
 use crate::stack::StackEnd;
 
 pub struct Control {
@@ -80,7 +110,8 @@ impl Session {
         let session = connect(portal, CAP_LINK_CONNECT, R::READ | R::WRITE);
         let _ = sys_close(portal);
         let session = session?;
-        let mut control = Control { socket: AsyncSocket::new(Socket::from_handle(session), handle), reader: ServicePacketReader::service(), next_id: 1 };
+        let mut control =
+            Control { socket: AsyncSocket::new(Socket::from_handle(session), handle), reader: ServicePacketReader::service(), next_id: 1 };
         let hello = Hello { version: VERSION }.encode()?;
         let offer = Offer::decode(&control.call(OP_HELLO, &hello).await?)?;
         let vmo = accept_handle(session, offer.vmo, R::READ | R::WRITE | R::MUTATE)?;

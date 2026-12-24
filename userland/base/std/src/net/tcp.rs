@@ -18,7 +18,6 @@ use super::ring::{
     Producer,
 };
 use super::session::Lease;
-
 use crate::event::Event;
 use crate::sync::Mutex;
 use crate::vmo::SharedVmo;
@@ -29,7 +28,6 @@ use crate::{
     StdResult,
     Write,
 };
-
 
 #[derive(Clone)]
 pub struct TcpStream(Arc<Connection>);
@@ -43,7 +41,6 @@ struct Connection {
     tx: Mutex<Producer>,
 }
 
-
 impl Connection {
     fn state(&self) -> ConnectionState {
         let word = self.region.atomic::<AtomicU32>(region::STATE).load(Ordering::Acquire);
@@ -51,7 +48,9 @@ impl Connection {
     }
 
     fn attempt(&self, signal: Signal, mut op: impl FnMut() -> StdResult<Option<usize>>) -> StdResult<usize> {
-        if let Some(n) = op()? { return Ok(n) };
+        if let Some(n) = op()? {
+            return Ok(n);
+        };
         self.event.update(Signal::new(), signal)?;
         match op() {
             Ok(None) => Err(Error::would_block("TCP operation would block".into())),
@@ -71,7 +70,7 @@ impl Connection {
             match op() {
                 Err(e) if e.kind == ErrorKind::WouldBlock => {
                     self.lease.session.wait(&self.event, signal)?;
-                }
+                },
                 result => return result,
             }
         }
@@ -91,7 +90,7 @@ impl TcpStream {
         loop {
             connection.event.update(Signal::new(), WRITABLE)?;
             match connection.state() {
-                ConnectionState::Connecting => connection.lease.session.wait(&connection.event, WRITABLE,)?,
+                ConnectionState::Connecting => connection.lease.session.wait(&connection.event, WRITABLE)?,
                 ConnectionState::Failed(error) => return Err(error.into()),
                 ConnectionState::Open | ConnectionState::Finished => return Ok(Self(Arc::new(connection))),
             }
@@ -100,9 +99,10 @@ impl TcpStream {
 
     pub fn event(&self) -> &Event { &self.0.event }
 
-
     pub fn try_read(&self, buf: &mut [u8]) -> StdResult<usize> {
-        if buf.is_empty() { return Ok(0) };
+        if buf.is_empty() {
+            return Ok(0);
+        };
 
         let c = &self.0;
         let mut rx = c.rx.lock();
@@ -123,11 +123,15 @@ impl TcpStream {
     }
 
     pub fn try_write(&self, buf: &[u8]) -> StdResult<usize> {
-        if buf.is_empty() { return Ok(0) };
+        if buf.is_empty() {
+            return Ok(0);
+        };
         let c = &self.0;
         let mut tx = c.tx.lock();
         c.attempt(WRITABLE, || {
-            if let ConnectionState::Failed(error) = c.state() { return Err(error.into()) };
+            if let ConnectionState::Failed(error) = c.state() {
+                return Err(error.into());
+            };
             let finished = c.region.atomic::<AtomicU32>(region::SEND_FINISHED).load(Ordering::Acquire);
 
             if finished != 0 {
@@ -135,7 +139,9 @@ impl TcpStream {
             }
 
             let count = tx.write(buf)?;
-            if count == 0 { return Ok(None) };
+            if count == 0 {
+                return Ok(None);
+            };
             let _ = c.lease.session.ring();
             Ok(Some(count))
         })
@@ -159,23 +165,17 @@ impl TcpStream {
         notified
     }
 
-    pub fn session_failure_sources(&self) -> [(vespertine_abi::HandleID, Signal); 2] {
-        self.0.lease.session.failure_sources()
-    }
+    pub fn session_failure_sources(&self) -> [(vespertine_abi::HandleID, Signal); 2] { self.0.lease.session.failure_sources() }
 }
 
 impl Read for TcpStream {
     type Error = Error;
 
-    fn read(&self, buf: &mut [u8]) -> StdResult<usize> {
-        self.0.blocking(READABLE, || self.try_read(buf))
-    }
+    fn read(&self, buf: &mut [u8]) -> StdResult<usize> { self.0.blocking(READABLE, || self.try_read(buf)) }
 }
 
 impl Write for TcpStream {
     type Error = Error;
 
-    fn write(&self, buf: &[u8]) -> StdResult<usize> {
-        self.0.blocking(WRITABLE, || self.try_write(buf))
-    }
+    fn write(&self, buf: &[u8]) -> StdResult<usize> { self.0.blocking(WRITABLE, || self.try_write(buf)) }
 }

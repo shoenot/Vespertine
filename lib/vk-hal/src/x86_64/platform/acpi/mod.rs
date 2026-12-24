@@ -1,9 +1,9 @@
 pub mod fadt;
 pub mod hpet;
 pub mod madt;
+pub mod mcfg;
 pub mod rsdp;
 pub mod sdt;
-pub mod mcfg;
 
 extern crate alloc;
 

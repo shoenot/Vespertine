@@ -1,12 +1,29 @@
-use core::ptr::{read_volatile, write_volatile};
+use core::ptr::{
+    read_volatile,
+    write_volatile,
+};
 
 use hal::interrupts::compose_msi_message;
 use hal::mmu::DIRECT_MAP_OFFSET;
+use vespertine_hw::pci::regs::{
+    MsiControl,
+    MsiLayout,
+    MsixControl,
+    MsixLocation,
+    PciCapability,
+    msix_entry,
+};
 
 use crate::drivers::pci::PciFunction;
-use crate::drivers::pci::config::{PciAddress, find_capability, read_16, read_32, write_16, write_32};
+use crate::drivers::pci::config::{
+    PciAddress,
+    find_capability,
+    read_16,
+    read_32,
+    write_16,
+    write_32,
+};
 use crate::drivers::pci::enumerate::BarKind;
-use vespertine_hw::pci::regs::{MsiControl, MsiLayout, MsixControl, MsixLocation, PciCapability, msix_entry};
 use crate::interrupts::alloc::VectorBlock;
 use crate::memory::hal_map_mmio;
 
@@ -53,12 +70,12 @@ impl MsixTable {
         write_16(self.addr, self.cap + MsixControl::OFFSET, control.disabling());
     }
 
-    fn register(&self, entry: usize, field: usize) -> *mut u32 {
-        unsafe { self.table.add(entry * msix_entry::LEN + field).cast() }
-    }
+    fn register(&self, entry: usize, field: usize) -> *mut u32 { unsafe { self.table.add(entry * msix_entry::LEN + field).cast() } }
 
     pub fn program(&self, entry: usize, core: u32, vector: u8) -> Result<(), ()> {
-        if entry >= self.entries { return Err(()) };
+        if entry >= self.entries {
+            return Err(());
+        };
         let (lo, hi, data) = compose_msi_message(core as usize, vector);
         let control = self.register(entry, msix_entry::VECTOR_CONTROL);
         unsafe {

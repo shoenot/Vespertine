@@ -1,11 +1,35 @@
-use vdriver::{dma::DmaRegion, mmio::Mmio};
 use alloc::format;
+
+use vdriver::dma::DmaRegion;
+use vdriver::mmio::Mmio;
 use vespertine_abi::DmaDirection;
-use vstd::{Error, StdResult, device::Device};
+use vstd::device::Device;
+use vstd::{
+    Error,
+    StdResult,
+};
 
-use crate::{desc::{BUFFER_LEN, DESC_LEN, MAX_FRAME_LEN, MIN_FRAME_LEN, RING_LEN, TxDesc, TxStatus}, regs::{TDBAH, TDBAL, TDH, TDLEN, TDT, TIPG, TXDCTL, Tipg, Txdctl}, stats::SoftCounters};
-
-
+use crate::desc::{
+    BUFFER_LEN,
+    DESC_LEN,
+    MAX_FRAME_LEN,
+    MIN_FRAME_LEN,
+    RING_LEN,
+    TxDesc,
+    TxStatus,
+};
+use crate::regs::{
+    TDBAH,
+    TDBAL,
+    TDH,
+    TDLEN,
+    TDT,
+    TIPG,
+    TXDCTL,
+    Tipg,
+    Txdctl,
+};
+use crate::stats::SoftCounters;
 
 pub struct TxRing {
     /// contiguous, bidirectional
@@ -24,7 +48,7 @@ impl TxRing {
     pub fn new(device: &Device) -> StdResult<Self> {
         let ring = DmaRegion::contiguous(device, RING_LEN * DESC_LEN, DmaDirection::Bidirectional)?;
         let buffers = DmaRegion::scattered(device, RING_LEN * BUFFER_LEN, DmaDirection::ToDevice)?;
-        Ok(TxRing { ring, buffers, tail: 0, clean: 0, lengths: [0; RING_LEN], })
+        Ok(TxRing { ring, buffers, tail: 0, clean: 0, lengths: [0; RING_LEN] })
     }
 
     pub fn program(&self, mmio: &Mmio) -> StdResult<()> {
@@ -46,7 +70,9 @@ impl TxRing {
     pub fn reclaim(&mut self, stats: &mut SoftCounters) {
         while self.clean != self.tail {
             let status = TxStatus(self.ring.read::<u8>(self.clean * DESC_LEN + TxDesc::STATUS));
-            if !status.contains(TxStatus::DD) { break };
+            if !status.contains(TxStatus::DD) {
+                break;
+            };
             stats.tx_packets += 1;
             stats.tx_bytes += self.lengths[self.clean] as u64;
             self.clean = (self.clean + 1) & (RING_LEN - 1);
@@ -63,7 +89,7 @@ impl TxRing {
             stats.tx_dropped += 1;
             return Err(Error::io("TX ring full".into()));
         }
-        
+
         let offset = self.tail * BUFFER_LEN;
         let len = if frame.len() < MIN_FRAME_LEN {
             let mut temp = [0u8; MIN_FRAME_LEN];
@@ -75,9 +101,9 @@ impl TxRing {
             frame.len()
         };
 
-        let addr = self.buffers.device_addr(offset, len)
-            .ok_or_else(|| Error::io(format!("TX buffer {} has no device address", self.tail)))?;
-        
+        let addr =
+            self.buffers.device_addr(offset, len).ok_or_else(|| Error::io(format!("TX buffer {} has no device address", self.tail)))?;
+
         self.ring.write(self.tail * DESC_LEN, TxDesc::frame(addr, len as u16));
         self.lengths[self.tail] = len as u16;
         self.tail = (self.tail + 1) & (RING_LEN - 1);

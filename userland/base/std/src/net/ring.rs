@@ -1,10 +1,16 @@
 use alloc::format;
 use alloc::sync::Arc;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{
+    AtomicU32,
+    Ordering,
+};
 
 use super::protocol::region;
 use crate::vmo::SharedVmo;
-use crate::{Error, StdResult};
+use crate::{
+    Error,
+    StdResult,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Layout {
@@ -15,20 +21,11 @@ pub struct Layout {
 }
 
 /// vnet writes, the client reads
-pub const RECEIVE: Layout = Layout { 
-    data: region::RECEIVE_RING,
-	len: region::RECEIVE_LEN,
-	head: region::RECEIVE_HEAD,
-	tail: region::RECEIVE_TAIL,
-};
+pub const RECEIVE: Layout =
+    Layout { data: region::RECEIVE_RING, len: region::RECEIVE_LEN, head: region::RECEIVE_HEAD, tail: region::RECEIVE_TAIL };
 
 /// the client writes, vnet reads
-pub const SEND: Layout = Layout { 
-    data: region::SEND_RING,
-	len: region::SEND_LEN,
-	head: region::SEND_HEAD,
-	tail: region::SEND_TAIL,
-};
+pub const SEND: Layout = Layout { data: region::SEND_RING, len: region::SEND_LEN, head: region::SEND_HEAD, tail: region::SEND_TAIL };
 
 impl Layout {
     fn waiting(&self, tail: u32, head: u32) -> StdResult<usize> {

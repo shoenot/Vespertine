@@ -1,10 +1,21 @@
 use alloc::sync::Arc;
 use alloc::vec;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{
+    AtomicU32,
+    Ordering,
+};
 
 use vstd::Error;
-use vstd::net::protocol::region::{self, SEND_LEN};
-use vstd::net::ring::{Consumer, Producer, RECEIVE, SEND};
+use vstd::net::protocol::region::{
+    self,
+    SEND_LEN,
+};
+use vstd::net::ring::{
+    Consumer,
+    Producer,
+    RECEIVE,
+    SEND,
+};
 use vstd::vmo::SharedVmo;
 
 pub fn ring_test() -> Result<(), Error> {

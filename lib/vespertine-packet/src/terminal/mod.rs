@@ -6,12 +6,12 @@ use vespertine_abi::packet::{
     KIND_REQUEST,
     START_PREFIX_LEN,
 };
+
+use crate::Error;
 use crate::io::{
     IoError,
     Read,
 };
-
-use crate::Error;
 use crate::packet::{
     PacketReader,
     PacketRef,

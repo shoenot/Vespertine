@@ -5,19 +5,32 @@ use core::num::NonZeroU32;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_NETWORK_CONNECT;
-use vespertine_abi::{AccessRights, Signal};
-use vpacket::packet::record::{NUMBER, TEXT};
-
-use crate::packet::record::{Field, encode_record};
-use crate::packet::{RecordDescriptor, ServiceDescriptor};
-use crate::portal::PortalOfferId;
-use crate::{Error, ErrorKind, StdResult};
-
-pub const NETWORK_SERVICE: ServiceDescriptor = ServiceDescriptor {
-    path: "/Services/Network",
-    capability: CAP_NETWORK_CONNECT,
-    rights: AccessRights::READ.union(AccessRights::WRITE),
+use vespertine_abi::{
+    AccessRights,
+    Signal,
 };
+use vpacket::packet::record::{
+    NUMBER,
+    TEXT,
+};
+
+use crate::packet::record::{
+    Field,
+    encode_record,
+};
+use crate::packet::{
+    RecordDescriptor,
+    ServiceDescriptor,
+};
+use crate::portal::PortalOfferId;
+use crate::{
+    Error,
+    ErrorKind,
+    StdResult,
+};
+
+pub const NETWORK_SERVICE: ServiceDescriptor =
+    ServiceDescriptor { path: "/Services/Network", capability: CAP_NETWORK_CONNECT, rights: AccessRights::READ.union(AccessRights::WRITE) };
 
 pub const VERSION: u64 = 2;
 
@@ -61,11 +74,11 @@ pub mod region {
     pub const LEN: usize = SEND_RING + SEND_LEN;
 }
 
-const HELLO_RECORD: RecordDescriptor = RecordDescriptor { 
-    id: TYPE_FIRST_RECORD, 
-    name: "vespertine.network.Hello", 
-    version: 1, 
-    fields: &[("version", NUMBER), ("pool", NUMBER), ("bell", NUMBER)], 
+const HELLO_RECORD: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.network.Hello",
+    version: 1,
+    fields: &[("version", NUMBER), ("pool", NUMBER), ("bell", NUMBER)],
 };
 
 const OPEN_RECORD: RecordDescriptor = RecordDescriptor {

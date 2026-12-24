@@ -18,6 +18,11 @@ use vespertine_abi::packet::{
     TYPE_USER,
 };
 
+use crate::Error;
+use crate::io::{
+    IoError,
+    Write,
+};
 use crate::packet::types::datetime::{
     DateTimeValue,
     decode_datetime_body,
@@ -45,10 +50,6 @@ use crate::payload::{
     write_u32,
     write_u64,
 };
-use crate::{
-    Error,
-};
-use crate::io::{IoError, Write};
 
 const MAX_NAME: usize = 128;
 const MAX_FIELDS: usize = 64;

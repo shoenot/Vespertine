@@ -1,7 +1,9 @@
 use vasync::socket::AsyncSocket;
-use vasync::{AsyncRead, AsyncWrite};
+use vasync::{
+    AsyncRead,
+    AsyncWrite,
+};
 use vstd::Error;
-
 
 pub fn run_async_test() -> Result<(), Error> {
     let runtime = vasync::Runtime::new(16)?;

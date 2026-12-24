@@ -1,10 +1,9 @@
+use alloc::sync::Arc;
+use alloc::vec::Vec;
 use core::any::Any;
 use core::fmt::Debug;
-
 use core::ops::Range;
-use alloc::sync::Arc;
 
-use alloc::vec::Vec;
 use hal::boot::BootMemoryKind;
 use hal::mmu::{
     PageFlags,
@@ -73,13 +72,11 @@ impl DeviceVmo {
     }
 
     pub fn for_bar(
-        base: PhysAddr,
-        len: usize,
-        cache: PageFlags,
-        holes: Vec<Range<usize>>,
-        owner: Arc<dyn Any + Send + Sync>,
+        base: PhysAddr, len: usize, cache: PageFlags, holes: Vec<Range<usize>>, owner: Arc<dyn Any + Send + Sync>,
     ) -> Option<Arc<Self>> {
-        if base.0 % PAGE_SIZE_4K != 0 || len == 0 { return None };
+        if base.0 % PAGE_SIZE_4K != 0 || len == 0 {
+            return None;
+        };
         let mapped_len = len.checked_next_multiple_of(PAGE_SIZE_4K)?;
         let end = base.0.checked_add(mapped_len)? as usize;
 
@@ -96,8 +93,6 @@ impl DeviceVmo {
         Some(Arc::new(Self { base, len, mapped_len, cache, holes, _owner: Some(owner) }))
     }
 }
-
-
 
 impl PagedBackingStore for DeviceVmo {
     fn page_for_mapping(&self, offset: usize) -> Result<MappingPage, ()> {

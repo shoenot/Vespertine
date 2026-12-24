@@ -44,9 +44,7 @@ impl RxDesc {
     /// byte offset of status
     pub const STATUS: usize = core::mem::offset_of!(RxDesc, status);
 
-    pub const fn empty(addr: u64) -> Self {
-        Self { addr, length: 0, checksum: 0, status: 0, errors: 0, special: 0 }
-    }
+    pub const fn empty(addr: u64) -> Self { Self { addr, length: 0, checksum: 0, status: 0, errors: 0, special: 0 } }
 }
 
 impl TxDesc {
@@ -54,15 +52,7 @@ impl TxDesc {
     pub const STATUS: usize = core::mem::offset_of!(TxDesc, status);
 
     pub const fn frame(addr: u64, length: u16) -> Self {
-        Self {
-            addr,
-            length,
-            cso: 0,
-            cmd: TxCmd::EOP.bits() | TxCmd::IFCS.bits() | TxCmd::RS.bits(),
-            status: 0,
-            css: 0,
-            special: 0,
-        }
+        Self { addr, length, cso: 0, cmd: TxCmd::EOP.bits() | TxCmd::IFCS.bits() | TxCmd::RS.bits(), status: 0, css: 0, special: 0 }
     }
 }
 

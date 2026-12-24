@@ -28,8 +28,6 @@ use crate::{
     ErrorKind,
 };
 
-
-
 pub enum SeekFrom {
     Start(usize),
     Current(i64),

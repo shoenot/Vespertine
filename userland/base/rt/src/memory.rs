@@ -2,7 +2,12 @@ use core::ptr::null_mut;
 use core::sync::atomic::AtomicUsize;
 
 use vespertine_abi::{
-    HandleID, Invocation, MemPoolOp, ProcOp, VmFlags, VmoOp,
+    HandleID,
+    Invocation,
+    MemPoolOp,
+    ProcOp,
+    VmFlags,
+    VmoOp,
 };
 use vespertine_common::slab::PageProvider;
 use vsys::{

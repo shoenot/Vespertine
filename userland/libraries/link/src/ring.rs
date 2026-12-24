@@ -1,10 +1,16 @@
 use alloc::format;
 use alloc::sync::Arc;
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{
+    AtomicU32,
+    Ordering,
+};
 
 use vstd::vmo::SharedVmo;
-use vstd::{Error, StdResult};
+use vstd::{
+    Error,
+    StdResult,
+};
 
 pub const CACHE_LINE: usize = 64;
 pub const MAX_CAPACITY: u32 = 1 << 31;
@@ -65,16 +71,14 @@ pub struct Drain<'a, E> {
 }
 
 impl RingLayout {
-    pub const fn len(self) -> usize {
-        2 * CACHE_LINE + (self.capacity as usize * ENTRY_LEN).next_multiple_of(CACHE_LINE)
-    }
+    pub const fn len(self) -> usize { 2 * CACHE_LINE + (self.capacity as usize * ENTRY_LEN).next_multiple_of(CACHE_LINE) }
 
     fn validate(self, region_len: usize) -> StdResult<()> {
         let end = (self.offset as usize).checked_add(self.len());
-        if !self.capacity.is_power_of_two()
-            || self.capacity > MAX_CAPACITY
-            || self.offset as usize % CACHE_LINE != 0
-            || end.is_none_or(|end| end > region_len)
+        if !self.capacity.is_power_of_two() ||
+            self.capacity > MAX_CAPACITY ||
+            self.offset as usize % CACHE_LINE != 0 ||
+            end.is_none_or(|end| end > region_len)
         {
             return Err(Error::invalid_argument(format!("bad ring layout {self:?} for a {region_len:#x}-byte region")));
         }

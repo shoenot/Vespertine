@@ -35,7 +35,6 @@ use crate::executor::{
     Executor,
     executor_thread,
 };
-use crate::object::{HandleEntry, device};
 use crate::object::fs::directory::Directory;
 use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
@@ -55,6 +54,10 @@ use crate::object::vfs::{
 use crate::object::volume::{
     Volume,
     VolumeInventory,
+};
+use crate::object::{
+    HandleEntry,
+    device,
 };
 use crate::process::procman::ProcessManager;
 use crate::process::{

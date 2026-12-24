@@ -2,11 +2,29 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use vstd::event::Event;
-use vstd::vmo::{SharedVmo, Vmo};
-use vstd::{Error, StdResult};
+use vstd::vmo::{
+    SharedVmo,
+    Vmo,
+};
+use vstd::{
+    Error,
+    StdResult,
+};
 
-use crate::ring::{Consumer, Producer};
-use crate::shared::{Bells, Buffer, Frame, LinkLayout, Pool, RawBuffer, RawFrame, ring_full};
+use crate::ring::{
+    Consumer,
+    Producer,
+};
+use crate::shared::{
+    Bells,
+    Buffer,
+    Frame,
+    LinkLayout,
+    Pool,
+    RawBuffer,
+    RawFrame,
+    ring_full,
+};
 
 #[derive(Debug)]
 pub struct DriverEnd {
@@ -70,9 +88,7 @@ impl DriverEnd {
         Ok(())
     }
 
-    pub fn complete(&mut self, buffer: Buffer) -> StdResult<()> {
-        self.tx_done.batch()?.push(buffer.into()).map_err(|_| ring_full())
-    }
+    pub fn complete(&mut self, buffer: Buffer) -> StdResult<()> { self.tx_done.batch()?.push(buffer.into()).map_err(|_| ring_full()) }
 
     pub fn publish(&mut self) -> StdResult<()> {
         let published = self.rx_done.batch()?.publish() + self.tx_done.batch()?.publish();

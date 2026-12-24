@@ -36,8 +36,8 @@ pub mod task_group;
 pub mod term;
 pub mod time;
 pub mod typed;
+pub mod vmo;
 pub mod volume;
 pub mod vreg;
-pub mod vmo;
 
 pub type StdResult<T, E = Error> = core::result::Result<T, E>;

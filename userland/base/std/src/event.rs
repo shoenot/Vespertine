@@ -1,5 +1,14 @@
-use vespertine_abi::{HandleID, Signal};
-use vsys::{sys_close, sys_create_event, sys_set_event, sys_update_event, sys_wait};
+use vespertine_abi::{
+    HandleID,
+    Signal,
+};
+use vsys::{
+    sys_close,
+    sys_create_event,
+    sys_set_event,
+    sys_update_event,
+    sys_wait,
+};
 
 use crate::StdResult;
 

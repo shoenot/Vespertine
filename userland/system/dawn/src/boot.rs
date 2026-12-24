@@ -201,7 +201,13 @@ pub struct Provider {
 pub const PROVIDERS: &[Provider] = &[
     Provider { name: "vlog", memory: 16 * MIB, trees: &[("/System/Logs", WRITE_TREE)], services: &[], devices: &[("Serial", R::WRITE)] },
     Provider { name: "auth", memory: 16 * MIB, trees: &[("/System/Accounts", READ_TREE)], services: &["Log"], devices: &[] },
-    Provider { name: "vreg", memory: 16 * MIB, trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)], services: &["Log"], devices: &[] },
+    Provider {
+        name: "vreg",
+        memory: 16 * MIB,
+        trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
+        services: &["Log"],
+        devices: &[],
+    },
 ];
 
 pub const NETWORK: Provider = Provider { name: "vnet", memory: 64 * MIB, trees: &[], services: &["Log"], devices: &[("Link0", R::READ)] };

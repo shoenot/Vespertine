@@ -7,8 +7,14 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::future::Future;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Waker};
+use core::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+use core::task::{
+    Context,
+    Waker,
+};
 
 use vstd::StdResult;
 use vstd::sync::RwLock;

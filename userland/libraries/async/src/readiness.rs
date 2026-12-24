@@ -1,9 +1,18 @@
 use core::future::Future;
 use core::pin::Pin;
-use core::task::{Context, Poll};
+use core::task::{
+    Context,
+    Poll,
+};
 
-use vespertine_abi::{HandleID, Signal};
-use vstd::{ErrorKind, StdResult};
+use vespertine_abi::{
+    HandleID,
+    Signal,
+};
+use vstd::{
+    ErrorKind,
+    StdResult,
+};
 
 use crate::Handle;
 use crate::reactor::Key;
