@@ -12,3 +12,10 @@ bench = false
 
 [dependencies]
 vespertine-abi = { workspace = true }
+core = { package = "rustc-std-workspace-core", version = "1", optional = true }
+
+[features]
+rustc-dep-of-std = [
+    "dep:core",
+    "vespertine-abi/rustc-dep-of-std",
+]

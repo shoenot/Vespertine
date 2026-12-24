@@ -34,6 +34,9 @@ pub enum SysError {
     UnknownSyscall = 41,
     NotExecutable = 42,
     ResourceBusy = 43,
+    Interrupted = 44,
+    TimedOut = 45,
+    AlreadyExists = 46,
 
     ThreadSpawnFail = 50,
 }
@@ -70,6 +73,9 @@ impl Display for SysError {
             SysError::UnknownSyscall => write!(f, "SYSCALL ERROR: Unknown syscall"),
             SysError::NotExecutable => write!(f, "SYSCALL ERROR: Not executable"),
             SysError::ResourceBusy => write!(f, "SYSCALL ERROR: Resource is busy"),
+            SysError::Interrupted => write!(f, "SYSCALL ERROR: Interrupted"),
+            SysError::TimedOut => write!(f, "SYSCALL ERROR: Timed out"),
+            SysError::AlreadyExists => write!(f, "SYSCALL ERROR: Already exists"),
 
             SysError::ThreadSpawnFail => write!(f, "SYSCALL ERROR: Thread spawn failed"),
         }
@@ -107,6 +113,9 @@ impl SysError {
             41 => SysError::UnknownSyscall,
             42 => SysError::NotExecutable,
             43 => SysError::ResourceBusy,
+            44 => SysError::Interrupted,
+            45 => SysError::TimedOut,
+            46 => SysError::AlreadyExists,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,
         }

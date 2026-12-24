@@ -7,12 +7,13 @@ pub mod rwlock;
 pub mod sink;
 pub mod source;
 pub mod thread;
+#[cfg(feature = "standalone")]
+mod standalone;
 
 use core::alloc::{
     GlobalAlloc,
     Layout,
 };
-use core::panic::PanicInfo;
 use core::ptr::{
     null,
     null_mut,
@@ -31,7 +32,6 @@ use vespertine_common::slab::SlabAllocator;
 use vsys::{
     sys_close,
     sys_invoke,
-    sys_terminate,
 };
 
 use crate::memory::UserPageProvider;
@@ -60,21 +60,16 @@ unsafe impl GlobalAlloc for GlobalUserAlloc {
     }
 }
 
-#[global_allocator]
+#[cfg_attr(feature = "standalone", global_allocator)]
 pub static ALLOCATOR: GlobalUserAlloc = GlobalUserAlloc { inner: Mutex::new(None) };
 
-pub static mut MAIN_MEM_POOL: HandleID = HandleID(0);
 
-pub fn init_heap() {
+fn init_heap() {
     let pkg = get_init_pkg();
     if pkg.is_null() {
         panic!("Missing process init package")
     };
     let pool = unsafe { (*pkg).memory_pool_handle };
-
-    unsafe {
-        MAIN_MEM_POOL = pool;
-    }
 
     let op = MemPoolOp::AllocateVmo { size: ARENA_SIZE };
     let vmo_id = sys_invoke(pool, &Invocation::MemPool(op)).expect("Failed to allocate initial heap VMO");
@@ -98,33 +93,14 @@ pub fn init_heap() {
 
 static mut INITIAL_PACKAGE: *const ProcessInitPackage = null();
 
-pub fn get_init_pkg() -> *const ProcessInitPackage { unsafe { INITIAL_PACKAGE } }
-
-#[unsafe(naked)]
-#[unsafe(no_mangle)]
-pub unsafe extern "sysv64" fn _start() -> ! {
-    core::arch::naked_asm!(
-        "xor ebp, ebp",
-        "and rsp, -16",
-        "call {start}",
-        "ud2",
-        start = sym start,
-    )
-}
-
-extern "sysv64" fn start(initpkg_ptr: *const ProcessInitPackage) -> ! {
-    unsafe { INITIAL_PACKAGE = initpkg_ptr };
+/// SAFETY:
+/// call exactly once during process startup, before any other threads are created.
+/// the package must remain valid for the lifetime of the process
+pub unsafe fn init(pkg: *const ProcessInitPackage) {
+    unsafe { INITIAL_PACKAGE = pkg };
     init_heap();
-    unsafe { main(initpkg_ptr) };
-    sys_terminate(0);
 }
 
-unsafe extern "sysv64" {
-    pub fn main(pkg: *const ProcessInitPackage);
-}
-
-#[panic_handler]
-fn panic(info: &PanicInfo) -> ! {
-    println!("\n[PANIC] Userland panic: {}", info);
-    loop {}
+pub fn get_init_pkg() -> *const ProcessInitPackage {
+    unsafe { INITIAL_PACKAGE }
 }
