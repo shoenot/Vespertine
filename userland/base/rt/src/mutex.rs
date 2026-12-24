@@ -1,4 +1,5 @@
 use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 use core::ops::{
     Deref,
     DerefMut,
@@ -27,22 +28,25 @@ unsafe impl<T: Send> Sync for Mutex<T> {}
 
 pub struct MutexGuard<'a, T> {
     lock: &'a Mutex<T>,
+    _not_send: PhantomData<*mut ()>,
 }
+
+unsafe impl<T: Sync> Sync for MutexGuard<'_, T> {}
 
 impl<T> Mutex<T> {
     pub const fn new(val: T) -> Self { Self { locked: AtomicU32::new(0), data: UnsafeCell::new(val) } }
 
     pub fn lock(&self) -> MutexGuard<'_, T> {
         // fast path = if 0 change to 1
-        while self.locked.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok() {
-            return MutexGuard { lock: self };
+        if self.locked.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).is_ok() {
+            return MutexGuard { lock: self, _not_send: PhantomData };
         }
 
         // slow path = wq
         loop {
             // attempt to grab and set it to 2 (showing waiters exist)
             if self.locked.swap(2, Ordering::Acquire) == 0 {
-                return MutexGuard { lock: self };
+                return MutexGuard { lock: self, _not_send: PhantomData };
             }
 
             // sleep until no longer 2
@@ -51,8 +55,13 @@ impl<T> Mutex<T> {
         }
     }
 
+    pub fn try_lock(&self) -> Option<MutexGuard<'_, T>> {
+        self.locked.compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed).ok()?;
+        Some(MutexGuard { lock: self, _not_send: PhantomData })
+    }
+
     // use only for panics plz
-    pub unsafe fn force_unlock(&self) {
+    pub(crate) unsafe fn force_unlock(&self) {
         self.locked.store(0, Ordering::Release);
         sys_futex_wake(&self.locked as *const AtomicU32 as usize, 1);
     }

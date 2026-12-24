@@ -8,6 +8,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use vasync::interrupt::AsyncInterrupt;
 use vasync::socket::AsyncSocket;
+use vasync::{AsyncRead, AsyncWrite};
 use vasync::{Handle, race};
 use vespertine_abi::packet::{KIND_ITEM, KIND_REPLY};
 use vespertine_abi::tag::{CAP_DEVICE_PUBLISH, CAP_LINK_CONNECT};

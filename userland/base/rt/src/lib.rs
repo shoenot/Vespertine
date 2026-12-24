@@ -3,6 +3,7 @@
 pub mod memory;
 pub mod mutex;
 pub mod once;
+pub mod rwlock;
 pub mod sink;
 pub mod source;
 pub mod thread;

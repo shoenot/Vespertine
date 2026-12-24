@@ -53,6 +53,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "network-drain" => tests::network_drain_test()?,
         "network-reset" => tests::network_reset_test()?,
         "network-stall" => tests::network_stall_test()?,
+        "network-client-test" => tests::network_client_test()?,
         "posix-packet-adapter" => tests::posix_packet_adapter_test()?,
 
         "interrupt" => return tests::interrupt_probe(),

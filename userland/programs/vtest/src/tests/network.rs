@@ -349,3 +349,52 @@ pub fn network_drain_test() -> Result<(), Error> {
         wait_progress(&receipt, deadline)?;
     }
 }
+
+pub fn network_client_test() -> Result<(), Error> {
+    use vstd::{Read, Write};
+    use vstd::net::{Network, TcpStream};
+
+    fn shared<T: Send + Sync>() {}
+
+    shared::<Network>();
+    shared::<TcpStream>();
+
+    let net = Network::connect()?;
+
+    assert!(matches!(
+        net.open(HOST, CLOSED_PORT),
+        Err(e) if e.kind == vstd::ErrorKind::ConnectionRefused
+    ));
+
+    let stream = net.open(HOST, ECHO_PORT)?;
+
+    drop(net);
+
+    let writer = stream.clone();
+
+    assert!(matches!(
+        stream.try_read(&mut [0; 1]),
+        Err(e) if e.kind == vstd::ErrorKind::WouldBlock
+    ));
+
+    writer.write_all(b"hello from Vespertine")?;
+
+    writer.finish()?;
+    stream.finish()?;
+
+    assert!(stream.try_write(b"late").is_err());
+
+    drop(writer);
+
+    assert_eq!(
+        stream.read_to_end()?,
+        b"hello from Vespertine",
+    );
+
+    assert_eq!(
+        stream.read(&mut [0; 1])?,
+        0,
+    );
+
+    Ok(())
+}

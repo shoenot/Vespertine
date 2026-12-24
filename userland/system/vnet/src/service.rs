@@ -3,6 +3,7 @@ use alloc::rc::Rc;
 
 use vasync::Handle;
 use vasync::socket::AsyncSocket;
+use vasync::{AsyncRead, AsyncWrite};
 use vespertine_abi::HandleID;
 use vespertine_abi::tag::CAP_SERVICE_PUBLISH;
 use vstd::fs::link_object;

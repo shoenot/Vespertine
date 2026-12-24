@@ -3,6 +3,7 @@ use alloc::vec::Vec;
 
 use vasync::Handle;
 use vasync::socket::AsyncSocket;
+use vasync::{AsyncRead, AsyncWrite};
 use vespertine_abi::AccessRights as R;
 use vespertine_abi::packet::{KIND_ITEM, KIND_REQUEST};
 use vespertine_abi::tag::CAP_LINK_CONNECT;

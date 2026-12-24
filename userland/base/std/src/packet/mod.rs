@@ -55,7 +55,7 @@ pub struct ServiceDescriptor {
 }
 
 impl ServiceDescriptor {
-    fn open_socket(self, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
+    pub(crate) fn open_socket(self, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
         let portal = resolve_from(&Path::new(self.path), root, cwd, AccessRights::READ)?;
         let session = portal::connect(portal, self.capability, self.rights);
         let _ = vsys::sys_close(portal);
