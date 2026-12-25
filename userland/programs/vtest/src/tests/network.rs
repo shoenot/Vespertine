@@ -1,3 +1,5 @@
+use std::time::Duration;
+use std::thread;
 use std::sync::Arc;
 use std::sync::atomic::{
     AtomicU32,
@@ -44,7 +46,6 @@ use vstd::portal::{
 use vstd::proc::wait_until;
 use vstd::socket::Socket;
 use vstd::time::{
-    Time,
     get_monotonic_time,
 };
 use vstd::vmo::{
@@ -105,7 +106,7 @@ impl Session {
             if get_monotonic_time()? >= deadline {
                 return Err(Error::application("connection region still charged".into()));
             }
-            Time::sleep_ms(5)?;
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -269,7 +270,7 @@ pub fn network_stall_test() -> Result<(), Error> {
 pub fn network_cancel_test() -> Result<(), Error> {
     let mut session = Session::connect()?;
     let connection = session.open("10.0.2.254", ECHO_PORT)?;
-    Time::sleep_ms(50)?;
+    thread::sleep(Duration::from_millis(50));
     assert_eq!(connection.state(), ConnectionState::Connecting);
     session.close(connection.id)?;
     drop(connection);

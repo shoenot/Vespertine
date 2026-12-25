@@ -17,11 +17,10 @@ use vstd::packet::{
     PacketOutput,
     PacketReader,
     PacketRef,
-    Presentation,
 };
-use vstd::socket::Socket;
 use vstd::{
     Error,
+    HandleReader,
     env,
 };
 
@@ -30,8 +29,7 @@ const PACKET_LIMIT: usize = 8 * 1024 * 1024;
 const OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help")), Opt::value("field", Some('f'), Some("field"))];
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = error.to_string();
@@ -40,8 +38,8 @@ fn main() {
     }
 }
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let argv = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let matches = Command::new("select").options(OPTIONS).parse(argv.as_slice()).map_err(Error::from)?;
 
     if matches.flag("help") {
@@ -59,7 +57,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         (None, [index]) => Some(parse_index(index)?),
         _ => return Err(Error::invalid_argument(HELP.into())),
     };
-    let source = Socket::borrow_handle(env::source());
+    let source = HandleReader::new(env::source());
     let mut reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(PACKET_LIMIT);
     let mut schemas = SchemaTable::default();
 

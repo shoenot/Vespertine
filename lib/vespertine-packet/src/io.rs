@@ -1,5 +1,6 @@
 extern crate alloc;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,4 +91,16 @@ pub trait Write {
         let bytes = s.as_bytes();
         self.write_all(bytes)
     }
+}
+
+impl<T: Read + ?Sized> Read for Arc<T> {
+    type Error = T::Error;
+
+    fn read(&self, buf: &mut [u8]) -> Result<usize, T::Error> { T::read(self, buf) }
+}
+
+impl<T: Write + ?Sized> Write for Arc<T> {
+    type Error = T::Error;
+
+    fn write(&self, buf: &[u8]) -> Result<usize, T::Error> { T::write(self, buf) }
 }

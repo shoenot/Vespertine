@@ -88,8 +88,8 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
     loop {
         match sink.publish_packet(PacketRef::new(KIND_BYTES, &bytes), true) {
             Ok(()) => filled += 1,
-            Err(error) if error.kind == vstd::ErrorKind::WouldBlock => break,
-            Err(error) => return Err(error),
+            Err(error) if error.is_would_block() => break,
+            Err(error) => return Err(error.into()),
         }
     }
     assert!(filled > 0);
@@ -107,7 +107,7 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
     assert_eq!(packet.kind, KIND_BYTES);
     assert_eq!(packet.payload, [b'b'; 4096]);
     let error = output.try_reader().read(&mut [0]).expect_err("extra bytes after atomic writes");
-    assert_eq!(error.kind, vstd::ErrorKind::WouldBlock);
+    assert!(error.is_would_block());
     drop(output);
     run("packet-output-closed", &empty, &sink)?;
 

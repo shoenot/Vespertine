@@ -35,8 +35,8 @@ impl TerminalInput {
 
             match sink.publish_packet(PacketRef::new(KIND_BYTES, &self.pending), true) {
                 Ok(()) => self.pending.clear(),
-                Err(error) if error.kind == ErrorKind::WouldBlock => return Ok(()),
-                Err(error) => return Err(error),
+                Err(error) if error.is_would_block() => return Ok(()),
+                Err(error) => return Err(error.into()),
             }
         }
         Ok(())

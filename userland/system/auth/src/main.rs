@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 

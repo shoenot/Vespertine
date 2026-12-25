@@ -1,4 +1,4 @@
-#![feature(nonpoison_mutex, vespertine_ext, dirfd)]
+#![feature(nonpoison_mutex, sync_nonpoison, vespertine_ext, dirfd)]
 
 mod boot;
 mod construct;
@@ -10,6 +10,7 @@ mod launch;
 mod plan;
 mod session;
 
+use std::sync::Arc;
 use vespertine_abi::Signal;
 use vstd::log::SystemLog;
 use vstd::prelude::*;

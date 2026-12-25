@@ -12,7 +12,6 @@ use vstd::auth::AuthClient;
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::{
@@ -21,7 +20,7 @@ use crate::common::{
 };
 use crate::file_tree::FileEdit;
 
-pub(crate) fn chown(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<bool, Error> {
+pub(crate) fn chown(out: &mut PacketOutput, args: &[String]) -> Result<bool, Error> {
     const USAGE: &str = "\
 usage: ns chown [-r|--recursive] [-i] <owner> <path>...
 -i treats <owner> as a numeric user ID

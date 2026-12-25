@@ -33,7 +33,7 @@ use crate::portal::{
 };
 use crate::proc::Waiter;
 use crate::socket::Socket;
-use crate::sync::Mutex;
+use std::sync::nonpoison::Mutex;
 use crate::vmo::{
     MemoryPool,
     SharedVmo,
@@ -46,8 +46,8 @@ use crate::{
 };
 
 pub(super) struct Session {
-    control: Mutex<ServiceClient<Socket>>,
-    socket: Socket,
+    control: Mutex<ServiceClient<Arc<Socket>>>,
+    socket: Arc<Socket>,
     bell: Event,
     lost: Event,
     _pool: MemoryPool,
@@ -67,9 +67,9 @@ fn rpc_error(error: CallError) -> Error {
 
 impl Session {
     pub fn connect(limit: usize) -> StdResult<Arc<Self>> {
-        let socket = NETWORK_SERVICE.open_socket(env::root(), env::cwd())?;
+        let socket = Arc::new(NETWORK_SERVICE.open_socket(env::root(), env::cwd())?);
         let handle = socket.handle();
-        let mut client = ServiceClient::from_transport(Socket::borrow_handle(handle));
+        let mut client = ServiceClient::from_transport(Arc::clone(&socket));
 
         let pool = MemoryPool::create(limit)?;
         let bell = Event::create()?;
@@ -119,7 +119,7 @@ impl Session {
 
             if result.is_err() {
                 let _ = revoke_offer(handle, offer);
-                if client.session_handle().is_err() {
+                if !client.is_open() {
                     self.fail()
                 };
             }
@@ -141,7 +141,7 @@ impl Drop for Lease {
     fn drop(&mut self) {
         let mut client = self.session.control.lock();
         let id = encode_u64_value(u64::from(self.id));
-        if client.call(OP_CLOSE, Some(&id)).is_err() && client.session_handle().is_err() {
+        if client.call(OP_CLOSE, Some(&id)).is_err() && !client.is_open() {
             self.session.fail();
         }
     }

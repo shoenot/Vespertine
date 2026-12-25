@@ -1,7 +1,8 @@
-#![feature(nonpoison_rwlock)]
+#![feature(nonpoison_rwlock, sync_nonpoison)]
 
 mod registry;
 
+use std::sync::Arc;
 use std::num::NonZeroU32;
 
 use vespertine_abi::app::vreg::{
@@ -28,7 +29,7 @@ use vstd::packet::{
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
-use vstd::sync::RwLock;
+use std::sync::nonpoison::RwLock;
 use vstd::vreg::{
     APPLICATION_RECORD,
     MAX_APP_NAME,
@@ -45,7 +46,7 @@ type SharedRegistry = Arc<RwLock<AppRegistry>>;
 
 fn failure(replies: &ReplyWriter<'_, Socket>, id: u32, error: Error) -> Result<(), Error> {
     let code = NonZeroU32::new(status_from_error(&error)).expect("VReg errors have a nonzero status");
-    replies.failure(id, code, &error.message)
+    Ok(replies.failure(id, code, &error.message)?)
 }
 
 fn recv_vreg_accept(socket: &Socket) -> Result<HandleID, Error> {
@@ -68,7 +69,7 @@ fn handle_request(
     match request.operation {
         VREG_COUNT_REQUEST => {
             let count = registry.read().count() as u64;
-            replies.success(id, &encode_u64_value(count))
+            Ok(replies.success(id, &encode_u64_value(count))?)
         },
         VREG_RESOLVE_REQUEST | VREG_RESOLVE_APP_REQUEST => {
             let result = if request.operation == VREG_RESOLVE_APP_REQUEST {
@@ -81,7 +82,7 @@ fn handle_request(
             match result {
                 Ok(bytes) => {
                     replies.describe(APPLICATION_RECORD)?;
-                    replies.success(id, &bytes)
+                    Ok(replies.success(id, &bytes)?)
                 },
                 Err(error) => failure(replies, id, error),
             }
@@ -100,14 +101,14 @@ fn handle_request(
                 replies.describe(APPLICATION_RECORD)?;
                 replies.item(id, &bytes)?;
             }
-            replies.success(id, &[])
+            Ok(replies.success(id, &[])?)
         },
         VREG_RELOAD_REQUEST => match AppRegistry::load() {
             Ok(loaded) => {
                 report_skipped(&loaded, log);
                 *registry.write() = loaded;
                 let _ = log.write_string("vreg registry reloaded".into());
-                replies.success(id, &[])
+                Ok(replies.success(id, &[])?)
             },
             Err(error) => failure(replies, id, error),
         },

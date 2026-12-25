@@ -167,7 +167,7 @@ impl AuthClient {
 
 fn call_error(error: CallError) -> Error {
     match error {
-        CallError::Io(error) => error,
+        CallError::Io(error) => error.into(),
         CallError::Protocol(error) => error.into(),
         CallError::Closed => Error::end_of_stream("Auth session is closed".into()),
         CallError::Remote { code, message } => {

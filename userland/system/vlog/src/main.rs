@@ -21,10 +21,7 @@ use vstd::packet::ServicePacketReader;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 use vstd::proc::Waiter;
-use vstd::time::{
-    Time,
-    get_monotonic_time,
-};
+use vstd::time::get_monotonic_time;
 use vstd::{
     Process,
     Write,
@@ -35,6 +32,11 @@ use std::fs::{
     File,
 };
 use std::io::Write as _;
+use std::time::{
+    Duration,
+    SystemTime,
+    UNIX_EPOCH,
+};
 
 const LOG_ROOT: &str = "/System/Logs";
 const LOG_BOOT_ROOT: &str = "/System/Logs/Boots";
@@ -47,7 +49,7 @@ fn publish_log() -> Result<Socket, Error> {
     let (portal, accept) = create_portal(CAP_LOGGER, AccessRights::WRITE)?;
     let linked = link_object(publisher.id, "Log", portal.handle());
     vstd::ready::announce()?;
-    portal.close();
+    drop(portal);
     linked.map_err(|e| e.context("publishing /Services/Log"))?;
     Ok(accept)
 }
@@ -112,7 +114,7 @@ fn run() -> Result<(), Error> {
             }
 
             let client = &mut clients[i];
-            let frame = client.reader.poll_packet(&client.socket.try_reader(), |error| error.kind == ErrorKind::WouldBlock);
+            let frame = client.reader.poll_packet(&client.socket.try_reader(), |error| error.is_would_block());
             match frame {
                 Ok(Poll::Pending) => {},
                 Ok(Poll::Ready(Some(frame))) => {
@@ -212,8 +214,11 @@ fn push_json_escaped(dst: &mut String, value: &[u8]) {
     }
 }
 
+fn since_epoch() -> Duration { SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is before 1970") }
+
 fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
-    let (ts_sec, ts_nsec) = Time::now().expect("could not get time");
+    let now = since_epoch();
+    let (ts_sec, ts_nsec) = (now.as_secs(), now.subsec_nanos());
     let mut record = format!("{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{},\"user\":{},\"process\":", caller.pid, caller.user.0,);
     push_json_string(&mut record, caller.name());
     record.push_str(&format!(",\"level\":\"{level}\",\"dropped\":0,\"message\":"));
@@ -223,8 +228,7 @@ fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
 }
 
 fn boot_id() -> String {
-    let (seconds, _) = Time::now().expect("could not get time");
-    let dt = epoch_to_datetime(seconds as i64);
+    let dt = epoch_to_datetime(since_epoch().as_secs() as i64);
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 

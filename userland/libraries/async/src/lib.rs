@@ -1,4 +1,4 @@
-#![feature(nonpoison_rwlock)]
+#![feature(nonpoison_rwlock, sync_nonpoison)]
 
 mod executor;
 pub mod interrupt;

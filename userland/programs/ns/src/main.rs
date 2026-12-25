@@ -13,7 +13,6 @@ use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
     PacketRef,
-    Presentation,
 };
 use vstd::prelude::*;
 
@@ -22,8 +21,7 @@ usage: ns <command> [args...]
 commands: list, stat, mkdir, touch, delete, perm, rename, move, copy, chown";
 
 fn main() -> ExitCode {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     match run(&mut out) {
         Ok(true) => ExitCode::SUCCESS,
@@ -36,8 +34,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<bool, Error> {
-    let argv = env::args();
+fn run(out: &mut PacketOutput) -> Result<bool, Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, args)) = argv.split_first() else {
         return Err(Error::invalid_argument(HELP.into()));
     };

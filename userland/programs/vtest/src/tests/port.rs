@@ -94,7 +94,7 @@ fn closed_source_retires() -> Result<(), Error> {
     let port = Port::new(2)?;
     let (_a, b) = Socket::new_pair()?;
     let _sub = port.subscribe(b.handle(), Signal::READABLE, 9)?;
-    b.close();
+    drop(b);
 
     let event = poll(&port)?.ok_or_else(|| failed("closed source not retired"))?;
     if event.cookie != 9 || event.kind != PortEventKind::Retired {

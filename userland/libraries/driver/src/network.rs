@@ -147,7 +147,7 @@ fn now() -> StdResult<u64> { Ok(get_monotonic_time()? as u64) }
 
 /// publish the device in /Devices
 pub fn publish_link(handle: &Handle) -> StdResult<AsyncSocket> {
-    let name = env::args().into_iter().next().ok_or_else(|| Error::invalid_argument("launched without a link name".into()))?;
+    let name = std::env::args().nth(1).ok_or_else(|| Error::invalid_argument("launched without a link name".into()))?;
     let publisher =
         env::capability(CAP_DEVICE_PUBLISH).ok_or_else(|| Error::access_denied("launched without a device publisher".into()))?;
     let (portal, accept) = create_portal(CAP_LINK_CONNECT, SESSION_RIGHTS)?;

@@ -1,6 +1,7 @@
 pub mod font;
 mod input;
 mod term;
+use std::time::Duration;
 use std::task::Poll;
 use std::thread;
 
@@ -52,7 +53,6 @@ use vstd::term::control::{
     decode_termios,
     encode_termios,
 };
-use vstd::time::Time;
 use vstd::vreg::VRegistryClient;
 use vsys::{
     sys_read,
@@ -137,9 +137,7 @@ fn run() -> Result<(), Error> {
     thread::Builder::new().spawn(move || {
         let dummy = [1u8; 1];
         loop {
-            if Time::sleep_ms(500).is_err() {
-                break;
-            }
+            thread::sleep(Duration::from_millis(500));
             if sys_write_bytes(blink_write.handle(), &dummy).is_err() {
                 break;
             }
@@ -319,7 +317,7 @@ fn run() -> Result<(), Error> {
         if waiter.ready(1) {
             // give keyboard, cursor blink, and terminal control a turn under heavy output
             for _ in 0..8 {
-                let packet = match output_reader.poll_packet(&from_shell, |e| e.kind == ErrorKind::WouldBlock)? {
+                let packet = match output_reader.poll_packet(&from_shell, |e| e.is_would_block())? {
                     Poll::Pending => break,
                     Poll::Ready(None) => break 'terminal,
                     Poll::Ready(Some(packet)) => packet,
@@ -335,7 +333,7 @@ fn run() -> Result<(), Error> {
 
         if waiter.ready(3) {
             for _ in 0..8 {
-                let packet = match control_packets.poll_packet(&from_app_control, |e| e.kind == ErrorKind::WouldBlock)? {
+                let packet = match control_packets.poll_packet(&from_app_control, |e| e.is_would_block())? {
                     Poll::Pending => break,
                     Poll::Ready(None) => break 'terminal,
                     Poll::Ready(Some(packet)) => packet,

@@ -13,10 +13,7 @@ use std::sync::atomic::{
 use vasync::Handle;
 use vespertine_abi::DeviceCache;
 use vstd::device::Device;
-use vstd::time::{
-    Time,
-    get_monotonic_time,
-};
+use vstd::time::get_monotonic_time;
 use vstd::vmo::MappedVmo;
 use vstd::{
     Error,

@@ -21,3 +21,7 @@ impl From<vpacket::Error> for Error {
 impl From<IoError> for Error {
     fn from(error: IoError) -> Self { Self::Stream(error) }
 }
+
+impl Error {
+    pub fn is_would_block(&self) -> bool { matches!(self, Self::Sys(SysError::WouldBlock)) }
+}

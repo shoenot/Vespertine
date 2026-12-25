@@ -64,15 +64,18 @@ pub fn thread_tests() -> Result<(), Error> {
 }
 
 pub fn threads_probe() -> Result<(), Error> {
-    use vstd::socket::Socket;
+    use vstd::{
+        HandleReader,
+        HandleWriter,
+    };
     use vstd::{
         Read,
         Write,
         env,
     };
 
-    let sink = Socket::borrow_handle(env::sink());
-    let source = Socket::borrow_handle(env::source());
+    let sink = HandleWriter::new(env::sink());
+    let source = HandleReader::new(env::source());
     run(|phase| {
         sink.write_all(&[phase])?;
         let mut ack = [0];

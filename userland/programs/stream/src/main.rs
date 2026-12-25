@@ -46,7 +46,7 @@ fn write_help(text: &str) -> Result<(), Error> { PacketOutput::stdout().emit_tex
 fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 
 fn run() -> Result<(), Error> {
-    let args = env::args();
+    let args: Vec<String> = std::env::args().skip(1).collect();
 
     let Some(command) = args.first() else {
         return Err(Error::invalid_argument("stream needs a command".into()));

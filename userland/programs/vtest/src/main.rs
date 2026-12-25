@@ -5,17 +5,13 @@ use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
     PacketRef,
-    Presentation,
 };
-use vstd::socket::Socket;
 use vstd::{
     Error,
-    env,
 };
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = format!("{error}");
@@ -26,8 +22,8 @@ fn main() {
 
 pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let args = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(|arg| arg.as_str()).unwrap_or("all");
 
     match command {

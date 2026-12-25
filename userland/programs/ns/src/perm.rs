@@ -12,7 +12,6 @@ use vcli::args::{
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::{
@@ -72,7 +71,7 @@ impl PermissionEdit {
     }
 }
 
-pub fn change_permissions(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<bool, Error> {
+pub fn change_permissions(out: &mut PacketOutput, args: &[String]) -> Result<bool, Error> {
     const USAGE: &str = "\
 usage: ns perm [-r|--recursive] (-a|-u|-s) <owner|others>:<rights> <path>...
 rights: read,write,execute (use none with -s to clear a class)

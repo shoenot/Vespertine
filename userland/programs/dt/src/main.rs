@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use chrono::{
     DateTime,
     Offset,
@@ -18,13 +20,12 @@ use vstd::packet::{
     PacketOutput,
     PacketReader,
     PacketRef,
-    Presentation,
     decode_datetime_value,
     encode_datetime_value,
 };
 use vstd::prelude::*;
-use vstd::time::Time;
 use vstd::typed::{
+    datetime_value,
     DATETIME_HAS_OFFSET,
     DateTimeStyle,
     DateTimeValue,
@@ -36,8 +37,7 @@ static OPTIONS: &[Opt] = &[Opt::value("display", Some('d'), Some("display")), Op
 const INPUT_LIMIT: usize = 1024 * 1024;
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = error.to_string();
@@ -46,8 +46,8 @@ fn main() {
     }
 }
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let argv = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let args = argv.as_slice();
 
     let (command, options) = match args.split_first() {
@@ -67,11 +67,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         .map_err(|_| Error::invalid_argument("invalid timezone".into()))?;
 
     if command == "now" {
-        let (seconds, nanos) = Time::now()?;
-        let seconds = i64::try_from(seconds).map_err(|_| Error::invalid_argument("clock timestamp out of range".into()))?;
-        let nanos = u32::try_from(nanos).map_err(|_| Error::invalid_argument("clock nanoseconds out of range".into()))?;
-
-        return emit(out, DateTimeValue::from_utc(seconds, nanos)?, zone, style);
+        return emit(out, datetime_value(SystemTime::now())?, zone, style);
     }
 
     match matches.positionals() {
@@ -81,8 +77,8 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     }
 }
 
-fn map_input(out: &mut PacketOutput<Socket>, zone: Option<Tz>, style: Option<DateTimeStyle>) -> Result<(), Error> {
-    let source = Socket::borrow_handle(env::source());
+fn map_input(out: &mut PacketOutput, zone: Option<Tz>, style: Option<DateTimeStyle>) -> Result<(), Error> {
+    let source = HandleReader::new(env::source());
     let mut reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(INPUT_LIMIT);
 
     while let Some(packet) = reader.read_packet(&source)? {
@@ -105,7 +101,7 @@ fn map_input(out: &mut PacketOutput<Socket>, zone: Option<Tz>, style: Option<Dat
     Ok(())
 }
 
-fn emit(out: &mut PacketOutput<Socket>, mut value: DateTimeValue, zone: Option<Tz>, style: Option<DateTimeStyle>) -> Result<(), Error> {
+fn emit(out: &mut PacketOutput, mut value: DateTimeValue, zone: Option<Tz>, style: Option<DateTimeStyle>) -> Result<(), Error> {
     let instant = DateTime::<Utc>::from_timestamp(value.unix_seconds, value.nanos)
         .ok_or_else(|| Error::invalid_argument("timestamp out of range".into()))?;
 

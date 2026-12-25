@@ -5,7 +5,6 @@ use std::vec::IntoIter;
 
 use ast::*;
 use vstd::launcher::Access;
-use vstd::prelude::*;
 
 use crate::error::ShellError;
 use crate::lexer::Token;

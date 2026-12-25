@@ -62,7 +62,7 @@ impl ProcManager {
 
         let op = ProcManOp::List { request_id, offset, sink: write_end.handle() };
         sys_invoke(self.handle, &Invocation::ProcessManager(op)).map_err(Error::from)?;
-        write_end.close();
+        drop(write_end);
 
         Ok(ReadProcesses { replies: ReplyReader::new(read_end, request_id), finished: false })
     }

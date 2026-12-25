@@ -228,7 +228,7 @@ pub fn status_from_error(error: &Error) -> u32 {
 
 fn vreg_call_error(error: CallError) -> Error {
     match error {
-        CallError::Io(error) => error,
+        CallError::Io(error) => error.into(),
         CallError::Protocol(error) => error.into(),
         CallError::Closed => Error::end_of_stream("VReg session is closed".into()),
         CallError::Remote { code, message } => {

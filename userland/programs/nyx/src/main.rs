@@ -6,15 +6,13 @@ use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
     PacketRef,
-    Presentation,
 };
 use vstd::prelude::*;
 
 const HELP: &str = "usage: nyx install <pkg>... | remove <pkg>... | upgrade | installed | info <app> | count | trust-unsafe";
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = error.to_string();
@@ -23,8 +21,8 @@ fn main() {
     }
 }
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let argv = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, args)) = argv.split_first() else {
         return Err(Error::invalid_argument(HELP.into()));
     };

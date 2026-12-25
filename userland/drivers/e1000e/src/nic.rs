@@ -1,4 +1,6 @@
 use std::rc::Rc;
+use std::thread;
+use std::time::Duration;
 
 use vasync::Handle;
 use vdriver::mmio::Mmio;
@@ -14,8 +16,12 @@ use vlink::control::{
 };
 use vstd::device::Device;
 use vstd::log::SystemLog;
-use vstd::misc::scaled_filesize;
-use vstd::time::Time;
+use vstd::typed::{
+    FileSizeDisplayOptions,
+    FileSizeStyle,
+    FileSizeValue,
+    format_filesize,
+};
 use vstd::{
     Error,
     StdResult,
@@ -59,13 +65,12 @@ impl Nic {
     pub async fn create(log: Rc<SystemLog>, handle: &Handle) -> StdResult<Self> {
         let dev = vdriver::take_device()?;
         let info = dev.info()?;
+        let size = |bytes| format_filesize(FileSizeValue { bytes }, FileSizeDisplayOptions { style: FileSizeStyle::Iec, precision: 0 });
         for (i, resource) in info.resources.iter().enumerate() {
             match resource.kind {
                 ResourceKind::ABSENT => {},
-                ResourceKind::MEMORY => {
-                    log.info(&format!("BAR{}: Memory, size: {}", i, scaled_filesize(resource.size as u128, 1024, 0)))?
-                },
-                ResourceKind::IO => log.info(&format!("BAR{}: I/O, size: {}", i, scaled_filesize(resource.size as u128, 1024, 0)))?,
+                ResourceKind::MEMORY => log.info(&format!("BAR{i}: Memory, size: {}", size(resource.size as i128)))?,
+                ResourceKind::IO => log.info(&format!("BAR{i}: I/O, size: {}", size(resource.size as i128)))?,
                 _ => log.warn("unknown resourcekind found")?,
             }
         }
@@ -102,7 +107,7 @@ impl Nic {
         self.mmio.write(RCTL, 0);
         self.mmio.write(TCTL, Tctl::PSP.bits());
         let _ = self.mmio.read(STATUS);
-        Time::sleep_ms(10)?;
+        thread::sleep(Duration::from_millis(10));
 
         self.mmio.set_bits(CTRL, Ctrl::GIO_MASTER_DISABLE.bits());
         self.mmio
@@ -111,7 +116,7 @@ impl Nic {
             .map_err(|error| error.context("could not disable GIO"))?;
 
         self.mmio.set_bits(CTRL, Ctrl::RST.bits());
-        Time::sleep_ms(1)?;
+        thread::sleep(Duration::from_millis(1));
 
         self.mmio
             .poll(handle, CTRL, 1_000_000, 50 * 1_000_000, |ctrl| ctrl & Ctrl::RST.bits() == 0)

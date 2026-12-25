@@ -1,3 +1,4 @@
+use std::time::SystemTime;
 use std::fmt::Write;
 
 use libnyx::db::Db;
@@ -27,8 +28,10 @@ use vstd::packet::{
     RecordDescriptor,
 };
 use vstd::prelude::*;
-use vstd::time::Time;
-use vstd::typed::DateTimeValue;
+use vstd::typed::{
+    DateTimeValue,
+    datetime_value,
+};
 use vstd::vreg::VRegistryClient;
 
 use crate::fs::{
@@ -46,7 +49,7 @@ const INSTALLED: RecordDescriptor = RecordDescriptor {
     fields: &[("name", TEXT), ("version", TEXT), ("id", TEXT), ("reason", TEXT), ("installed", DATETIME), ("updated", DATETIME)],
 };
 
-fn targets<'a>(name: &'a str, args: &'a [String], usage: &str, out: &mut PacketOutput<Socket>) -> Result<Option<Vec<&'a str>>, Error> {
+fn targets<'a>(name: &'a str, args: &'a [String], usage: &str, out: &mut PacketOutput) -> Result<Option<Vec<&'a str>>, Error> {
     let matches = Command::new(name).options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
         out.emit_text(usage)?;
@@ -59,9 +62,9 @@ fn targets<'a>(name: &'a str, args: &'a [String], usage: &str, out: &mut PacketO
 }
 
 fn now() -> Result<Datetime, Error> {
-    let (seconds, _) = Time::now()?;
-    let seconds = i64::try_from(seconds).map_err(|_| Error::invalid_argument("clock timestamp out of range".into()))?;
-    DateTimeValue::from_utc(seconds, 0)?
+    let mut now = datetime_value(SystemTime::now())?;
+    now.nanos = 0;
+    now
         .as_iso_string()
         .parse::<Datetime>()
         .map_err(|_| Error::new(ErrorKind::InvalidEncoding, "the clock's time isn't RFC 3339".into()))
@@ -69,7 +72,7 @@ fn now() -> Result<Datetime, Error> {
 
 fn reload() -> Result<(), Error> { VRegistryClient::connect()?.reload() }
 
-fn apply(out: &mut PacketOutput<Socket>, db: &Db, queries: &[&str]) -> Result<(), Error> {
+fn apply(out: &mut PacketOutput, db: &Db, queries: &[&str]) -> Result<(), Error> {
     let plan: InstallPlan = plan_install(db, &repository(), queries, Reason::Explicit).map_err(pkg_error)?;
     commit::install(&system(), &repository(), &plan, &now()?).map_err(pkg_error)?;
     if !plan.packages.is_empty() {
@@ -88,13 +91,13 @@ fn apply(out: &mut PacketOutput<Socket>, db: &Db, queries: &[&str]) -> Result<()
     out.emit_text(text.trim_end())
 }
 
-pub fn install(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn install(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     let Some(names) = targets("install", args, "usage: nyx install <package>...", out)? else { return Ok(()) };
     let db = Db::load(&system()).map_err(pkg_error)?;
     apply(out, &db, &names)
 }
 
-pub fn upgrade(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn upgrade(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx upgrade";
     let matches = Command::new("upgrade").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
@@ -111,7 +114,7 @@ pub fn upgrade(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
     apply(out, &db, &ids)
 }
 
-pub fn remove(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn remove(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     let Some(names) = targets("remove", args, "usage: nyx remove <package>...", out)? else { return Ok(()) };
     let db = Db::load(&system()).map_err(pkg_error)?;
     let plan = plan_remove(&db, &names).map_err(pkg_error)?;
@@ -125,7 +128,7 @@ pub fn remove(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Err
     out.emit_text(text.trim_end())
 }
 
-pub fn installed(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn installed(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx installed";
     let matches = Command::new("installed").options(OPTIONS).parse(args).map_err(Error::from)?;
     if matches.flag("help") {
@@ -160,7 +163,7 @@ pub fn installed(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), 
     Ok(())
 }
 
-pub fn everything(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn everything(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx everything\n\
         installs every package in the repository and upgrades installed ones. development only";
     let matches = Command::new("everything").options(OPTIONS).parse(args).map_err(Error::from)?;

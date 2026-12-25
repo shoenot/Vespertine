@@ -51,8 +51,8 @@ fn prepare_environment(app_id: &str) -> Result<Vec<(String, String)>, Error> {
 fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 
 fn run() -> Result<(), Error> {
-    let source = Socket::borrow_handle(env::source());
-    let sink = Socket::borrow_handle(env::sink());
+    let source = HandleReader::new(env::source());
+    let sink = HandleWriter::new(env::sink());
     let mut replies = ReplyWriter::new(&sink);
     let mut packets = ServicePacketReader::service();
     while let Some(frame) = packets.read_packet(&source)? {

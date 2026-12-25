@@ -13,12 +13,11 @@ use vcli::args::{
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::*;
 
-pub fn delete(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<bool, Error> {
+pub fn delete(out: &mut PacketOutput, args: &[String]) -> Result<bool, Error> {
     const USAGE: &str = "usage: ns delete [-r|--recursive] <path>...";
     const OPTIONS: &[Opt] = &[RECURSIVE_OPTION, HELP_OPTION];
 
@@ -48,7 +47,7 @@ fn remove(dir: &Dir, name: &Path) -> io::Result<()> {
 }
 
 /// deletes what it can and reports the rest, false if anything is left
-fn delete_at(out: &mut PacketOutput<Socket>, dir: &Dir, name: &Path, path: &Path, recursive: bool) -> Result<bool, Error> {
+fn delete_at(out: &mut PacketOutput, dir: &Dir, name: &Path, path: &Path, recursive: bool) -> Result<bool, Error> {
     match remove(dir, name) {
         Ok(()) => return Ok(true),
         Err(error) if error.kind() == ErrorKind::DirectoryNotEmpty => {

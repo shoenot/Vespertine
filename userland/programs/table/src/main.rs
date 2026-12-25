@@ -20,12 +20,11 @@ use vstd::packet::{
     PacketOutput,
     PacketReader,
     PacketRef,
-    Presentation,
     format_field,
 };
-use vstd::socket::Socket;
 use vstd::{
     Error,
+    HandleReader,
     env,
 };
 
@@ -40,8 +39,7 @@ struct Layout {
 }
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = error.to_string();
@@ -50,8 +48,8 @@ fn main() {
     }
 }
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let argv = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
     let matches = Command::new("table").options(OPTIONS).parse(argv.as_slice()).map_err(Error::from)?;
 
     if matches.flag("help") {
@@ -59,7 +57,7 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     }
 
     let requested = matches.positionals();
-    let source = Socket::borrow_handle(env::source());
+    let source = HandleReader::new(env::source());
     let mut reader = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(PACKET_LIMIT);
     let mut schemas = SchemaTable::default();
     let mut layouts = BTreeMap::new();

@@ -10,7 +10,6 @@ use vstd::packet::{
 use vstd::socket::Socket;
 use vstd::{
     Error,
-    ErrorKind,
     Read,
     StdResult,
     Write,
@@ -39,7 +38,7 @@ impl AsyncSocket {
     pub async fn read_packet<const N: usize>(&self, reader: &mut PacketReader<N>) -> StdResult<Option<Packet>> {
         let source = self.socket.try_reader();
         Readiness::new(&self.handle, self.socket.handle(), Signal::READABLE, || {
-            match reader.poll_packet(&source, |error| error.kind == ErrorKind::WouldBlock)? {
+            match reader.poll_packet(&source, |error| error.is_would_block())? {
                 Poll::Ready(packet) => Ok(Some(packet)),
                 Poll::Pending => Ok(None),
             }
@@ -52,7 +51,7 @@ impl AsyncSocket {
         let sink = self.socket.try_writer();
         let signals = Signal::WRITABLE | Signal::PEER_CLOSED;
         Readiness::new(&self.handle, self.socket.handle(), signals, || {
-            match pending.poll_write(&sink, |error| error.kind == ErrorKind::WouldBlock)? {
+            match pending.poll_write(&sink, |error| error.is_would_block())? {
                 Poll::Ready(()) => Ok(Some(())),
                 Poll::Pending => Ok(None),
             }
@@ -65,7 +64,7 @@ impl AsyncRead for AsyncSocket {
     async fn read(&self, buf: &mut [u8]) -> StdResult<usize> {
         let reader = self.socket.try_reader();
 
-        Readiness::new(&self.handle, self.socket.handle(), Signal::READABLE, || would_block(reader.read(buf))).await
+        Readiness::new(&self.handle, self.socket.handle(), Signal::READABLE, || would_block(reader.read(buf).map_err(Error::from))).await
     }
 }
 
@@ -74,6 +73,6 @@ impl AsyncWrite for AsyncSocket {
         let writer = self.socket.try_writer();
         let signals = Signal::WRITABLE | Signal::PEER_CLOSED;
 
-        Readiness::new(&self.handle, self.socket.handle(), signals, || would_block(writer.write(buf))).await
+        Readiness::new(&self.handle, self.socket.handle(), signals, || would_block(writer.write(buf).map_err(Error::from))).await
     }
 }

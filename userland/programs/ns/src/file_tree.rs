@@ -12,7 +12,6 @@ use vespertine_abi::AccessRights;
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::{
@@ -27,7 +26,7 @@ pub(crate) struct FileEdit<'a, F> {
 }
 
 impl<F: Fn(&File, &Metadata) -> io::Result<()>> FileEdit<'_, F> {
-    pub(crate) fn run(&self, out: &mut PacketOutput<Socket>, paths: &[&str]) -> Result<bool, Error> {
+    pub(crate) fn run(&self, out: &mut PacketOutput, paths: &[&str]) -> Result<bool, Error> {
         let cwd = Dir::open_for_traversal(".").map_err(failed("open directory", "."))?;
         let mut success = true;
         for path in paths.iter().map(Path::new) {
@@ -37,7 +36,7 @@ impl<F: Fn(&File, &Metadata) -> io::Result<()>> FileEdit<'_, F> {
     }
 
     /// edits what it can and reports the rest, false if anything was left out
-    fn visit(&self, out: &mut PacketOutput<Socket>, dir: &Dir, name: &Path, path: &Path, device: Option<u64>) -> Result<bool, Error> {
+    fn visit(&self, out: &mut PacketOutput, dir: &Dir, name: &Path, path: &Path, device: Option<u64>) -> Result<bool, Error> {
         let (child, device, entries) = match self.edit(dir, name, device) {
             Ok(None) => return Ok(true),
             Ok(Some(directory)) => directory,

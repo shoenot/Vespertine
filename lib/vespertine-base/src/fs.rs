@@ -147,8 +147,8 @@ pub fn link(dir: HandleID, name: &str, object: HandleID) -> SyscallResult<()> {
 
 pub fn read_dir(dir: HandleID) -> Result<ReadDir, Error> {
     let request_id = 1;
-    let (source, sink) = Socket::pair()?;
-    invoke(dir, DirectoryOp::List { offset: 0, sink: sink.id(), request_id })?;
+    let (source, sink) = Socket::new_pair()?;
+    invoke(dir, DirectoryOp::List { offset: 0, sink: sink.handle(), request_id })?;
     Ok(ReadDir { replies: ReplyReader::new(source, request_id) })
 }
 

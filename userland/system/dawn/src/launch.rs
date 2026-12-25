@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::collections::BTreeMap;
 use std::fs::{
     Dir,
@@ -18,7 +19,7 @@ use vespertine_abi::{
     Delegation,
     STAT_DEVICE_EXT2,
 };
-use vstd::sync::Mutex;
+use std::sync::nonpoison::Mutex;
 use vstd::Process;
 use vstd::exec::Namespace;
 use vstd::fs::{

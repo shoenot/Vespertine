@@ -22,9 +22,8 @@ use vstd::packet::record::{DATETIME, Field, NUMBER, TEXT, USER};
 use vstd::prelude::{
     Error,
     ErrorKind,
-    Socket,
 };
-use vstd::typed::{DateTimeValue, UserValue, user_value};
+use vstd::typed::{UserValue, datetime_value, user_value};
 
 use crate::common::{
     HELP_OPTION,
@@ -49,7 +48,7 @@ const ENTRY: RecordDescriptor = RecordDescriptor {
     ],
 };
 
-pub fn list(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn list(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: ns list [-a] [path]";
     const OPTIONS: &[Opt] = &[Opt::flag("all", Some('a'), None), HELP_OPTION];
 
@@ -95,7 +94,7 @@ fn kind_name(kind: fs::FileType) -> &'static str {
     }
 }
 
-pub fn ns_stat(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn ns_stat(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: ns stat <path>";
     const OPTIONS: &[Opt] = &[HELP_OPTION];
 
@@ -113,7 +112,7 @@ pub fn ns_stat(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
 }
 
 fn emit_entry(
-    rows: &mut RecordRows<'_, Socket>,
+    rows: &mut RecordRows<'_>,
     name: &str,
     kind: &str,
     info: Option<&Metadata>,
@@ -121,7 +120,7 @@ fn emit_entry(
     compact: bool,
 ) -> Result<(), Error> {
     let number = |get: fn(&Metadata) -> u64| Field::Number(info.map_or(0, get));
-    let time = |get: fn(&Metadata) -> std::io::Result<SystemTime>| timestamp(info.map_or(Ok(UNIX_EPOCH), get)?);
+    let time = |get: fn(&Metadata) -> std::io::Result<SystemTime>| datetime_value(info.map_or(Ok(UNIX_EPOCH), get)?);
 
     let mode = info.map_or(0, Metadata::mode);
     let owner_rights = AccessRights::from_file_mode_bits((mode >> 6) as u16).to_string();
@@ -143,12 +142,6 @@ fn emit_entry(
     )
 }
 
-fn timestamp(time: SystemTime) -> Result<DateTimeValue, Error> {
-    let invalid = || Error::invalid_encoding("invalid file timestamp".into());
-    let since_epoch = time.duration_since(UNIX_EPOCH).map_err(|_| invalid())?;
-    let seconds = i64::try_from(since_epoch.as_secs()).map_err(|_| invalid())?;
-    DateTimeValue::from_utc(seconds, since_epoch.subsec_nanos()).map_err(|_| invalid())
-}
 fn lookup_owner(auth: &mut AuthClient, uid: u16) -> Result<UserValue, Error> {
     match auth.lookup_id(UserID(uid)) {
         Ok(account) => Ok(account.user),

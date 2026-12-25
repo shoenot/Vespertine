@@ -18,7 +18,6 @@ use vcli::args::{
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::{
@@ -32,7 +31,7 @@ pub(crate) enum Transfer {
     Copy,
 }
 
-pub(crate) fn transfer(out: &mut PacketOutput<Socket>, args: &[String], operation: Transfer) -> Result<bool, Error> {
+pub(crate) fn transfer(out: &mut PacketOutput, args: &[String], operation: Transfer) -> Result<bool, Error> {
     const OPTIONS: &[Opt] = &[HELP_OPTION];
 
     let (command, usage) = match operation {

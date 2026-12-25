@@ -1,9 +1,8 @@
-use vstd::sync::Mutex;
+use std::sync::nonpoison::Mutex;
 use vstd::packet::{
     PacketByteReader,
     PacketOutput,
 };
-use vstd::socket::Socket;
 use vstd::{
     Error,
     HandleReader,
@@ -12,7 +11,7 @@ use vstd::{
 
 pub type TerminalReader = PacketByteReader<HandleReader>;
 
-static OUTPUT: Mutex<Option<PacketOutput<Socket>>> = Mutex::new(None);
+static OUTPUT: Mutex<Option<PacketOutput>> = Mutex::new(None);
 
 pub struct TerminalWriter;
 

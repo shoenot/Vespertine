@@ -35,7 +35,7 @@ const INFO: RecordDescriptor = RecordDescriptor {
     ],
 };
 
-pub fn info(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn info(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx info <app>";
     let matches = Command::new("info").options(OPTIONS).parse(args).map_err(Error::from)?;
 
@@ -63,7 +63,7 @@ pub fn info(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error
     )
 }
 
-pub fn count(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn count(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx count";
     let matches = Command::new("count").options(OPTIONS).parse(args).map_err(Error::from)?;
 

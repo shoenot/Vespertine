@@ -21,7 +21,6 @@ use crate::socket::Socket;
 use crate::time::get_monotonic_time;
 use crate::{
     Error,
-    ErrorKind,
     Read,
     Write,
 };
@@ -108,8 +107,8 @@ impl Read for AdapterSocket {
         while get_monotonic_time()? < deadline {
             match reader.read(buf) {
                 Ok(count) => return Ok(count),
-                Err(error) if error.kind == ErrorKind::WouldBlock => {},
-                Err(error) => return Err(error),
+                Err(error) if error.is_would_block() => {},
+                Err(error) => return Err(error.into()),
             }
             let ready = wait_until(self.socket.handle(), Signal::READABLE, deadline)?;
             if ready == Signal(0) {
@@ -134,7 +133,7 @@ impl Write for AdapterSocket {
         if !ready.contains(Signal::WRITABLE) {
             return Err(Error::unknown("launch adapter request timed out".into()));
         }
-        self.socket.write(buf)
+        Ok(self.socket.write(buf)?)
     }
 }
 

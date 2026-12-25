@@ -1,3 +1,5 @@
+#![feature(random)]
+
 mod connection;
 mod interface;
 mod limits;

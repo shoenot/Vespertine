@@ -154,7 +154,7 @@ fn handle(
     };
     let message = error.to_string();
     let message = if message.len() <= 4096 { message.as_str() } else { "application launch failed" };
-    replies.failure(id, NonZeroU32::new(status).expect("failure statuses are nonzero"), message)
+    Ok(replies.failure(id, NonZeroU32::new(status).expect("failure statuses are nonzero"), message)?)
 }
 
 fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &SystemLog) -> Result<Option<Process>, Error> {
@@ -291,7 +291,7 @@ fn launch(
 ) -> Result<(), Error> {
     let request = ExecuteRequest::decode(arguments)?;
     let Some(process) = execute(endpoint, socket, request, log)? else {
-        return replies.failure(id, NonZeroU32::new(LAUNCHER_STATUS_NOT_APP).unwrap(), "not a registered application");
+        return Ok(replies.failure(id, NonZeroU32::new(LAUNCHER_STATUS_NOT_APP).unwrap(), "not a registered application")?);
     };
     let offer = offer_handle(socket.handle(), process.handle(), R::READ | R::WRITE).inspect_err(|_| {
         let _ = process.send_kill();
@@ -299,7 +299,8 @@ fn launch(
     replies.success(id, &encode_u64_value(offer as u64)).inspect_err(|_| {
         let _ = revoke_offer(socket.handle(), offer);
         let _ = process.send_kill();
-    })
+    })?;
+    Ok(())
 }
 
 fn designation(

@@ -34,15 +34,15 @@ static TRUNCATED_READ_OPTIONS: &[Opt] = &[
 ];
 
 enum LineOutput<'a> {
-    Plain(&'a mut PacketOutput<Socket>),
-    Numbered(RecordRows<'a, Socket>),
+    Plain(&'a mut PacketOutput),
+    Numbered(RecordRows<'a>),
 }
 
 const LINE_RECORD: RecordDescriptor =
     RecordDescriptor { id: TYPE_FIRST_RECORD, name: "vespertine.stream.Line", version: 1, fields: &[("number", NUMBER), ("line", TEXT)] };
 
 impl<'a> LineOutput<'a> {
-    fn new(out: &'a mut PacketOutput<Socket>, numbered: bool) -> Result<Self, Error> {
+    fn new(out: &'a mut PacketOutput, numbered: bool) -> Result<Self, Error> {
         if numbered { Ok(Self::Numbered(out.records(LINE_RECORD)?)) } else { Ok(Self::Plain(out)) }
     }
 

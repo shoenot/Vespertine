@@ -47,7 +47,7 @@ fn config_error(error: ConfigError) -> Error {
     }
 }
 
-pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn trust_unsafe(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: nyx trust-unsafe\n\
         approves installed manifests except unrestricted launchers. development only";
     let matches = Command::new("trust-unsafe").options(OPTIONS).parse(args).map_err(Error::from)?;

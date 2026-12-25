@@ -1,5 +1,4 @@
 pub mod env;
-use vstd::prelude::*;
 use vstd::term;
 use vstd::vreg::VRegistryClient;
 

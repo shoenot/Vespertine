@@ -1,4 +1,4 @@
-#![feature(nonpoison_mutex)]
+#![feature(nonpoison_mutex, sync_nonpoison)]
 mod error;
 mod lexer;
 mod parser;

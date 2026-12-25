@@ -19,7 +19,7 @@ use super::ring::{
 };
 use super::session::Lease;
 use crate::event::Event;
-use crate::sync::Mutex;
+use std::sync::nonpoison::Mutex;
 use crate::vmo::SharedVmo;
 use crate::{
     Error,

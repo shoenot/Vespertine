@@ -15,7 +15,7 @@ use std::task::{
 };
 
 use vstd::StdResult;
-use vstd::sync::RwLock;
+use std::sync::nonpoison::RwLock;
 use vstd::time::get_monotonic_time;
 use vsys::NO_DEADLINE;
 

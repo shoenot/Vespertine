@@ -179,8 +179,8 @@ fn spawn_stages(
         .collect();
 
     for Stage { name, args, grants } in stages {
-        let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
-        let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
+        let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e.into()))?;
+        let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e.into()))?;
 
         let file;
         let exec = if name.contains('/') {

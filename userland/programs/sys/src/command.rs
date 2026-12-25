@@ -12,7 +12,6 @@ use vstd::packet::{
     PacketOutput,
     RecordDescriptor,
 };
-use vstd::socket::Socket;
 use vstd::system::SystemInformation;
 use vstd::typed::{UserValue, FileSizeValue};
 use vstd::{
@@ -60,7 +59,7 @@ const PROCESS: RecordDescriptor = RecordDescriptor {
     ],
 };
 
-pub fn info(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+pub fn info(out: &mut PacketOutput) -> Result<(), Error> {
     let info = SystemInformation::snapshot()?;
     let mut rows = out.records(SYSTEM_INFO)?;
 
@@ -82,7 +81,7 @@ pub fn info(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
     )
 }
 
-pub fn procs(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
+pub fn procs(out: &mut PacketOutput) -> Result<(), Error> {
     let entries = list_processes()?;
     let mut auth = AuthClient::connect()?;
     let mut users: BTreeMap<u16, UserValue> = BTreeMap::new();

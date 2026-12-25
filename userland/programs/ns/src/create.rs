@@ -17,7 +17,6 @@ use vespertine_abi::AccessRights;
 use vstd::packet::PacketOutput;
 use vstd::prelude::{
     Error,
-    Socket,
 };
 
 use crate::common::{
@@ -25,7 +24,7 @@ use crate::common::{
     failed,
 };
 
-pub fn mkdir(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn mkdir(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: ns mkdir [--help] <path>...";
     const OPTIONS: &[Opt] = &[HELP_OPTION];
 
@@ -43,7 +42,7 @@ pub fn mkdir(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Erro
     Ok(())
 }
 
-pub fn touch(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
+pub fn touch(out: &mut PacketOutput, args: &[String]) -> Result<(), Error> {
     const USAGE: &str = "usage: ns touch [--help] <file>...";
     const OPTIONS: &[Opt] = &[HELP_OPTION];
 

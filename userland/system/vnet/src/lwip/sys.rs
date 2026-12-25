@@ -5,11 +5,12 @@ use std::ffi::{
 };
 
 use vrand::Blake2s256;
-use std::sync::OnceLock;
-use vstd::builtin::{
-    random_bytes,
-    random_u64,
+use std::random::{
+    Rng,
+    SystemRng,
+    random,
 };
+use std::sync::OnceLock;
 use vstd::time::get_monotonic_time;
 
 use crate::lwip::{
@@ -24,7 +25,7 @@ static TCP_SECRET: OnceLock<[u8; 32]> = OnceLock::new();
 extern "C" fn sys_now() -> u32 { (get_monotonic_time().expect("reading the monotonic clock") / 1_000_000) as u32 }
 
 #[unsafe(no_mangle)]
-extern "C" fn vespertine_lwip_rand() -> u32 { random_u64() as u32 }
+extern "C" fn vespertine_lwip_rand() -> u32 { random(..) }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vespertine_lwip_assert(message: *const c_char, file: *const c_char, line: c_int) -> ! {
@@ -53,7 +54,7 @@ unsafe extern "C" fn vespertine_lwip_tcp_isn(
 
     let secret = TCP_SECRET.get_or_init(|| {
         let mut bytes = [0u8; 32];
-        random_bytes(&mut bytes);
+        SystemRng.fill_bytes(&mut bytes);
         bytes
     });
     let digest = Blake2s256::keyed_hash(secret, &connection).expect("a 32-byte key is allowed");
