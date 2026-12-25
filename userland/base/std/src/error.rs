@@ -99,13 +99,12 @@ impl From<std::io::Error> for Error {
 
 impl From<IoError> for Error {
     fn from(error: IoError) -> Self {
-        match error {
-            IoError::InvalidUtf8 { valid_up_to } => Self::invalid_encoding(format!("invalid UTF-8 at byte {valid_up_to}")),
-            IoError::UnexpectedEof { expected, received } => {
-                Self::end_of_stream(format!("truncated read: received {received} of {expected} bytes"))
-            },
-            IoError::WriteZero { expected, written } => Self::write_zero(format!("write stopped after {written} of {expected} bytes")),
-        }
+        let kind = match error {
+            IoError::InvalidUtf8 { .. } => ErrorKind::InvalidEncoding,
+            IoError::UnexpectedEof { .. } => ErrorKind::EndOfStream,
+            IoError::WriteZero { .. } => ErrorKind::WriteZero,
+        };
+        Self::new(kind, error.to_string())
     }
 }
 

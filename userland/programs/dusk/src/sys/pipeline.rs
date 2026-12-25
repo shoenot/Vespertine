@@ -119,7 +119,7 @@ fn collect_stages(node: BaseNode, stages: &mut Vec<Stage>) -> Result<(), Error> 
 fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
     let group = match TaskGroup::create() {
         Ok(group) => group,
-        Err(e) => return pipeline_launch_error(e),
+        Err(e) => return pipeline_launch_error(e.into()),
     };
     let (input, session) = match open_job_input(&group) {
         Ok(pair) => pair,

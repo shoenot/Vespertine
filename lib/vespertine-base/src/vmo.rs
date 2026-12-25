@@ -1,5 +1,5 @@
-use std::ptr;
-use std::sync::atomic::{
+use core::ptr;
+use core::sync::atomic::{
     AtomicU8,
     AtomicU16,
     AtomicU32,
@@ -13,7 +13,6 @@ use vespertine_abi::{
 use vsys::{
     sys_allocate_contiguous_vmo,
     sys_allocate_vmo,
-    sys_close,
     sys_create_sub_pool,
     sys_map_vmo,
     sys_munmap,
@@ -21,8 +20,7 @@ use vsys::{
 
 use crate::{
     Error,
-    StdResult,
-    env,
+    Handle,
 };
 
 /// an atomic that may be referenced in place inside shared memory.
@@ -35,32 +33,19 @@ unsafe impl SharedAtomic for AtomicU32 {}
 unsafe impl SharedAtomic for AtomicU64 {}
 
 #[derive(Debug)]
+pub struct MemoryPool(Handle);
+
+#[derive(Debug)]
 pub struct Vmo {
-    handle: HandleID,
+    handle: Handle,
     size: usize,
 }
 
-#[derive(Debug)]
-pub struct MemoryPool {
-    handle: HandleID,
-}
-
-impl MemoryPool {
-    pub fn create(limit: usize) -> StdResult<Self> { Ok(Self { handle: sys_create_sub_pool(env::memory_pool(), limit)? }) }
-
-    pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
-
-    pub fn handle(&self) -> HandleID { self.handle }
-
-    pub fn allocate(&self, size: usize) -> StdResult<Vmo> { Ok(Vmo::from_handle(sys_allocate_vmo(self.handle, size)?, size)) }
-}
-
-impl Drop for MemoryPool {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
-}
-
+/// unmapped on drop
 #[derive(Debug)]
 pub struct MappedVmo {
+    /// the calling process, which unmapping needs
+    process: HandleID,
     ptr: *mut u8,
     len: usize,
 }
@@ -73,26 +58,36 @@ pub struct SharedVmo {
     vmo: Vmo,
 }
 
+impl MemoryPool {
+    /// a sub-pool of `parent`, holding at most `limit` bytes
+    pub fn create(parent: HandleID, limit: usize) -> Result<Self, Error> { Ok(Self::from_handle(sys_create_sub_pool(parent, limit)?)) }
+
+    /// takes ownership, the caller must not close `handle` afterwards
+    pub fn from_handle(handle: HandleID) -> Self { Self(Handle::from_id(handle)) }
+
+    pub fn handle(&self) -> HandleID { self.0.id() }
+
+    pub fn allocate(&self, size: usize) -> Result<Vmo, Error> { Vmo::allocate(self.handle(), size) }
+}
+
 impl Vmo {
-    pub fn handle(&self) -> HandleID { self.handle }
+    pub fn allocate(pool: HandleID, size: usize) -> Result<Self, Error> { Ok(Self::from_handle(sys_allocate_vmo(pool, size)?, size)) }
+
+    pub fn allocate_contiguous(pool: HandleID, size: usize) -> Result<Self, Error> {
+        Ok(Self::from_handle(sys_allocate_contiguous_vmo(pool, size)?, size))
+    }
+
+    /// takes ownership, the caller must not close `handle` afterwards
+    pub fn from_handle(handle: HandleID, size: usize) -> Self { Self { handle: Handle::from_id(handle), size } }
+
+    pub fn handle(&self) -> HandleID { self.handle.id() }
 
     pub fn size(&self) -> usize { self.size }
 
-    pub fn allocate(size: usize) -> StdResult<Self> {
-        let handle = sys_allocate_vmo(env::memory_pool(), size)?;
-        Ok(Self { handle, size })
-    }
-
-    pub fn allocate_contiguous(size: usize) -> StdResult<Self> {
-        let handle = sys_allocate_contiguous_vmo(env::memory_pool(), size)?;
-        Ok(Self { handle, size })
-    }
-
-    pub fn from_handle(handle: HandleID, size: usize) -> Self { Self { handle, size } }
-
-    pub fn map(&self, writable: bool) -> StdResult<MappedVmo> {
-        let ptr = sys_map_vmo(self.handle, 0, self.size, if writable { VmFlags::WRITE } else { VmFlags::new() })?;
-        Ok(MappedVmo { ptr, len: self.size })
+    /// `process` is the caller's own handle, and has to outlive the mapping
+    pub fn map(&self, process: HandleID, writable: bool) -> Result<MappedVmo, Error> {
+        let ptr = sys_map_vmo(self.handle(), 0, self.size, if writable { VmFlags::WRITE } else { VmFlags::new() })?;
+        Ok(MappedVmo { process, ptr, len: self.size })
     }
 }
 
@@ -105,13 +100,13 @@ impl MappedVmo {
 unsafe impl Send for MappedVmo {}
 unsafe impl Sync for MappedVmo {}
 
-impl SharedVmo {
-    pub fn create(size: usize) -> StdResult<Self> { Self::from_vmo(Vmo::allocate(size)?) }
+impl Drop for MappedVmo {
+    fn drop(&mut self) { let _ = sys_munmap(self.process, self.ptr as usize, self.len); }
+}
 
-    pub fn from_vmo(vmo: Vmo) -> StdResult<Self> {
-        let mapping = vmo.map(true)?;
-        Ok(Self { mapping, vmo })
-    }
+impl SharedVmo {
+    /// maps all of `vmo` writable. `process` is the caller's own handle
+    pub fn from_vmo(vmo: Vmo, process: HandleID) -> Result<Self, Error> { Ok(Self { mapping: vmo.map(process, true)?, vmo }) }
 
     pub fn vmo(&self) -> &Vmo { &self.vmo }
 
@@ -135,12 +130,4 @@ impl SharedVmo {
     }
 
     pub fn atomic<A: SharedAtomic>(&self, offset: usize) -> &A { unsafe { &*self.ptr::<A>(offset, size_of::<A>()) } }
-}
-
-impl Drop for Vmo {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
-}
-
-impl Drop for MappedVmo {
-    fn drop(&mut self) { let _ = sys_munmap(env::self_handle(), self.ptr as usize, self.len); }
 }

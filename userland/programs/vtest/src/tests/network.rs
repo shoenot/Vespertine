@@ -7,7 +7,6 @@ use std::sync::atomic::{
 };
 
 use vespertine_abi::Signal;
-use vstd::Error;
 use vstd::event::Event;
 use vstd::net::protocol::{
     BELL,
@@ -53,6 +52,10 @@ use vstd::vmo::{
     SharedVmo,
     Vmo,
 };
+use vstd::{
+    Error,
+    env,
+};
 
 /// the host, through QEMU's user networking
 const HOST: &str = "10.0.2.2";
@@ -81,7 +84,7 @@ impl Session {
     fn connect() -> Result<Self, Error> {
         let mut client = ServiceClient::connect(NETWORK_SERVICE)?;
         let session = client.session_handle()?;
-        let pool = MemoryPool::create(region::LEN)?;
+        let pool = MemoryPool::create(env::memory_pool(), region::LEN)?;
         let bell = Event::create()?;
         let hello = Hello {
             version: VERSION,
@@ -117,7 +120,7 @@ impl Session {
         let request = Open { host: host.into(), port, event: offer }.encode()?;
         let opened = Opened::decode(self.client.call(OP_OPEN, Some(&request))?.bytes())?;
         let vmo = accept_handle(session, opened.region, REGION_RIGHTS)?;
-        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, region::LEN))?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, region::LEN), env::self_handle())?);
         Ok(Connection { id: opened.id, region, event })
     }
 }

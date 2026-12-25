@@ -7,10 +7,13 @@ use vespertine_abi::{
     PortEventKind,
     Signal,
 };
-use vstd::StdResult;
 use vstd::port::{
     Port,
     Subscription,
+};
+use vstd::{
+    StdResult,
+    env,
 };
 
 const BATCH: usize = 64;
@@ -48,7 +51,7 @@ pub(crate) struct Reactor {
 
 impl Reactor {
     pub(crate) fn new(capacity: usize) -> StdResult<Self> {
-        Ok(Self { port: Port::new(capacity)?, slots: RefCell::new(Vec::new()), free: RefCell::new(Vec::new()) })
+        Ok(Self { port: Port::new(env::memory_pool(), capacity)?, slots: RefCell::new(Vec::new()), free: RefCell::new(Vec::new()) })
     }
 
     pub(crate) fn register(&self, source: HandleID, signals: Signal, waker: &Waker) -> StdResult<Key> {
@@ -66,7 +69,7 @@ impl Reactor {
             },
             Err(error) => {
                 self.free.borrow_mut().push(index);
-                Err(error)
+                Err(error.into())
             },
         }
     }

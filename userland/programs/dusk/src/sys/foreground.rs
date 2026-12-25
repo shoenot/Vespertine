@@ -8,12 +8,15 @@ use vespertine_abi::{
     ProcSignal,
     ProcSignalSet,
 };
-use vstd::Error;
 use vstd::notifications::Notifications;
 use vstd::term::{
     enable_signals,
     get_terminfo,
     set_terminfo,
+};
+use vstd::{
+    Error,
+    env,
 };
 
 #[derive(Clone)]
@@ -23,7 +26,7 @@ pub struct Foreground {
 
 impl Foreground {
     pub fn start() -> Result<Self, Error> {
-        let ignored = Notifications::claim(ProcSignalSet::of(ProcSignal::Interrupt))?;
+        let ignored = Notifications::claim(env::self_handle(), ProcSignalSet::of(ProcSignal::Interrupt))?;
         Ok(Self { _ignored: Arc::new(ignored) })
     }
 

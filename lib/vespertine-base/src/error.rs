@@ -1,3 +1,5 @@
+use core::fmt;
+
 use vpacket::io::IoError;
 use vsys::SysError;
 
@@ -24,4 +26,14 @@ impl From<IoError> for Error {
 
 impl Error {
     pub fn is_would_block(&self) -> bool { matches!(self, Self::Sys(SysError::WouldBlock)) }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sys(error) => error.fmt(f),
+            Self::Packet(error) => error.fmt(f),
+            Self::Stream(error) => error.fmt(f),
+        }
+    }
 }

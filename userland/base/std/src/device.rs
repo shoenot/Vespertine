@@ -39,6 +39,7 @@ use crate::vmo::{
 use crate::{
     Error,
     StdResult,
+    env,
 };
 
 unsafe trait Record: Copy {}
@@ -137,7 +138,7 @@ impl Device {
             .filter(|r| r.kind == ResourceKind::MEMORY)
             .ok_or_else(|| Error::invalid_argument(format!("resource {index} is not a memory BAR")))?;
         let handle = sys_device_map_resource(self.handle, index, cache)?;
-        Vmo::from_handle(handle, resource.size as usize).map(true)
+        Ok(Vmo::from_handle(handle, resource.size as usize).map(env::self_handle(), true)?)
     }
 
     /// returns the number of vectors granted

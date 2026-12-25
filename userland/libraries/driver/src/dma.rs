@@ -16,6 +16,7 @@ use vstd::vmo::{
 use vstd::{
     Error,
     StdResult,
+    env,
 };
 
 const PAGE: usize = 4096;
@@ -48,8 +49,9 @@ impl DmaRegion {
             .filter(|&len| len != 0)
             .ok_or_else(|| Error::invalid_argument(format!("bad DMA region size {size}")))?;
 
-        let vmo = if contiguous { Vmo::allocate_contiguous(len)? } else { Vmo::allocate(len)? };
-        let cpu = vmo.map(true)?;
+        let pool = env::memory_pool();
+        let vmo = if contiguous { Vmo::allocate_contiguous(pool, len)? } else { Vmo::allocate(pool, len)? };
+        let cpu = vmo.map(env::self_handle(), true)?;
         let mapping = device.map_dma(&vmo, 0, len, direction)?;
         if contiguous && mapping.segments().len() != 1 {
             return Err(Error::io(format!("contiguous VMO came back in {} segments", mapping.segments().len())));

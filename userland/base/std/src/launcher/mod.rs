@@ -65,14 +65,14 @@ impl Launcher {
     }
 
     pub fn offer(&self, handle: HandleID, max_rights: AccessRights) -> Result<PortalOfferId, Error> {
-        offer_handle(self.session.session_handle()?, handle, max_rights)
+        Ok(offer_handle(self.session.session_handle()?, handle, max_rights)?)
     }
 
     pub fn accept(&self, offer_id: PortalOfferId, requested_rights: AccessRights) -> Result<HandleID, Error> {
         accept_handle(self.session.session_handle()?, offer_id, requested_rights)
     }
 
-    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { revoke_offer(self.session.session_handle()?, offer_id) }
+    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { Ok(revoke_offer(self.session.session_handle()?, offer_id)?) }
 }
 
 pub fn cwd_rights(below: AccessRights) -> AccessRights { AccessRights::TRAVERSE | AccessRights::LIST | below.directory_operations() }

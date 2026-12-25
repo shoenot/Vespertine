@@ -53,6 +53,7 @@ use vstd::vmo::{
 use vstd::{
     Error,
     StdResult,
+    env,
 };
 
 use crate::connection::Connection;
@@ -173,7 +174,7 @@ impl Session {
         let event = accept_handle(session, open.event, EVENT_RIGHTS).map_err(|_| Failure::InvalidRequest)?;
         let event = Event::from_handle(event);
         let vmo = client.pool.allocate(region::LEN).map_err(|_| Failure::TooManyConnections)?;
-        let region = Arc::new(SharedVmo::from_vmo(vmo).map_err(|_| Failure::Internal)?);
+        let region = Arc::new(SharedVmo::from_vmo(vmo, env::self_handle()).map_err(|_| Failure::Internal)?);
         let offer = offer_handle(session, region.vmo().handle(), REGION_RIGHTS).map_err(|_| Failure::Internal)?;
 
         let opened = Opened { id, region: offer }.encode().map_err(|_| Failure::Internal)?;

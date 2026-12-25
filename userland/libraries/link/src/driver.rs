@@ -8,6 +8,7 @@ use vstd::vmo::{
 use vstd::{
     Error,
     StdResult,
+    env,
 };
 
 use crate::ring::{
@@ -39,7 +40,7 @@ pub struct DriverEnd {
 impl DriverEnd {
     pub fn create(buffers: u32) -> StdResult<Self> {
         let layout = LinkLayout::new(buffers)?;
-        let region = Arc::new(SharedVmo::create(layout.len)?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::allocate(env::memory_pool(), layout.len)?, env::self_handle())?);
         Ok(Self {
             rx_free: Consumer::new(Arc::clone(&region), layout.rx_free)?,
             rx_done: Producer::new(Arc::clone(&region), layout.rx_done)?,

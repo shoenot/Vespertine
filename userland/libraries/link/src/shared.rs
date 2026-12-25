@@ -158,7 +158,7 @@ impl Bells {
 
     pub(crate) fn outgoing(&self) -> &Event { &self.outgoing }
 
-    pub(crate) fn clear(&self) -> StdResult<()> { self.incoming.clear() }
+    pub(crate) fn clear(&self) -> StdResult<()> { Ok(self.incoming.clear()?) }
 
     /// rings the peer if 'published' entries went out
     pub(crate) fn ring(&self, published: u32) -> StdResult<()> {

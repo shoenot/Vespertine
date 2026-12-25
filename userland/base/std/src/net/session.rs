@@ -71,7 +71,7 @@ impl Session {
         let handle = socket.handle();
         let mut client = ServiceClient::from_transport(Arc::clone(&socket));
 
-        let pool = MemoryPool::create(limit)?;
+        let pool = MemoryPool::create(env::memory_pool(), limit)?;
         let bell = Event::create()?;
 
         let hello = Hello {
@@ -86,7 +86,7 @@ impl Session {
 
     fn fail(&self) { let _ = self.lost.update(Signal::USER_0, Signal::new()); }
 
-    pub fn ring(&self) -> StdResult<()> { self.bell.update(BELL, Signal::new()).inspect_err(|_| self.fail()) }
+    pub fn ring(&self) -> StdResult<()> { Ok(self.bell.update(BELL, Signal::new()).inspect_err(|_| self.fail())?) }
 
     pub fn wait(&self, event: &Event, signal: Signal) -> StdResult<()> {
         let mut wait =
@@ -128,7 +128,7 @@ impl Session {
 
         let lease = Lease { session: Arc::clone(self), id: opened.id };
         let id = accept_handle(handle, opened.region, REGION_RIGHTS)?;
-        let region = SharedVmo::from_vmo(Vmo::from_handle(id, region::LEN))?;
+        let region = SharedVmo::from_vmo(Vmo::from_handle(id, region::LEN), env::self_handle())?;
         Ok((lease, event, Arc::new(region)))
     }
 

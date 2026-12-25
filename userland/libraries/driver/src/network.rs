@@ -219,13 +219,14 @@ impl Session {
         }
         let end = DriverEnd::create(N::LINK_BUFFERS)?;
         let session = self.control.socket().handle();
+        let share = |handle, rights| -> StdResult<_> { Ok(offer_handle(session, handle, rights)?) };
         let offer = Offer {
             mac: nic.mac_address(),
             max_frame: nic.max_frame(),
             buffers: N::LINK_BUFFERS,
-            vmo: offer_handle(session, end.vmo().handle(), MEMORY_RIGHTS)?,
-            driver_bell: offer_handle(session, end.driver_bell().handle(), BELL_RIGHTS)?,
-            stack_bell: offer_handle(session, end.stack_bell().handle(), BELL_RIGHTS)?,
+            vmo: share(end.vmo().handle(), MEMORY_RIGHTS)?,
+            driver_bell: share(end.driver_bell().handle(), BELL_RIGHTS)?,
+            stack_bell: share(end.stack_bell().handle(), BELL_RIGHTS)?,
         };
         let value = offer.encode()?;
         self.link = Some(Link { end, started: None });
