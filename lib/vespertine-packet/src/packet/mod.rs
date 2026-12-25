@@ -29,6 +29,7 @@ pub use types::int::{
     write_u64_value,
 };
 use vespertine_abi::packet::HeaderError;
+pub use vespertine_abi::packet::MAX_PIPE_PACKET_CONTENT;
 pub use writer::*;
 
 use crate::Error;

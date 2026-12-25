@@ -8,8 +8,18 @@ test = false
 bench = false
 
 [dependencies]
+core = { package = "rustc-std-workspace-core", version = "1", optional = true }
+alloc = { package = "rustc-std-workspace-alloc", version = "1", optional = true }
 vespertine-abi = { workspace = true }
 vespertine-common = { workspace = true }
+
+[features]
+rustc-dep-of-std = [
+    "dep:core",
+    "dep:alloc",
+    "vespertine-abi/rustc-dep-of-std",
+    "vespertine-common/rustc-dep-of-std",
+]
 
 [lints]
 workspace = true
