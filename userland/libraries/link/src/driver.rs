@@ -1,5 +1,4 @@
-use alloc::sync::Arc;
-use alloc::vec::Vec;
+use std::sync::Arc;
 
 use vstd::event::Event;
 use vstd::vmo::{

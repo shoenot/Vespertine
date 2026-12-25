@@ -1,6 +1,4 @@
-use alloc::collections::BTreeSet;
-use alloc::format;
-use alloc::vec::Vec;
+use std::collections::BTreeSet;
 
 use toml::value::Datetime;
 
@@ -38,7 +36,8 @@ const STAGED: &str = ".nyx-new";
 // never remove these even when empty
 const KEEP: &[&str] = &["/Programs", "/System", "/System/POSIX", "/System/POSIX/bin", "/System/Libraries", "/System/Headers", PACKAGES_DIR];
 
-fn replace(fs: &impl PackageFs, path: &str, bytes: &[u8]) -> Result<()> {
+/// readers see either the old contents or the new ones
+pub fn replace(fs: &impl PackageFs, path: &str, bytes: &[u8]) -> Result<()> {
     let staged = format!("{path}{STAGED}");
     fs.write(&staged, bytes)?;
     fs.rename(&staged, path)

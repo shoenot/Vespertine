@@ -1,14 +1,13 @@
 mod receive;
 mod send;
 
-use alloc::format;
-use alloc::rc::Rc;
-use alloc::sync::{
+use std::rc::Rc;
+use std::sync::{
     Arc,
     Weak,
 };
-use core::cell::Cell;
-use core::sync::atomic::{
+use std::cell::Cell;
+use std::sync::atomic::{
     AtomicU32,
     Ordering,
 };

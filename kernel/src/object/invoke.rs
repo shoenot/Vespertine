@@ -159,6 +159,7 @@ pub enum InvocationError {
     NotExecutable,
     ResourceBusy,
     TimedOut,
+    AlreadyExists,
 }
 
 impl fmt::Display for InvocationError {
@@ -193,6 +194,7 @@ impl fmt::Display for InvocationError {
             Self::NotExecutable => write!(f, "INVOCATION ERROR: File cannot be executed."),
             Self::ResourceBusy => write!(f, "INVOCATION ERROR: Resource is busy."),
             Self::TimedOut => write!(f, "INVOCATION ERROR: Timed out."),
+            Self::AlreadyExists => write!(f, "INVOCATION ERROR: Already exists.")
         }
     }
 }

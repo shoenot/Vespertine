@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vespertine_abi::HandleID;
 pub use vespertine_abi::{
     BusKind,

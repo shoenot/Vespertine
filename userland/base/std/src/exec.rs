@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
     AccessRights,

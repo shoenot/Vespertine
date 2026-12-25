@@ -1,7 +1,7 @@
 pub mod font;
 mod input;
 mod term;
-use core::task::Poll;
+use std::task::Poll;
 use std::thread;
 
 use input::translate_key_event;
@@ -67,8 +67,6 @@ use crate::term::{
     TerminalGrid,
     TerminalInput,
 };
-
-extern crate alloc;
 
 pub const FG_COLOR: u32 = 0xe0ddd8;
 pub const BG_COLOR: u32 = 0x11080d;

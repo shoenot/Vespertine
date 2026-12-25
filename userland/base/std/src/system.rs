@@ -8,10 +8,7 @@ use vsys::{
     sys_describe,
 };
 
-use crate::fs::{
-    Path,
-    resolve_from,
-};
+use crate::fs::resolve_from;
 use crate::{
     Error,
     env,
@@ -24,7 +21,7 @@ pub struct SystemService {
 
 impl SystemService {
     pub fn open_from(root: HandleID, cwd: HandleID) -> Result<Self, Error> {
-        let handle = resolve_from(&Path::new("/Services/System"), root, cwd, AccessRights::READ)?;
+        let handle = resolve_from("/Services/System", root, cwd, AccessRights::READ)?;
         Ok(Self { handle })
     }
 

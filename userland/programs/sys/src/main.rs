@@ -1,6 +1,3 @@
-
-extern crate alloc;
-
 mod command;
 
 use vespertine_abi::packet::KIND_ERROR;

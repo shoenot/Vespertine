@@ -1,9 +1,9 @@
-use alloc::format;
-use alloc::string::{
+use std::format;
+use std::string::{
     String,
     ToString,
 };
-use core::fmt::Write as _;
+use std::fmt::Write as _;
 
 use vespertine_abi::packet::{
     KIND_BYTES,

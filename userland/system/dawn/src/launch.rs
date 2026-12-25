@@ -1,8 +1,9 @@
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::mem::ManuallyDrop;
+use std::collections::BTreeMap;
+use std::fs::{
+    Dir,
+    File,
+};
+use std::os::vespertine::prelude::*;
 
 use vconfig::manifest::{
     parse_manifest,
@@ -21,9 +22,8 @@ use vstd::sync::Mutex;
 use vstd::Process;
 use vstd::exec::Namespace;
 use vstd::fs::{
-    EntryKind,
     open_directory_from,
-    resolve_from,
+    view_path,
 };
 use vstd::launch_adapter::AdapterClient;
 use vstd::launcher::cwd_rights;
@@ -232,13 +232,12 @@ impl Launcher {
         validate_component(&app.binary, "application binary").map_err(config_error)?;
 
         let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
-        let bundled = match resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ) {
-            Ok(handle) => Owned::new(handle),
+        let bundled = match Owned::open(&self.view, &path, R::READ) {
+            Ok(handle) => handle,
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let ours = ManuallyDrop::new(File::from_handle(bundled.id())).stat()?;
-        let theirs = ManuallyDrop::new(File::from_handle(image.id())).stat()?;
+        let (ours, theirs) = (bundled.stat()?, image.stat()?);
         let same = ours.device == STAT_DEVICE_EXT2 && theirs.device == ours.device && theirs.inode == ours.inode;
         Ok(same.then_some(app))
     }
@@ -252,7 +251,7 @@ impl Launcher {
                     Some(image) => image,
                     None => {
                         let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
-                        Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?)
+                        Owned::open(&self.view, &path, R::READ | R::EXECUTE)?
                     },
                 };
                 (app.binary, image, Some(app.bundle))
@@ -479,20 +478,15 @@ impl Launcher {
         trees: &mut Vec<(String, R)>,
     ) -> Result<(), Error> {
         let source = if dir.is_empty() { String::from("/Volumes/Root") } else { format!("/Volumes/Root{dir}") };
-        let listing = Dir::from_handle(open_directory_from(
-            &Path::new(&source),
-            self.view.handle(),
-            HandleID::NONE,
-            R::TRAVERSE | R::LIST,
-            R::new(),
-        )?);
+        let listing = Owned::new(open_directory_from(&source, self.view.handle(), HandleID::NONE, R::TRAVERSE | R::LIST, R::new())?);
 
-        for entry in listing.list()? {
+        for entry in Dir::from(listing).read_dir()? {
             let entry = entry?;
-            if entry.name == "lost+found" || !matches!(entry.kind, EntryKind::Directory) {
+            let name = entry.file_name();
+            if name == "lost+found" || !entry.is_dir()? {
                 continue;
             }
-            let path = format!("{dir}/{}", entry.name);
+            let path = format!("{dir}/{}", name.display());
             if keep.contains(&path.as_str()) {
                 continue;
             }
@@ -514,8 +508,8 @@ impl Launcher {
     }
 
     pub fn read(&self, path: &str) -> Result<String, Error> {
-        let path = format!("/Volumes/Root{path}");
-        File::from_handle(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ)?).read_to_string()
+        let file = Owned::open(&self.view, &format!("/Volumes/Root{path}"), R::READ)?;
+        Ok(std::io::read_to_string(File::from(file))?)
     }
 
     fn system_capability(&self, tag: CapabilityID, rights: R) -> Result<Owned, Error> {
@@ -533,13 +527,14 @@ impl Launcher {
     }
 
     fn image(&self, image: Owned) -> Result<(Image, Option<String>), Error> {
-        let file = ManuallyDrop::new(File::from_handle(image.id()));
+        let file = File::from(image);
         let (interpreter, runtime) = elf::metadata(&file)?;
+        let image = Owned::from(file);
         match interpreter {
             None => Ok((Image::Static(image), runtime)),
             Some(path) if path == INTERPRETER => {
                 let source = format!("/Volumes/Root{INTERPRETER}");
-                let interpreter = Owned::new(resolve_from(&Path::new(&source), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+                let interpreter = Owned::open(&self.view, &source, R::READ | R::EXECUTE)?;
                 Ok((Image::Dynamic { image, interpreter }, runtime))
             },
             Some(path) => Err(Error::access_denied(format!("asks for interpreter '{path}', only {INTERPRETER} is allowed"))),
@@ -589,7 +584,7 @@ impl Launcher {
 
         let path = format!("/Volumes/Root/System/Core/{helper}");
         let (session, child) = Socket::new_pair()?;
-        let image = Owned::new(resolve_from(&Path::new(&path), self.view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+        let image = Owned::open(&self.view, &path, R::READ | R::EXECUTE)?;
 
         let spec = ChildSpec {
             name: helper.into(),
@@ -667,8 +662,7 @@ fn place_caller(
     // decide the cwd first, so designated paths don't take its place
     let cwd = match cwd {
         Some(granted) => {
-            // borrow the handle for viewpath, `granted` still owns it
-            let path = ManuallyDrop::new(Dir::from_handle(granted.handle.id())).view_path()?;
+            let path = view_path(granted.handle.id())?;
             let delegate = !granted.below.is_empty() && !covered(&path, trees) && !overlaps(&path, bindings);
             Some((path, granted, delegate))
         },

@@ -1,6 +1,4 @@
-use alloc::format;
-use alloc::string::String;
-use core::fmt;
+use std::fmt;
 
 use vconfig::ConfigError;
 

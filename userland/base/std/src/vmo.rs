@@ -1,5 +1,5 @@
-use core::ptr;
-use core::sync::atomic::{
+use std::ptr;
+use std::sync::atomic::{
     AtomicU8,
     AtomicU16,
     AtomicU32,

@@ -1,7 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use serde::{
     Deserialize,
     Serialize,
@@ -74,9 +70,9 @@ pub(crate) fn render<T: Serialize>(value: &T) -> Result<String> {
     toml::to_string(value).map_err(|e| Error::Invalid(format!("cannot write TOML: {e:?}")))
 }
 
-#[cfg(feature = "hash")]
+#[cfg(feature = "build")]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    use core::fmt::Write;
+    use std::fmt::Write;
 
     use sha2::{
         Digest,

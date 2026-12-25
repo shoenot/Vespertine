@@ -1,16 +1,25 @@
+use std::fs::{
+    File,
+    Metadata,
+    Permissions,
+};
+use std::os::vespertine::prelude::*;
+
 use vcli::args::{
     Command,
     Opt,
 };
-use vstd::fs::Permissions;
 use vstd::packet::PacketOutput;
-use vstd::prelude::*;
+use vstd::prelude::{
+    Error,
+    Socket,
+};
 
 use crate::common::{
     HELP_OPTION,
     RECURSIVE_OPTION,
 };
-use crate::file_tree::edit_files;
+use crate::file_tree::FileEdit;
 
 #[derive(Clone, Copy)]
 enum PermissionOp {
@@ -20,16 +29,11 @@ enum PermissionOp {
 }
 
 #[derive(Clone, Copy)]
-enum PermissionClass {
-    Owner,
-    Others,
-}
-
-#[derive(Clone, Copy)]
 struct PermissionEdit {
     op: PermissionOp,
-    class: PermissionClass,
-    rights: AccessRights,
+    /// every mode bit of the chosen class
+    class: u32,
+    bits: u32,
 }
 
 impl PermissionEdit {
@@ -38,38 +42,33 @@ impl PermissionEdit {
             spec.split_once(':').ok_or_else(|| Error::invalid_argument("expected owner:<rights> or others:<rights>".into()))?;
 
         let class = match class {
-            "owner" => PermissionClass::Owner,
-            "others" => PermissionClass::Others,
+            "owner" => 0o700,
+            "others" => 0o007,
             _ => return Err(Error::invalid_argument(format!("unknown permission class {class:?}"))),
         };
 
-        let mut parsed = AccessRights::new();
+        let mut bits = 0;
         if rights != "none" || !matches!(op, PermissionOp::Set) {
             for right in rights.split(',') {
-                parsed = parsed |
+                bits |= class &
                     match right {
-                        "read" => AccessRights::READ,
-                        "write" => AccessRights::WRITE,
-                        "execute" => AccessRights::EXECUTE,
+                        "read" => 0o444,
+                        "write" => 0o222,
+                        "execute" => 0o111,
                         _ => return Err(Error::invalid_argument(format!("unknown file right {right:?}"))),
                     };
             }
         }
 
-        Ok(Self { op, class, rights: parsed })
+        Ok(Self { op, class, bits })
     }
 
-    fn apply(self, permissions: &mut Permissions) {
-        let selected = match self.class {
-            PermissionClass::Owner => &mut permissions.owner,
-            PermissionClass::Others => &mut permissions.others,
-        };
-
-        *selected = match self.op {
-            PermissionOp::Add => *selected | self.rights,
-            PermissionOp::Unadd => selected.difference(self.rights),
-            PermissionOp::Set => self.rights,
-        };
+    fn apply(self, mode: u32) -> u32 {
+        match self.op {
+            PermissionOp::Add => mode | self.bits,
+            PermissionOp::Unadd => mode & !self.bits,
+            PermissionOp::Set => mode & !self.class | self.bits,
+        }
     }
 }
 
@@ -108,12 +107,6 @@ rights: read,write,execute (use none with -s to clear a class)
     }
 
     let edit = PermissionEdit::parse(op, spec)?;
-    edit_files(out, paths, matches.flag("recursive"), "change permissions on", |file, stat| {
-        let mut permissions = Permissions {
-            owner: AccessRights::from_file_mode_bits((stat.mode >> 6) as u16),
-            others: AccessRights::from_file_mode_bits(stat.mode as u16),
-        };
-        edit.apply(&mut permissions);
-        file.set_permissions(permissions)
-    })
+    let apply = |file: &File, metadata: &Metadata| file.set_permissions(Permissions::from_mode(edit.apply(metadata.mode())));
+    FileEdit { recursive: matches.flag("recursive"), operation: "change permissions on", apply }.run(out, paths)
 }

@@ -1,5 +1,3 @@
-use alloc::vec::Vec;
-
 use vespertine_abi::{
     AccessRights,
     HandleID,

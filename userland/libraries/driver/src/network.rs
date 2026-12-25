@@ -1,12 +1,9 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::future::{
+use std::future::{
     Future,
     pending,
 };
-use core::num::NonZeroU32;
-use core::sync::atomic::{
+use std::num::NonZeroU32;
+use std::sync::atomic::{
     AtomicBool,
     Ordering,
 };

@@ -1,5 +1,4 @@
-use alloc::vec::Vec;
-use core::sync::atomic::{
+use std::sync::atomic::{
     AtomicU32,
     AtomicUsize,
     Ordering,

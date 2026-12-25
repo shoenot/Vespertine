@@ -1,9 +1,8 @@
 #![feature(nonpoison_rwlock)]
-extern crate alloc;
 
 mod registry;
 
-use core::num::NonZeroU32;
+use std::num::NonZeroU32;
 
 use vespertine_abi::app::vreg::{
     VREG_COUNT_REQUEST,

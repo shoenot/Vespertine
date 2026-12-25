@@ -1,9 +1,7 @@
-extern crate alloc;
-
-use alloc::collections::BTreeMap;
-use core::fmt::Write as _;
-use core::str;
-use core::task::Poll;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::str;
+use std::task::Poll;
 
 use vespertine_abi::tag::{
     CAP_LOGGER,
@@ -32,10 +30,14 @@ use vstd::{
     Write,
 };
 use vsys::sys_close;
+use std::fs::{
+    self,
+    File,
+};
+use std::io::Write as _;
 
 const LOG_ROOT: &str = "/System/Logs";
 const LOG_BOOT_ROOT: &str = "/System/Logs/Boots";
-const MAX_RECORD_BYTES: usize = 4096;
 const RETAIN_BOOT_COUNT: usize = 8;
 
 fn publish_log() -> Result<Socket, Error> {
@@ -56,32 +58,16 @@ struct Client {
     reader: ServicePacketReader,
 }
 
-struct AppendFile {
-    file: File,
-    offset: usize,
-}
-
-impl AppendFile {
-    fn open(path: &str) -> Result<Self, Error> {
-        let path = Path::new(path);
-        let file = match File::open_with_rights(&path, AccessRights::WRITE) {
-            Ok(file) => file,
-            Err(error) if error.kind == ErrorKind::NotFound => File::create(&path)?,
-            Err(error) => return Err(error),
-        };
-        let offset = file.stat()?.size as usize;
-        Ok(Self { file, offset })
-    }
-
-    fn append(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        self.file.write_at(bytes, self.offset)?;
-        self.offset += bytes.len();
-        Ok(())
-    }
+fn open_log(path: &str) -> Result<File, Error> {
+    File::options()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(|error| Error::from(error).context(format_args!("cannot open log '{path}'")))
 }
 
 fn open_serial_sink() -> Result<Socket, Error> {
-    let handle = resolve(&Path::new("/Devices/Serial"), AccessRights::WRITE).map_err(|e| e.context("opening the serial sink"))?;
+    let handle = resolve("/Devices/Serial", AccessRights::WRITE).map_err(|e| e.context("opening the serial sink"))?;
     Ok(Socket::from_handle(handle))
 }
 
@@ -89,20 +75,16 @@ fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 
 fn run() -> Result<(), Error> {
     println!("vlog starting");
-
-    ensure_dir(LOG_ROOT)?;
-    ensure_dir(LOG_BOOT_ROOT)?;
-
     let boot_id = boot_id();
     let boot_dir = format!("{}/{}", LOG_BOOT_ROOT, boot_id);
     let process_dir = format!("{}/processes", boot_dir);
 
-    ensure_dir(&boot_dir)?;
-    ensure_dir(&process_dir)?;
+    fs::create_dir_all(&process_dir)
+        .map_err(|error| Error::from(error).context(format_args!("cannot create '{process_dir}'")))?;
     prune_old_boots()?;
 
-    let mut index = AppendFile::open(&format!("{}/index.vlog", boot_dir))?;
-    let mut processes = BTreeMap::<String, AppendFile>::new();
+    let mut index = open_log(&format!("{}/index.vlog", boot_dir))?;
+    let mut processes = BTreeMap::<String, File>::new();
 
     println!("vlog online: {}", boot_id);
 
@@ -142,15 +124,15 @@ fn run() -> Result<(), Error> {
                     let levelstr = level.as_str();
                     let record = build_record(&client.caller, levelstr, message);
 
-                    index.append(record.as_bytes())?;
+                    index.write_all(record.as_bytes())?;
 
                     let path = format!("{}/{}-{}.vlog", process_dir, client.caller.pid, sanitize_name(client.caller.name()),);
                     if !processes.contains_key(&path) {
-                        let file = AppendFile::open(&path)?;
+                        let file = open_log(&path)?;
                         processes.insert(path.clone(), file);
                     }
                     if let Some(file) = processes.get_mut(&path) {
-                        file.append(record.as_bytes())?;
+                        file.write_all(record.as_bytes())?;
                     }
 
                     if let Some(sink) = serial.as_ref() {
@@ -246,58 +228,21 @@ fn boot_id() -> String {
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 
-fn ensure_dir(path: &str) -> Result<(), Error> {
-    match resolve(&Path::new(path), AccessRights::TRAVERSE | AccessRights::LIST) {
-        Ok(handle) => {
-            sys_close(handle).map_err(Error::from)?;
-            Ok(())
-        },
-        Err(error) if error.kind == ErrorKind::NotFound => Dir::create_dir(&Path::new(path)).map(|_| ()),
-        Err(error) => Err(error),
-    }
-}
-
 fn prune_old_boots() -> Result<(), Error> {
-    let dir = Dir::open(&Path::new(LOG_BOOT_ROOT))?;
-    let mut boots = alloc::vec::Vec::new();
+    let context = |error| Error::from(error).context(format_args!("cannot list '{LOG_BOOT_ROOT}'"));
 
-    let context = |error: Error| error.context(format_args!("listing log directories in '{LOG_BOOT_ROOT}'"));
-    for entry in dir.list().map_err(context)? {
-        boots.push(entry.map_err(context)?.name);
+    let mut boots = Vec::new();
+    for entry in fs::read_dir(LOG_BOOT_ROOT).map_err(context)? {
+        boots.push(entry.map_err(context)?.path());
     }
-
     boots.sort();
 
-    while boots.len() > RETAIN_BOOT_COUNT {
-        let old = boots.remove(0);
-        let path = format!("{}/{}", LOG_BOOT_ROOT, old);
-        let _ = remove_tree(&path);
+    for old in &boots[..boots.len().saturating_sub(RETAIN_BOOT_COUNT)] {
+        if let Err(error) = fs::remove_dir_all(old) {
+            println!("[WARN] [vlog] Could not remove old logs in '{}': {error}", old.display());
+        }
     }
-
     Ok(())
-}
-
-fn remove_tree(path: &str) -> Result<(), Error> {
-    let dir = match Dir::open(&Path::new(path)) {
-        Ok(dir) => dir,
-        Err(_) => {
-            return Dir::remove(&Path::new(path));
-        },
-    };
-
-    let mut children = alloc::vec::Vec::new();
-    let context = |error: Error| error.context(format_args!("listing children of '{path}'"));
-    for child in dir.list().map_err(context)? {
-        children.push(child.map_err(context)?.name);
-    }
-    drop(dir);
-
-    for child in children {
-        let child_path = format!("{}/{}", path, child);
-        let _ = remove_tree(&child_path);
-    }
-
-    Dir::remove(&Path::new(path))
 }
 
 fn sanitize_name(name: &str) -> String {

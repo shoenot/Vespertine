@@ -1,6 +1,4 @@
-#![no_std]
 #![feature(nonpoison_rwlock)]
-extern crate alloc;
 
 mod executor;
 pub mod interrupt;

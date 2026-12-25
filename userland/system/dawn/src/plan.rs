@@ -1,7 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use vconfig::ConfigError;
 use vconfig::manifest::{
     AppManifest,

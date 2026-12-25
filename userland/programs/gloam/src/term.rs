@@ -1,5 +1,5 @@
-use core::cmp;
-use core::ops::Range;
+use std::cmp;
+use std::ops::Range;
 
 use vespertine_abi::app::termios::*;
 use vespertine_abi::packet::KIND_BYTES;

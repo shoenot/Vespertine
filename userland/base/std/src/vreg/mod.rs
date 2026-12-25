@@ -1,7 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use vespertine_abi::AccessRights;
 use vespertine_abi::app::vreg::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;

@@ -1,7 +1,4 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::num::NonZeroU32;
+use std::num::NonZeroU32;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_NETWORK_CONNECT;

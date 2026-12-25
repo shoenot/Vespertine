@@ -1,6 +1,3 @@
-
-extern crate alloc;
-
 mod connection;
 mod interface;
 mod limits;
@@ -10,8 +7,7 @@ mod service;
 mod session;
 mod stack;
 
-use alloc::rc::Rc;
-use alloc::string::ToString;
+use std::rc::Rc;
 
 use limits::MAX_SESSIONS;
 use vasync::{

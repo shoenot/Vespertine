@@ -1,0 +1,23 @@
+use vpacket::io::IoError;
+use vsys::SysError;
+
+#[derive(Debug)]
+pub enum Error {
+    Sys(SysError),
+    /// the other side sent something malformed
+    Packet(vpacket::Error),
+    /// the stream ended or stopped accepting data partway through
+    Stream(IoError),
+}
+
+impl From<SysError> for Error {
+    fn from(error: SysError) -> Self { Self::Sys(error) }
+}
+
+impl From<vpacket::Error> for Error {
+    fn from(error: vpacket::Error) -> Self { Self::Packet(error) }
+}
+
+impl From<IoError> for Error {
+    fn from(error: IoError) -> Self { Self::Stream(error) }
+}

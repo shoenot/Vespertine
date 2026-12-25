@@ -1,4 +1,4 @@
-use alloc::sync::Arc;
+use std::sync::Arc;
 
 use vespertine_abi::app::termios::{
     ISIG,

@@ -1,14 +1,13 @@
-#![feature(nonpoison_mutex, nonpoison_rwlock, sync_nonpoison, vespertine_ext)]
-extern crate alloc;
+#![feature(nonpoison_mutex, nonpoison_rwlock, sync_nonpoison, vespertine_ext, dirfd)]
 
 pub mod env;
 mod error;
 pub mod fs;
 mod io;
-mod path;
 pub mod socket;
 pub use error::*;
 pub use io::*;
+pub use vespertine_base::Handle;
 pub mod exec;
 pub use exec::*;
 pub mod auth;

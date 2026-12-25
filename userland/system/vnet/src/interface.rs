@@ -1,14 +1,11 @@
-use alloc::boxed::Box;
-use alloc::format;
-use alloc::rc::Rc;
-use alloc::vec::Vec;
-use core::cell::RefCell;
-use core::ffi::c_char;
-use core::net::{
+use std::rc::Rc;
+use std::cell::RefCell;
+use std::ffi::c_char;
+use std::net::{
     Ipv4Addr,
     Ipv6Addr,
 };
-use core::ptr::NonNull;
+use std::ptr::NonNull;
 
 use vespertine_abi::HandleID;
 use vlink::BUFFER_LEN;

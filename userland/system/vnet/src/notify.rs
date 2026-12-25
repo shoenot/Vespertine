@@ -1,6 +1,6 @@
-use core::cell::Cell;
-use core::future::poll_fn;
-use core::task::{
+use std::cell::Cell;
+use std::future::poll_fn;
+use std::task::{
     Poll,
     Waker,
 };

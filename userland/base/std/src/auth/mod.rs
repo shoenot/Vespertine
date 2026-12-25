@@ -1,7 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use vespertine_abi::app::auth::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;

@@ -1,7 +1,6 @@
-extern crate alloc;
-
-use alloc::collections::BTreeMap;
-use core::num::NonZeroU32;
+use std::collections::BTreeMap;
+use std::num::NonZeroU32;
+use std::fs::read_to_string;
 
 use vstd::launch_adapter::{
     ENVIRONMENT_RECORD,
@@ -32,15 +31,12 @@ struct PosixConfig {
 const CONFIG: &str = "/Config/posix-env.toml";
 
 fn read_config(path: &str) -> Result<PosixConfig, Error> {
-    let file = match File::open(&Path::new(path)) {
-        Ok(file) => file,
-        Err(error) if error.kind == ErrorKind::NotFound => {
-            return Ok(PosixConfig::default());
-        },
-        Err(error) => return Err(error),
+    let text = match read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(PosixConfig::default()),
+        Err(error) => return Err(error.into()),
     };
 
-    let text = file.read_to_string()?;
     toml::from_str(&text).map_err(|error| Error::invalid_encoding(format!("invalid POSIX environment TOML: {}", error.message())))
 }
 

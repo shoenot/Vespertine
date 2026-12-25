@@ -1,4 +1,4 @@
-use core::fmt::Write;
+use std::fmt::Write;
 
 use libnyx::db::Db;
 use libnyx::fs::RepoSource;
@@ -32,9 +32,9 @@ use vstd::typed::DateTimeValue;
 use vstd::vreg::VRegistryClient;
 
 use crate::fs::{
-    VespertineFs,
-    VespertineRepo,
     pkg_error,
+    repository,
+    system,
 };
 
 const OPTIONS: &[Opt] = &[Opt::flag("help", Some('h'), Some("help"))];
@@ -70,8 +70,8 @@ fn now() -> Result<Datetime, Error> {
 fn reload() -> Result<(), Error> { VRegistryClient::connect()?.reload() }
 
 fn apply(out: &mut PacketOutput<Socket>, db: &Db, queries: &[&str]) -> Result<(), Error> {
-    let plan: InstallPlan = plan_install(db, &VespertineRepo, queries, Reason::Explicit).map_err(pkg_error)?;
-    commit::install(&VespertineFs, &VespertineRepo, &plan, &now()?).map_err(pkg_error)?;
+    let plan: InstallPlan = plan_install(db, &repository(), queries, Reason::Explicit).map_err(pkg_error)?;
+    commit::install(&system(), &repository(), &plan, &now()?).map_err(pkg_error)?;
     if !plan.packages.is_empty() {
         reload()?;
     }
@@ -90,7 +90,7 @@ fn apply(out: &mut PacketOutput<Socket>, db: &Db, queries: &[&str]) -> Result<()
 
 pub fn install(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
     let Some(names) = targets("install", args, "usage: nyx install <package>...", out)? else { return Ok(()) };
-    let db = Db::load(&VespertineFs).map_err(pkg_error)?;
+    let db = Db::load(&system()).map_err(pkg_error)?;
     apply(out, &db, &names)
 }
 
@@ -104,8 +104,8 @@ pub fn upgrade(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    let db = Db::load(&VespertineFs).map_err(pkg_error)?;
-    let index = VespertineRepo.index().map_err(pkg_error)?;
+    let db = Db::load(&system()).map_err(pkg_error)?;
+    let index = repository().index().map_err(pkg_error)?;
     // packages the repository no longer has stay as they are
     let ids: Vec<&str> = db.records().map(|r| r.package.id.as_str()).filter(|id| index.find(id).is_some()).collect();
     apply(out, &db, &ids)
@@ -113,9 +113,9 @@ pub fn upgrade(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Er
 
 pub fn remove(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), Error> {
     let Some(names) = targets("remove", args, "usage: nyx remove <package>...", out)? else { return Ok(()) };
-    let db = Db::load(&VespertineFs).map_err(pkg_error)?;
+    let db = Db::load(&system()).map_err(pkg_error)?;
     let plan = plan_remove(&db, &names).map_err(pkg_error)?;
-    commit::remove(&VespertineFs, &plan).map_err(pkg_error)?;
+    commit::remove(&system(), &plan).map_err(pkg_error)?;
     reload()?;
 
     let mut text = String::new();
@@ -135,7 +135,7 @@ pub fn installed(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(), 
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    let db = Db::load(&VespertineFs).map_err(pkg_error)?;
+    let db = Db::load(&system()).map_err(pkg_error)?;
     let time = |ts: &Datetime| DateTimeValue::from_iso_string(&ts.to_string()).unwrap_or(DateTimeValue::EMPTY);
     let mut rows = out.records(INSTALLED)?;
     for record in db.records() {
@@ -171,8 +171,8 @@ pub fn everything(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(),
         return Err(Error::invalid_argument(USAGE.into()));
     }
 
-    let db = Db::load(&VespertineFs).map_err(pkg_error)?;
-    let index = VespertineRepo.index().map_err(pkg_error)?;
+    let db = Db::load(&system()).map_err(pkg_error)?;
+    let index = repository().index().map_err(pkg_error)?;
     let ids: Vec<&str> = index.entries.iter().map(|e| e.package.id.as_str()).collect();
     apply(out, &db, &ids)
 }

@@ -1,17 +1,25 @@
+use std::fs::{
+    File,
+    Metadata,
+};
+use std::os::vespertine::prelude::*;
+
 use vcli::args::{
     Command,
     Opt,
 };
-use vespertine_abi::UserID;
 use vstd::auth::AuthClient;
 use vstd::packet::PacketOutput;
-use vstd::prelude::*;
+use vstd::prelude::{
+    Error,
+    Socket,
+};
 
 use crate::common::{
     HELP_OPTION,
     RECURSIVE_OPTION,
 };
-use crate::file_tree::edit_files;
+use crate::file_tree::FileEdit;
 
 pub(crate) fn chown(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<bool, Error> {
     const USAGE: &str = "\
@@ -35,14 +43,13 @@ usage: ns chown [-r|--recursive] [-i] <owner> <path>...
     }
 
     let owner = if matches.flag("id") {
-        let id =
-            owner.parse::<u16>().map_err(|_| Error::invalid_argument(format!("invalid user ID {owner:?}, expected 0 through 65535")))?;
-        UserID(id)
+        owner.parse::<u16>().map_err(|_| Error::invalid_argument(format!("invalid user ID {owner:?}, expected 0 through 65535")))?
     } else {
         let account =
             AuthClient::connect()?.lookup_name(owner).map_err(|error| error.context(format_args!("cannot resolve owner {owner:?}")))?;
-        UserID(account.user.id)
+        account.user.id
     };
 
-    edit_files(out, paths, matches.flag("recursive"), "change owner of", |file, _| file.set_owner(owner))
+    let recursive = matches.flag("recursive");
+    FileEdit { recursive, operation: "change owner of", apply: |file: &File, _: &Metadata| file.set_owner(owner) }.run(out, paths)
 }

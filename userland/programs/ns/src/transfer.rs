@@ -1,17 +1,30 @@
+use std::fs::{
+    self,
+    File,
+};
+use std::io::{
+    self,
+    ErrorKind,
+};
+use std::path::{
+    Path,
+    PathBuf,
+};
+
 use vcli::args::{
     Command,
     Opt,
 };
-use vespertine_abi::ObjectType;
-use vstd::fs::{
-    rename,
-    split_parent_name,
-    stat,
-};
 use vstd::packet::PacketOutput;
-use vstd::prelude::*;
+use vstd::prelude::{
+    Error,
+    Socket,
+};
 
-use crate::common::HELP_OPTION;
+use crate::common::{
+    HELP_OPTION,
+    failed,
+};
 
 pub(crate) enum Transfer {
     Rename,
@@ -37,61 +50,48 @@ pub(crate) fn transfer(out: &mut PacketOutput<Socket>, args: &[String], operatio
     let [source, destination] = matches.positionals() else {
         return Err(Error::invalid_argument(usage.into()));
     };
-    let source = Path::new(source);
-    let destination = Path::new(destination);
+
+    let target = match operation {
+        Transfer::Rename => PathBuf::from(destination),
+        Transfer::Move | Transfer::Copy => destination_path(source, destination)?,
+    };
 
     match operation {
-        Transfer::Rename => rename(&source, &destination)?,
-        Transfer::Move => {
-            let target = destination_path(&source, &destination)?;
-            rename(&source, &target.as_path())?;
-        },
-        Transfer::Copy => {
-            let target = destination_path(&source, &destination)?;
-            copy_file(&source, &target.as_path())?;
+        Transfer::Copy => copy_file(source, &target)?,
+        Transfer::Rename | Transfer::Move => {
+            let action = format!("move {source:?} to");
+            fs::rename(source, &target).map_err(failed(&action, &target))?;
         },
     }
-
     Ok(true)
 }
 
-fn destination_path(source: &Path<'_>, destination: &Path<'_>) -> Result<PathBuf, Error> {
-    match stat(destination) {
-        Ok(info) if info.object_type == ObjectType::Directory as u32 => {
-            let (_, name) = split_parent_name(source)
-                .map_err(|error| Error::from(error).context(format_args!("invalid source path {:?}", source.as_str())))?;
-            Ok(PathBuf::from(format!("{}/{}", destination.as_str().trim_end_matches('/'), name)))
-        },
-        Ok(_) if destination.as_str().ends_with('/') => {
-            Err(Error::invalid_argument(format!("destination {:?} must be a directory", destination.as_str())))
-        },
-        Ok(_) => Ok(destination.to_path_buf()),
-        Err(error) if error.kind == ErrorKind::NotFound && !destination.as_str().ends_with('/') => Ok(destination.to_path_buf()),
-        Err(error) => Err(error),
+/// a directory as the destination means a file of the same name inside it
+fn destination_path(source: &str, destination: &str) -> Result<PathBuf, Error> {
+    let is_dir = match fs::metadata(destination) {
+        Ok(metadata) => metadata.is_dir(),
+        Err(error) if error.kind() == ErrorKind::NotFound => false,
+        Err(error) => return Err(failed("use destination", destination)(error)),
+    };
+    if is_dir {
+        let name = Path::new(source).file_name().ok_or_else(|| Error::invalid_argument(format!("source {source:?} has no file name")))?;
+        return Ok(Path::new(destination).join(name));
     }
+    if destination.ends_with('/') {
+        return Err(Error::invalid_argument(format!("destination {destination:?} must be a directory")));
+    }
+    Ok(destination.into())
 }
 
-fn copy_file(source: &Path<'_>, target: &Path<'_>) -> Result<(), Error> {
-    let input = File::open(source)?;
-    let source_context = |error: Error| error.context(format_args!("cannot read copy source {:?}", source.as_str()));
-    let info = input.stat().map_err(source_context)?;
-    if info.object_type != ObjectType::File as u32 || info.mode & 0o170000 != 0o100000 {
-        return Err(Error::unsupported_operation(format!("copy source {:?} must be a regular file", source.as_str())));
+fn copy_file(source: &str, target: &Path) -> Result<(), Error> {
+    let mut input = File::open(source).map_err(failed("open", source))?;
+    if !input.metadata().map_err(failed("read", source))?.is_file() {
+        return Err(Error::unsupported_operation(format!("copy source {source:?} must be a regular file")));
     }
 
-    let output = File::create(target)?;
-    let copy_contents = || -> Result<(), Error> {
-        let mut buffer = [0u8; 4096];
-        loop {
-            let count = input.read(&mut buffer).map_err(source_context)?;
-            if count == 0 {
-                break;
-            }
-            output.write_all(&buffer[..count])?;
-        }
-        output.sync()
-    };
-
-    copy_contents()
-        .map_err(|error| error.context(format_args!("copy to {:?} failed (destination may contain a partial copy)", target.as_str())))
+    // never replaces a file, unlike `fs::copy`
+    let mut output = File::create_new(target).map_err(failed("create", target))?;
+    io::copy(&mut input, &mut output)
+        .and_then(|_| output.sync_all())
+        .map_err(|error| Error::from(error).context(format_args!("copy to {target:?} failed (it may contain a partial copy)")))
 }

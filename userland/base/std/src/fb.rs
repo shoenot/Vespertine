@@ -1,4 +1,4 @@
-use core::slice;
+use std::slice;
 
 use vespertine_abi::{
     AccessRights,
@@ -14,10 +14,7 @@ use vsys::{
 };
 
 use crate::Error;
-use crate::fs::{
-    Path,
-    resolve,
-};
+use crate::fs::resolve;
 
 #[repr(C)]
 pub struct FramebufferInfo {
@@ -36,7 +33,7 @@ pub struct Framebuffer {
 
 impl Framebuffer {
     pub fn open() -> Result<Self, Error> {
-        let handle = resolve(&Path::new("/Devices/Framebuffer"), AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?;
+        let handle = resolve("/Devices/Framebuffer", AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?;
         Self::from_handle(handle)
     }
 

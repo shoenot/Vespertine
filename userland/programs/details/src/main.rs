@@ -1,8 +1,3 @@
-
-extern crate alloc;
-
-use alloc::string::ToString;
-
 use vcli::args::{
     Command,
     Opt,

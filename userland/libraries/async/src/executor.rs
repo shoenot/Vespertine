@@ -1,17 +1,15 @@
-use alloc::boxed::Box;
-use alloc::collections::VecDeque;
-use alloc::rc::Rc;
-use alloc::sync::Arc;
-use alloc::task::Wake;
-use alloc::vec::Vec;
-use core::cell::RefCell;
-use core::future::Future;
-use core::pin::Pin;
-use core::sync::atomic::{
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::task::Wake;
+use std::cell::RefCell;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{
     AtomicBool,
     Ordering,
 };
-use core::task::{
+use std::task::{
     Context,
     Waker,
 };

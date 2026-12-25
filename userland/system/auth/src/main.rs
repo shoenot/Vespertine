@@ -1,10 +1,9 @@
-extern crate alloc;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
 
 mod accounts;
 
-use core::num::NonZeroU32;
+use std::num::NonZeroU32;
 
 use vespertine_abi::UserID;
 use vespertine_abi::app::auth::*;

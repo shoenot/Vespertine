@@ -1,6 +1,4 @@
 #![feature(nonpoison_mutex)]
-extern crate alloc;
-
 mod error;
 mod lexer;
 mod parser;
@@ -35,8 +33,7 @@ use crate::terminal::{
 fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
     let user = Process::info_from_handle(env::self_handle())?.user;
     let account = AuthClient::connect()?.lookup_id(user)?;
-    let home = account.home();
-    runtime.context.change_dir(Path::new(&home).to_path_buf())
+    runtime.context.change_dir(&account.home())
 }
 
 fn main() {

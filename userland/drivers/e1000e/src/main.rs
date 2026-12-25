@@ -1,7 +1,4 @@
-extern crate alloc;
-
-use alloc::rc::Rc;
-use alloc::string::ToString;
+use std::rc::Rc;
 
 use vasync::interrupt::AsyncInterrupt;
 use vasync::{

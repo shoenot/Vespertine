@@ -1,8 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::mem::ManuallyDrop;
-
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
@@ -136,7 +131,7 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         View::Build { bindings, cwd, cwd_below } => {
             let view = create_view(manager, bindings).map_err(context)?;
             let handle = Owned::new(
-                open_directory_from(&Path::new(cwd.as_str()), view.handle(), HandleID::NONE, cwd_rights(*cwd_below), *cwd_below)
+                open_directory_from(cwd.as_str(), view.handle(), HandleID::NONE, cwd_rights(*cwd_below), *cwd_below)
                     .map_err(|error| context(error.context(format_args!("opening cwd '{}' in the child view", cwd.as_str()))))?,
             );
             let placed = ((view.handle(), ROOT_RIGHTS, view.descendant_ceiling()), (handle.id(), cwd_rights(*cwd_below), *cwd_below));
@@ -254,10 +249,9 @@ fn encode_args(args: &[String]) -> Result<Vec<u8>, Error> {
 }
 
 fn verify_exec_path(root: HandleID, path: &AbsPath, executable: &Owned) -> Result<(), Error> {
-    let resolved = Owned::new(resolve_from(&Path::new(path.as_str()), root, HandleID::NONE, AccessRights::READ)?);
+    let resolved = Owned::new(resolve_from(path.as_str(), root, HandleID::NONE, AccessRights::READ)?);
 
-    let expected = ManuallyDrop::new(File::from_handle(executable.id())).stat()?;
-    let actual = ManuallyDrop::new(File::from_handle(resolved.id())).stat()?;
+    let (expected, actual) = (executable.stat()?, resolved.stat()?);
     if expected.device != actual.device || expected.inode != actual.inode {
         return Err(Error::access_denied(format!("executable path '{}' resolves to a different file", path.as_str())));
     }

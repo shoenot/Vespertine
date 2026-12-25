@@ -1,0 +1,27 @@
+[package]
+name = "vespertine-base"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+test = false
+bench = false
+
+[dependencies]
+core = { package = "rustc-std-workspace-core", version = "1", optional = true }
+alloc = { package = "rustc-std-workspace-alloc", version = "1", optional = true }
+vespertine-abi = { workspace = true }
+vpacket = { workspace = true }
+vsys = { workspace = true }
+
+[features]
+rustc-dep-of-std = [
+    "dep:core",
+    "dep:alloc",
+    "vespertine-abi/rustc-dep-of-std",
+    "vpacket/rustc-dep-of-std",
+    "vsys/rustc-dep-of-std",
+]
+
+[lints]
+workspace = true

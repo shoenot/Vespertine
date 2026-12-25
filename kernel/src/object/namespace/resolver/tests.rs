@@ -150,7 +150,7 @@ impl BackingDirectory for MemDir {
             return Err(Error::UnsupportedOperation);
         }
         if self.0.has(name.as_str()) {
-            return Err(Error::InvalidArgument);
+            return Err(Error::AlreadyExists);
         }
         self.0.put(name.as_str());
         self.opened(name.as_str(), parent, OpenRequest::exact(None, Authority::new(parent.below & RW, NONE)))
@@ -224,7 +224,7 @@ async fn test_slot_creates_one_name() {
 
     // once created, the slot is that file
     assert_eq!(object_rights(&open_file(&ns, "/home/out.txt").await), Some(RW));
-    assert_eq!(edit(&ns, "/home/out.txt", PathOp::CreateFile).await.err(), Some(Error::InvalidArgument));
+    assert_eq!(edit(&ns, "/home/out.txt", PathOp::CreateFile).await.err(), Some(Error::AlreadyExists));
 
     // the slot's directory is not reachable through it
     assert_eq!(open_file(&ns, "/home/secret").await.err(), Some(Error::PathNotFound));

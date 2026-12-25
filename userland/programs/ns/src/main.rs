@@ -1,3 +1,4 @@
+#![feature(vespertine_ext, dirfd)]
 mod chown;
 mod common;
 mod create;
@@ -7,7 +8,6 @@ mod info;
 mod perm;
 mod transfer;
 
-extern crate alloc;
 use std::process::ExitCode;
 use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
@@ -19,7 +19,7 @@ use vstd::prelude::*;
 
 const HELP: &str = "\
 usage: ns <command> [args...]
-commands: list, stat, mkdir, touch, delete";
+commands: list, stat, mkdir, touch, delete, perm, rename, move, copy, chown";
 
 fn main() -> ExitCode {
     let sink = Socket::borrow_handle(env::sink());

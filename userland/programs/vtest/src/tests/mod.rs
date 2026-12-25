@@ -1,5 +1,3 @@
-mod asyncio;
-pub use asyncio::*;
 mod threads;
 pub use threads::*;
 mod chunks;
@@ -15,13 +13,15 @@ mod ring;
 pub use ring::*;
 mod network;
 pub use network::*;
+mod files;
+pub use files::*;
 
 pub fn run_all() -> Result<(), Error> {
-    asyncio::async_write_read()?;
     threads::thread_tests()?;
     port::port_tests()?;
     event::event_test()?;
     ring::ring_test()?;
+    files::files_test()?;
     Ok(())
 }
 

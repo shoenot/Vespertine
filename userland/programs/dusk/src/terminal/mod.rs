@@ -29,7 +29,7 @@ impl Write for TerminalWriter {
 
 macro_rules! terminal_println {
     ($($arg:tt)*) => {{
-        let text = ::alloc::format!("{}\n", core::format_args!($($arg)*));
+        let text = ::std::format!("{}\n", core::format_args!($($arg)*));
         let _ = vstd::Write::write_all(&$crate::terminal::TerminalWriter, text.as_bytes());
     }};
 }

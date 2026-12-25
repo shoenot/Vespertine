@@ -1,3 +1,8 @@
+use libnyx::commit::replace;
+use libnyx::fs::{
+    Kind,
+    PackageFs,
+};
 use libnyx::policy::{
     POLICY_APPS,
     unsafe_policy,
@@ -8,10 +13,6 @@ use vcli::args::{
 };
 use vconfig::ConfigError;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
-use vstd::fs::{
-    self,
-    EntryKind,
-};
 use vstd::packet::record::{
     Field,
     TEXT,
@@ -21,6 +22,11 @@ use vstd::packet::{
     RecordDescriptor,
 };
 use vstd::prelude::*;
+
+use crate::fs::{
+    pkg_error,
+    system,
+};
 
 const PROGRAMS: &str = "/Programs";
 
@@ -54,13 +60,12 @@ pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(
     }
 
     let mut bundles = Vec::new();
-    for entry in Dir::open(&Path::new(PROGRAMS))?.list()? {
-        let entry = entry?;
-        if matches!(entry.kind, EntryKind::Directory) && entry.name.ends_with(".app") {
-            bundles.push(format!("{PROGRAMS}/{}", entry.name));
+    for name in system().list(PROGRAMS).map_err(pkg_error)? {
+        let path = format!("{PROGRAMS}/{name}");
+        if name.ends_with(".app") && system().kind(&path).map_err(pkg_error)? == Some(Kind::Dir) {
+            bundles.push(path);
         }
     }
-    bundles.sort();
 
     let mut failed = 0;
     let mut rows = out.records(TRUSTED)?;
@@ -87,37 +92,21 @@ pub fn trust_unsafe(out: &mut PacketOutput<Socket>, args: &[String]) -> Result<(
     Ok(())
 }
 
+fn read_text(path: &str) -> Result<String, Error> {
+    let bytes = system().read(path).map_err(pkg_error)?;
+    String::from_utf8(bytes).map_err(|_| Error::invalid_encoding(format!("{path} is not UTF-8")))
+}
+
 fn trust(bundle: &str) -> Result<Option<(String, String, bool)>, Error> {
     let manifest_path = format!("{bundle}/manifest.toml");
-    let manifest =
-        File::open(&Path::new(&manifest_path))?.read_to_string().map_err(|e| e.context(format_args!("cannot read '{manifest_path}'")))?;
-    let Some(policy) = unsafe_policy(&manifest, &manifest_path).map_err(config_error)? else { return Ok(None) };
+    let Some(policy) = unsafe_policy(&read_text(&manifest_path)?, &manifest_path).map_err(config_error)? else { return Ok(None) };
 
     let path = format!("{POLICY_APPS}/{}.toml", policy.app);
-    let current = match File::open(&Path::new(&path)) {
-        Ok(file) => Some(file.read_to_string().map_err(|e| e.context(format_args!("cannot read '{path}'")))?),
-        Err(error) if error.kind == ErrorKind::NotFound => None,
-        Err(error) => return Err(error),
-    };
-    if current.as_deref() == Some(policy.text.as_str()) {
+    let exists = system().kind(&path).map_err(pkg_error)?.is_some();
+    if exists && read_text(&path)? == policy.text {
         return Ok(Some((policy.app, path, false)));
     }
 
-    replace(&path, policy.text.as_bytes())?;
+    replace(&system(), &path, policy.text.as_bytes()).map_err(pkg_error)?;
     Ok(Some((policy.app, path, true)))
-}
-
-fn replace(path: &str, bytes: &[u8]) -> Result<(), Error> {
-    let temporary_name = format!("{path}.new");
-    let temporary = Path::new(&temporary_name);
-    match fs::remove_file(&temporary) {
-        Err(error) if error.kind != ErrorKind::NotFound => return Err(error),
-        _ => {},
-    }
-
-    let file = File::create(&temporary)?;
-    file.write_all(bytes).map_err(|e| e.context(format_args!("cannot write '{temporary_name}'")))?;
-    file.sync().map_err(|e| e.context(format_args!("cannot sync '{temporary_name}'")))?;
-    drop(file);
-    fs::rename(&temporary, &Path::new(path))
 }

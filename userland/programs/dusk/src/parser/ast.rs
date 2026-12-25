@@ -13,7 +13,7 @@ pub enum BaseNode {
 
 pub enum CommandNode {
     Run { exec: String, args: Vec<String>, grants: Vec<Grant> },
-    ChangeDir { path: PathBuf },
+    ChangeDir { path: String },
     ClearScreen,
     GetMetadata { app: String },
     Autopsy,

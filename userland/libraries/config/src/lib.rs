@@ -1,6 +1,3 @@
-#![no_std]
-
-extern crate alloc;
 
 pub mod accounts;
 pub mod error;

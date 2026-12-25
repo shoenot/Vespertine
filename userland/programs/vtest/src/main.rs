@@ -1,6 +1,4 @@
-
-extern crate alloc;
-use alloc::format;
+#![feature(vespertine_ext, dirfd)]
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
@@ -36,11 +34,11 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "help" | "--help" | "-h" => return out.emit_text(HELP),
 
         "all" => tests::run_all()?,
-        "asyncio" => tests::async_write_read()?,
         "async" => tests::run_async_test()?,
         "threads" => tests::thread_tests()?,
         "port" => tests::port_tests()?,
         "event" => tests::event_test()?,
+        "files" => tests::files_test()?,
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
         "network-echo" => tests::network_echo_test()?,

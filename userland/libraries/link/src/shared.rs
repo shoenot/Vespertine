@@ -1,5 +1,4 @@
-use alloc::format;
-use alloc::sync::Arc;
+use std::sync::Arc;
 
 use vespertine_abi::Signal;
 use vstd::event::Event;

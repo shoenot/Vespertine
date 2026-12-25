@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-
 static SUFFIXES: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
 
 pub fn scaled_filesize(bytes: u128, base: u128, precision: usize) -> String {

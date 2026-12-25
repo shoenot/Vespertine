@@ -1,5 +1,3 @@
-use alloc::format;
-
 use vespertine_abi::{
     Invocation,
     PortEvent,

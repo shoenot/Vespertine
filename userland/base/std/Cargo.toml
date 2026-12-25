@@ -11,6 +11,7 @@ bench = false
 vespertine-abi = { workspace = true }
 vespertine-hw = { workspace = true }
 vespertine-common = { workspace = true }
+vespertine-base = { workspace = true }
 vsys = { workspace = true }
 vpacket = { workspace = true }
 

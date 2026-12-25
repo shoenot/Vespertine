@@ -1,6 +1,6 @@
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
+use std::string::String;
+use std::vec;
+use std::vec::Vec;
 
 use vespertine_abi::AccessRights;
 use vespertine_abi::tag::{
@@ -10,11 +10,7 @@ use vespertine_abi::tag::{
     is_attachment,
 };
 use std::thread::{self, JoinHandle};
-use vstd::fs::{
-    File,
-    Path,
-    resolve_from,
-};
+use vstd::fs::resolve_from;
 use vstd::launcher::{
     Designated,
     Launcher,
@@ -33,6 +29,7 @@ use vstd::{
     Error,
     ErrorKind,
     Exec,
+    Handle,
     Process,
     Read,
     SuspendedProcess,
@@ -218,12 +215,12 @@ fn stage_error(name: &str, e: Error) -> ShellResult {
     if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.into()) } else { launch_error(name, e) }
 }
 
-fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResult> {
+fn open_executable(path: &str, context: &ShellContext) -> Result<Handle, ShellResult> {
     if file_name(path).is_empty() {
         return Err(ShellResult::NotFound(path.into()));
     }
-    resolve_from(&Path::new(path), env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
-        .map(File::from_handle)
+    resolve_from(path, env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
+        .map(Handle::from_id)
         .map_err(|e| stage_error(path, e))
 }
 

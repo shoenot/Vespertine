@@ -1,5 +1,4 @@
-#![feature(nonpoison_mutex)]
-extern crate alloc;
+#![feature(nonpoison_mutex, vespertine_ext, dirfd)]
 
 mod boot;
 mod construct;
@@ -10,9 +9,6 @@ mod issue;
 mod launch;
 mod plan;
 mod session;
-
-use alloc::format;
-use alloc::vec::Vec;
 
 use vespertine_abi::Signal;
 use vstd::log::SystemLog;

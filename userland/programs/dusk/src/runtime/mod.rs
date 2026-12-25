@@ -45,7 +45,7 @@ impl ShellRuntime {
     }
 
     pub(crate) fn prompt(&self) -> String {
-        let cwd: String = self.context.cwd().to_string().chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect();
+        let cwd: String = self.context.cwd().chars().map(|ch| if ch.is_control() { '�' } else { ch }).collect();
         let status = self.context.status();
 
         format!("\x1b[34m{cwd}\x1b[0m \x1b[35m{status}\n>> \x1b[0m")
@@ -56,12 +56,9 @@ impl ShellRuntime {
             CommandNode::Run { exec, args, grants } => {
                 return launch_command(exec.as_str(), &args, grants, &self.context);
             },
-            CommandNode::ChangeDir { path } => {
-                let display = path.to_string();
-                match self.context.change_dir(path) {
-                    Ok(_) => ShellResult::None,
-                    Err(error) => ShellResult::ChangeDirFail(display, error),
-                }
+            CommandNode::ChangeDir { path } => match self.context.change_dir(&path) {
+                Ok(()) => ShellResult::None,
+                Err(error) => ShellResult::ChangeDirFail(path, error),
             },
             CommandNode::ClearScreen => match term::clear_term_screen() {
                 Ok(_) => ShellResult::None,

@@ -47,10 +47,14 @@ impl HandleTable {
         self.duplicate_with_descendants(id, requested_rights, AccessRights::new())
     }
 
-    pub fn duplicate_with_descendants(
-        &mut self, id: HandleID, rights: AccessRights, descendant_rights: AccessRights,
-    ) -> InvocationResult<HandleID> {
+    pub fn duplicate_with_descendants(&mut self, id: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> InvocationResult<HandleID> {
         let entry = self.get(&id).ok_or(InvocationError::InvalidHandle)?.attenuated(rights, descendant_rights)?;
+        Ok(self.insert_entry(entry))
+    }
+
+    pub fn duplicate_same(&mut self, id: HandleID) -> InvocationResult<HandleID> {
+        let entry = self.get(&id).ok_or(InvocationError::InvalidHandle)?;
+        let entry = entry.derive(entry.authority)?;
         Ok(self.insert_entry(entry))
     }
 

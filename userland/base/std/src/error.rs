@@ -1,12 +1,7 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::string::ToString;
-use core::fmt::Display;
+use std::fmt::Display;
 
 use vpacket::io::IoError;
 use vsys::SysError;
-
-use crate::fs::PathError;
 
 #[derive(Debug, Clone)]
 pub struct Error {
@@ -31,8 +26,6 @@ pub enum ErrorKind {
     InvalidEncoding,
     NotMapped,
     UnsupportedOperation,
-    PathEmpty,
-    PathContainsNull,
     Unknown,
     EndOfStream,
     Application,
@@ -47,6 +40,8 @@ pub enum ErrorKind {
     ConnectionReset,
     NetworkUnreachable,
     TimedOut,
+    AlreadyExists,
+    NotDirectory,
 }
 
 impl From<SysError> for Error {
@@ -72,6 +67,8 @@ impl From<SysError> for Error {
             SysError::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
             SysError::TypeMismatch => ErrorKind::TypeMismatch,
             SysError::ResourceBusy => ErrorKind::ResourceBusy,
+            SysError::AlreadyExists => ErrorKind::AlreadyExists,
+            SysError::NotDirectory => ErrorKind::NotDirectory,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
             _ => ErrorKind::Unknown,
         };
@@ -79,24 +76,24 @@ impl From<SysError> for Error {
     }
 }
 
-impl From<PathError> for Error {
-    fn from(e: PathError) -> Self {
-        let kind = match e {
-            PathError::Empty => ErrorKind::PathEmpty,
-            PathError::ContainsNull => ErrorKind::PathContainsNull,
-            PathError::NoFileName => ErrorKind::InvalidArgument,
-            PathError::NameTooLong => ErrorKind::NameTooLong,
-        };
-        Error { kind, message: "".into() }
-    }
-}
-
 impl From<std::io::Error> for Error {
     fn from(error: std::io::Error) -> Self {
-        match error.raw_os_error().and_then(|code| usize::try_from(code).ok()) {
-            Some(code) => SysError::from_raw(code).into(),
-            None => Self::unknown(error.to_string()),
+        use std::io::ErrorKind as Io;
+
+        if let Some(code) = error.raw_os_error().and_then(|code| usize::try_from(code).ok()) {
+            return SysError::from_raw(code).into();
         }
+        let kind = match error.kind() {
+            Io::NotFound => ErrorKind::NotFound,
+            Io::InvalidInput | Io::InvalidFilename => ErrorKind::InvalidArgument,
+            Io::InvalidData => ErrorKind::InvalidEncoding,
+            Io::Unsupported => ErrorKind::UnsupportedOperation,
+            Io::UnexpectedEof => ErrorKind::EndOfStream,
+            Io::WriteZero => ErrorKind::WriteZero,
+            Io::Other => ErrorKind::Application,
+            _ => ErrorKind::Unknown,
+        };
+        Self::new(kind, error.to_string())
     }
 }
 
@@ -108,6 +105,16 @@ impl From<IoError> for Error {
                 Self::end_of_stream(format!("truncated read: received {received} of {expected} bytes"))
             },
             IoError::WriteZero { expected, written } => Self::write_zero(format!("write stopped after {written} of {expected} bytes")),
+        }
+    }
+}
+
+impl From<vespertine_base::Error> for Error {
+    fn from(error: vespertine_base::Error) -> Self {
+        match error {
+            vespertine_base::Error::Sys(error) => error.into(),
+            vespertine_base::Error::Packet(error) => error.into(),
+            vespertine_base::Error::Stream(error) => error.into(),
         }
     }
 }
@@ -160,8 +167,6 @@ error_constructors! {
     invalid_encoding => InvalidEncoding,
     not_mapped => NotMapped,
     unsupported_operation => UnsupportedOperation,
-    path_empty => PathEmpty,
-    path_contains_null => PathContainsNull,
     end_of_stream => EndOfStream,
     application => Application,
     write_zero => WriteZero,
@@ -175,6 +180,8 @@ error_constructors! {
     connection_reset => ConnectionReset,
     network_unreachable => NetworkUnreachable,
     timeout => TimedOut,
+    already_exists => AlreadyExists,
+    not_directory => NotDirectory,
 }
 
 impl From<vpacket::Error> for Error {

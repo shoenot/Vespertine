@@ -1,13 +1,4 @@
-
-extern crate alloc;
-
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::{
-    String,
-    ToString,
-};
-use alloc::vec::Vec;
+use std::collections::BTreeMap;
 
 use vcli::args::{
     Command,
@@ -81,8 +72,8 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
                     let fields = decode_fields(&schema, &packet.payload)?;
 
                     let layout = match layouts.entry(schema.id) {
-                        alloc::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-                        alloc::collections::btree_map::Entry::Vacant(entry) => entry.insert(Layout::new(&schema, requested)?),
+                        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(Layout::new(&schema, requested)?),
                     };
 
                     packet.display = Some(layout.format_row(&fields));

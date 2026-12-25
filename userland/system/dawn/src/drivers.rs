@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vespertine_abi::tag::{
     CAP_DEVICE_PUBLISH,
     CAP_DRIVER_DEVICE,
@@ -19,7 +16,6 @@ use vstd::device::{
     DeviceNodeExt,
 };
 use vstd::exec::Namespace;
-use vstd::fs::resolve_from;
 use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vsys::{
@@ -86,7 +82,7 @@ fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: De
     let publisher = Owned::new(sys_duplicate(caps.device_publish, R::CREATE, R::new())?);
 
     let executable = format!("/Volumes/Root/System/Drivers/{}", entry.driver);
-    let executable = Owned::new(resolve_from(&Path::new(&executable), view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+    let executable = Owned::open(view, &executable, R::READ | R::EXECUTE)?;
 
     let (event, ready) = readiness()?;
     let process = construct(

@@ -206,7 +206,6 @@ dependencies = [
  "vespertine-abi",
  "vespertine-liner",
  "vespertine-std",
- "vespertine-sys",
 ]
 
 [[package]]
@@ -722,6 +721,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vespertine-base"
+version = "0.1.0"
+dependencies = [
+ "rustc-std-workspace-alloc",
+ "rustc-std-workspace-core",
+ "vespertine-abi",
+ "vespertine-packet",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "vespertine-cli"
 version = "0.1.0"
 dependencies = [
@@ -820,6 +830,7 @@ name = "vespertine-std"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
+ "vespertine-base",
  "vespertine-common",
  "vespertine-hw",
  "vespertine-packet",

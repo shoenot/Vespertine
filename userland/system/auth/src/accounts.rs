@@ -1,6 +1,6 @@
-extern crate alloc;
+use std::fs::read_to_string;
 
-use alloc::collections::BTreeMap;
+use std::collections::BTreeMap;
 
 use vconfig::ConfigError;
 use vconfig::accounts::{
@@ -43,9 +43,8 @@ fn config_error(error: ConfigError) -> Error {
         ConfigError::NotFound(message) => Error::not_found(message),
     }
 }
-
 fn read_text(path: &str) -> Result<String, Error> {
-    File::open(&Path::new(path))?.read_to_string().map_err(|error| error.context(format_args!("cannot read configuration '{path}'")))
+    read_to_string(path).map_err(|error| Error::from(error).context(format_args!("cannot read configuration '{path}'")))
 }
 
 fn validate_name(name: &str) -> Result<(), Error> {

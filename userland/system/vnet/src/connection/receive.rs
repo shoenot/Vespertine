@@ -1,5 +1,4 @@
-use alloc::sync::Arc;
-use alloc::vec;
+use std::sync::Arc;
 
 use vasync::race;
 use vstd::net::protocol::{

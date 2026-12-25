@@ -1,10 +1,7 @@
-
 mod command;
 mod fs;
 mod package;
 mod trust;
-
-extern crate alloc;
 use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
@@ -37,6 +34,8 @@ fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
         "rm" | "remove" => package::remove(out, args),
         "up" | "upgrade" => package::upgrade(out, args),
         "i" | "installed" => package::installed(out, args),
+        "info" => command::info(out, args),
+        "count" => command::count(out, args),
         "all" => {
             package::everything(out, args)?;
             trust::trust_unsafe(out, args)

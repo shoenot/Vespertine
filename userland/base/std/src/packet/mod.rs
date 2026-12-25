@@ -1,5 +1,4 @@
-use alloc::string::String;
-use core::cell::RefCell;
+use std::cell::RefCell;
 
 use vespertine_abi::packet::{
     KIND_BYTES,
@@ -15,10 +14,7 @@ use vespertine_abi::{
 use vpacket::packet::ServiceClient as PacketClient;
 pub use vpacket::packet::*;
 
-use crate::fs::{
-    Path,
-    resolve_from,
-};
+use crate::fs::resolve_from;
 use crate::socket::Socket;
 use crate::{
     Error,
@@ -55,7 +51,7 @@ pub struct ServiceDescriptor {
 
 impl ServiceDescriptor {
     pub(crate) fn open_socket(self, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
-        let portal = resolve_from(&Path::new(self.path), root, cwd, AccessRights::READ)?;
+        let portal = resolve_from(self.path, root, cwd, AccessRights::READ)?;
         let session = portal::connect(portal, self.capability, self.rights);
         let _ = vsys::sys_close(portal);
         Ok(Socket::from_handle(session?))

@@ -6,11 +6,7 @@ use hal::usercopy::{
     valid_user_range,
 };
 use vespertine_abi::{
-    AccessRights,
-    INVOCATION_WIRE_LEN,
-    Invocation,
-    SysError,
-    decode_invocation,
+    AccessRights, DUPLICATE_SAME, INVOCATION_WIRE_LEN, Invocation, SysError, decode_invocation,
 };
 
 use crate::cpu::current_core_mut;
@@ -56,6 +52,7 @@ impl From<InvocationError> for SysError {
             InvocationError::NotExecutable => SysError::NotExecutable,
             InvocationError::ResourceBusy => SysError::ResourceBusy,
             InvocationError::TimedOut => SysError::TimedOut,
+            InvocationError::AlreadyExists => SysError::AlreadyExists,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }
@@ -73,9 +70,13 @@ fn read_invocation(addr: usize) -> Result<Invocation, SysError> {
 }
 
 fn duplicate_handle(handle: HandleID, rights: usize, descendant_rights: usize) -> Result<usize, InvocationError> {
+    let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+    if rights == DUPLICATE_SAME {
+        return Ok(process.handles.write().duplicate_same(handle)?.0);
+    }
+
     let rights = AccessRights(u8::try_from(rights).map_err(|_| InvocationError::InvalidArgument)?);
     let descendant_rights = AccessRights(u8::try_from(descendant_rights).map_err(|_| InvocationError::InvalidArgument)?);
-    let process = current_process().ok_or(InvocationError::InvalidHandle)?;
     let duplicate = process.handles.write().duplicate_with_descendants(handle, rights, descendant_rights)?;
     Ok(duplicate.0)
 }

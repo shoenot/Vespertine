@@ -1,4 +1,8 @@
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{
+    ErrorKind,
+    Write,
+};
 use std::path::PathBuf;
 
 use crate::db::Db;
@@ -21,12 +25,18 @@ use crate::{
     commit,
 };
 
+/// a system's files, below any directory
 pub struct RootedFs {
     root: PathBuf,
+    /// wait for each file to reach the disk
+    sync: bool,
 }
 
 impl RootedFs {
-    pub fn new(root: impl Into<PathBuf>) -> Self { Self { root: root.into() } }
+    pub fn new(root: impl Into<PathBuf>) -> Self { Self { root: root.into(), sync: false } }
+
+    /// the running system
+    pub fn system() -> Self { Self { root: "/".into(), sync: true } }
 
     fn at(&self, path: &str) -> PathBuf { self.root.join(path.trim_start_matches('/')) }
 }
@@ -34,17 +44,31 @@ impl RootedFs {
 impl PackageFs for RootedFs {
     fn read(&self, path: &str) -> Result<Vec<u8>> { std::fs::read(self.at(path)).map_err(|e| Error::io(path, e)) }
 
-    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> { std::fs::write(self.at(path), bytes).map_err(|e| Error::io(path, e)) }
+    fn write(&self, path: &str, bytes: &[u8]) -> Result<()> {
+        let io = |e| Error::io(path, e);
+        // a new file, because writing into the old one would also change its hard links
+        match std::fs::remove_file(self.at(path)) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(io(e)),
+            _ => {},
+        }
+        let mut file = File::create_new(self.at(path)).map_err(io)?;
+        file.write_all(bytes).map_err(io)?;
+        if self.sync { file.sync_all().map_err(io) } else { Ok(()) }
+    }
 
     fn create_dir(&self, path: &str) -> Result<()> {
-        match std::fs::create_dir(self.at(path)) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists && self.at(path).is_dir() => Ok(()),
-            result => result.map_err(|e| Error::io(path, e)),
+        match self.kind(path)? {
+            Some(Kind::Dir) => Ok(()),
+            _ => std::fs::create_dir(self.at(path)).map_err(|e| Error::io(path, e)),
         }
     }
 
     fn hard_link(&self, target: &str, path: &str) -> Result<()> {
-        std::fs::hard_link(self.at(target), self.at(path)).map_err(|e| Error::io(path, e))
+        match std::fs::hard_link(self.at(target), self.at(path)) {
+            // Vespertine has no hard links yet
+            Err(e) if e.kind() == ErrorKind::Unsupported => self.write(path, &self.read(target)?),
+            result => result.map_err(|e| Error::io(path, e)),
+        }
     }
 
     fn rename(&self, from: &str, to: &str) -> Result<()> { std::fs::rename(self.at(from), self.at(to)).map_err(|e| Error::io(to, e)) }
@@ -95,7 +119,7 @@ impl RepoSource for DirRepo {
             SeekFrom,
         };
         let io = |e: std::io::Error| Error::io(file, e);
-        let mut handle = std::fs::File::open(self.dir.join(file)).map_err(io)?;
+        let mut handle = File::open(self.dir.join(file)).map_err(io)?;
         handle.seek(SeekFrom::Start(offset as u64)).map_err(io)?;
         let mut buf = Vec::with_capacity(len);
         handle.take(len as u64).read_to_end(&mut buf).map_err(io)?;

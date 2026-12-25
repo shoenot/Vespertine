@@ -1,23 +1,27 @@
-use alloc::collections::btree_map::BTreeMap;
+use std::collections::BTreeMap;
 
 use vespertine_abi::{
     ProcSignal,
     ProcTermReason,
 };
-use vstd::fs::open_directory_from;
+use vstd::Handle;
+use vstd::fs::{
+    open_directory_from,
+    view_path,
+};
 use vstd::launcher::{
     Place,
     cwd_rights,
 };
 use vstd::prelude::*;
-use vsys::sys_close;
 
 use crate::sys::ShellResult;
 use crate::sys::foreground::Foreground;
 
 pub struct ShellContext {
-    cwd: PathBuf,
+    cwd: String,
     place: Place,
+    dir: Option<Handle>,
     environment: BTreeMap<String, String>,
     pub foreground: Foreground,
     pub last_result: ShellResult,
@@ -25,21 +29,22 @@ pub struct ShellContext {
 
 impl ShellContext {
     pub fn new(foreground: Foreground) -> Self {
-        Self { cwd: PathBuf::root(), place: Place::cwd(), environment: BTreeMap::new(), foreground, last_result: ShellResult::None }
+        let cwd = std::env::current_dir().map_or_else(|_| "?".into(), |path| path.display().to_string());
+        Self { cwd, place: Place::cwd(), dir: None, environment: BTreeMap::new(), foreground, last_result: ShellResult::None }
     }
 
-    pub fn cwd(&self) -> &PathBuf { &self.cwd }
+    pub fn cwd(&self) -> &str { &self.cwd }
 
     pub fn cwd_handle(&self) -> HandleID { self.place.handle }
 
     pub fn cwd_place(&self) -> Place { self.place }
 
-    pub fn change_dir(&mut self, path: PathBuf) -> Result<(), Error> {
+    pub fn change_dir(&mut self, path: &str) -> Result<(), Error> {
         let ceiling = env::root_descendant_rights();
         let read = AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST;
         let mut opened = Err(Error::access_denied("no delegable rights".into()));
         for below in [ceiling, ceiling & read, AccessRights::new()] {
-            opened = open_directory_from(&path.as_path(), env::root(), self.place.handle, cwd_rights(below), below)
+            opened = open_directory_from(path, env::root(), self.place.handle, cwd_rights(below), below)
                 .map(|handle| (handle, below));
             match &opened {
                 Err(error) if error.kind == ErrorKind::AccessDenied => continue,
@@ -47,14 +52,11 @@ impl ShellContext {
             }
         }
         let (handle, below) = opened?;
-        let new_display_path = self.cwd.join(&path.as_path());
+        let dir = Handle::from_id(handle);
 
-        if self.place.handle != env::cwd() {
-            let _ = sys_close(self.place.handle);
-        }
-
+        self.cwd = view_path(handle)?;
         self.place = Place { handle, rights: cwd_rights(below), below };
-        self.cwd = new_display_path;
+        self.dir = Some(dir);
         Ok(())
     }
 

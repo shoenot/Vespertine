@@ -1,10 +1,5 @@
 mod builder;
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::mem::ManuallyDrop;
-
 pub use builder::{
     AsHandle,
     Exec,
@@ -22,10 +17,9 @@ pub use vpacket::launcher::*;
 use vsys::sys_close;
 
 use crate::fs::{
-    Dir,
-    Path,
     open_directory_from,
     resolve_from,
+    view_path,
 };
 use crate::packet::{
     CallError,
@@ -158,15 +152,13 @@ impl Access {
 /// hand `path` to the next launch with exactly `access`, for the shell's `run`.
 /// unlike designate this fails loudly because the user asked for these rights by name
 pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> Result<Designated, Error> {
-    let path = Path::new(candidate);
-    path.validate().map_err(Error::from)?;
     let explicit = |path, place, creatable| Designated { path, place, creatable, explicit: true };
 
     let below = access.below();
-    let as_dir = open_directory_from(&path, root, cwd, cwd_rights(below), below);
+    let as_dir = open_directory_from(candidate, root, cwd, cwd_rights(below), below);
     match as_dir {
         Ok(handle) => {
-            let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
+            let view = view_path(handle);
             let view = view.inspect_err(|_| {
                 let _ = sys_close(handle);
             })?;
@@ -186,13 +178,13 @@ pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> 
     }
 
     let (parent, name) = split_name(candidate).ok_or_else(|| Error::invalid_argument(format!("cannot grant '{candidate}'")))?;
-    let parent = open_directory_from(&Path::new(parent), root, cwd, AccessRights::TRAVERSE, AccessRights::new())?;
-    let parent_path = ManuallyDrop::new(Dir::from_handle(parent)).view_path();
+    let parent = open_directory_from(parent, root, cwd, AccessRights::TRAVERSE, AccessRights::new())?;
+    let parent_path = view_path(parent);
     let _ = sys_close(parent);
     let view = join(&parent_path?, name);
 
     let rights = access.file();
-    match resolve_from(&path, root, cwd, rights) {
+    match resolve_from(candidate, root, cwd, rights) {
         Ok(handle) => Ok(explicit(view, Place { handle, rights, below: AccessRights::new() }, false)),
         // a directory we lack the rights for says more than the file attempt does
         Err(error) => Err(match as_dir {
@@ -203,16 +195,13 @@ pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> 
 }
 
 fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Designated> {
-    let path = Path::new(candidate);
-    path.validate().ok()?;
-
     // directories: the strongest delegable rights the view allows, then read-only, then none
     let ceiling = env::root_descendant_rights();
     let read = AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST;
     for below in [ceiling, ceiling & read, AccessRights::new()] {
-        match open_directory_from(&path, root, cwd, cwd_rights(below), below) {
+        match open_directory_from(candidate, root, cwd, cwd_rights(below), below) {
             Ok(handle) => {
-                let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
+                let view = view_path(handle);
                 return match view {
                     Ok(path) => Some(Designated {
                         path,
@@ -235,13 +224,13 @@ fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Desig
 
     // files and other objects: the view path is the parent's plus the name
     let (parent, name) = split_name(candidate)?;
-    let parent = open_directory_from(&Path::new(parent), root, cwd, AccessRights::TRAVERSE, AccessRights::new()).ok()?;
-    let parent_path = ManuallyDrop::new(Dir::from_handle(parent)).view_path();
+    let parent = open_directory_from(parent, root, cwd, AccessRights::TRAVERSE, AccessRights::new()).ok()?;
+    let parent_path = view_path(parent);
     let _ = sys_close(parent);
     let view = join(&parent_path.ok()?, name);
 
     for rights in [AccessRights::READ | AccessRights::WRITE, AccessRights::READ, AccessRights::WRITE] {
-        match resolve_from(&path, root, cwd, rights) {
+        match resolve_from(candidate, root, cwd, rights) {
             Ok(handle) => {
                 return Some(Designated {
                     path: view,
@@ -274,8 +263,8 @@ fn join(parent: &str, name: &str) -> String { if parent == "/" { format!("/{name
 fn designate_creatable(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Designated> {
     let (parent, name) = split_name(candidate)?;
     let (rights, below) = (AccessRights::TRAVERSE | AccessRights::CREATE, AccessRights::READ | AccessRights::WRITE);
-    let handle = open_directory_from(&Path::new(parent), root, cwd, rights, below).ok()?;
-    let Ok(parent_path) = ManuallyDrop::new(Dir::from_handle(handle)).view_path() else {
+    let handle = open_directory_from(parent, root, cwd, rights, below).ok()?;
+    let Ok(parent_path) = view_path(handle) else {
         let _ = sys_close(handle);
         return None;
     };

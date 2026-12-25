@@ -1,14 +1,14 @@
-use alloc::collections::VecDeque;
-use alloc::rc::Rc;
-use core::cell::RefCell;
-use core::ffi::c_void;
-use core::future::poll_fn;
-use core::net::Ipv4Addr;
-use core::ptr::{
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::future::poll_fn;
+use std::net::Ipv4Addr;
+use std::ptr::{
     self,
     NonNull,
 };
-use core::task::{
+use std::task::{
     Context,
     Poll,
     Waker,

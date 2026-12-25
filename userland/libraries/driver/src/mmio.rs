@@ -1,12 +1,11 @@
-use alloc::format;
-use core::marker::PhantomData;
-use core::ops::{
+use std::marker::PhantomData;
+use std::ops::{
     BitAnd,
     BitOr,
     BitXor,
     Not,
 };
-use core::sync::atomic::{
+use std::sync::atomic::{
     Ordering,
     compiler_fence,
 };

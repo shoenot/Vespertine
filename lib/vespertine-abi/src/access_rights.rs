@@ -14,6 +14,8 @@ bitflags! {
     }
 }
 
+pub const DUPLICATE_SAME: usize = usize::MAX;
+
 impl core::fmt::Display for AccessRights {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let flags = [

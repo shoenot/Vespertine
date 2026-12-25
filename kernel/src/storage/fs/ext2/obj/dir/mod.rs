@@ -173,7 +173,7 @@ impl Ext2Directory {
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
         if self.fs.lookup_in_dir(&parent, name).await?.is_some() {
-            return Err(InvocationError::InvalidArgument);
+            return Err(InvocationError::AlreadyExists);
         }
 
         let new_inode_num = self.fs.allocate_inode(false).await?;
@@ -222,7 +222,7 @@ impl Ext2Directory {
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
         if self.fs.lookup_in_dir(&parent, name).await?.is_some() {
-            return Err(InvocationError::InvalidArgument);
+            return Err(InvocationError::AlreadyExists);
         }
 
         parent.links_count = parent.links_count.checked_add(1).ok_or(Ext2Error::InvalidMetadata)?;

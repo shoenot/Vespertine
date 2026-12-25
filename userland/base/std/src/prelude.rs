@@ -1,13 +1,11 @@
-pub extern crate alloc;
-
-pub use alloc::boxed::Box;
-pub use alloc::string::{
+pub use std::boxed::Box;
+pub use std::string::{
     String,
     ToString,
 };
-pub use alloc::sync::Arc;
-pub use alloc::vec::Vec;
-pub use alloc::{
+pub use std::sync::Arc;
+pub use std::vec::Vec;
+pub use std::{
     format,
     vec,
 };
@@ -22,12 +20,6 @@ pub use std::{
     println,
 };
 
-pub use crate::fs::{
-    Dir,
-    File,
-    Path,
-    PathBuf,
-};
 pub use crate::socket::Socket;
 pub use crate::{
     Error,

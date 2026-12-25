@@ -1,8 +1,7 @@
-use alloc::collections::btree_map::{
+use std::collections::btree_map::{
     BTreeMap,
     Entry,
 };
-use alloc::format;
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vstd::auth::AuthClient;

@@ -1,3 +1,5 @@
+use std::os::vespertine::io::AsRawHandle;
+
 use vespertine_abi::{
     CapabilityID,
     ProcInfo,
@@ -5,7 +7,7 @@ use vespertine_abi::{
 };
 
 use super::*;
-use crate::fs::File;
+use crate::Handle;
 use crate::vreg::LaunchTarget;
 
 pub trait AsHandle {
@@ -24,11 +26,23 @@ macro_rules! impl_as_handle {
     };
 }
 
-impl_as_handle!(File, Dir, Socket, Process, TaskGroup,);
+impl_as_handle!(Socket, Process, TaskGroup,);
+
+impl AsHandle for Handle {
+    fn as_handle(&self) -> HandleID { self.id() }
+}
+
+impl AsHandle for std::fs::File {
+    fn as_handle(&self) -> HandleID { HandleID(self.as_raw_handle()) }
+}
+
+impl AsHandle for std::fs::Dir {
+    fn as_handle(&self) -> HandleID { HandleID(self.as_raw_handle()) }
+}
 
 pub enum Program<'a> {
     Application(LaunchTarget),
-    File { name: &'a str, file: &'a File },
+    File { name: &'a str, file: &'a dyn AsHandle },
 }
 
 impl<'a> From<LaunchTarget> for Program<'a> {
@@ -91,7 +105,7 @@ impl<'a> Exec<'a> {
         }
     }
 
-    pub fn file(file: &'a File, name: &'a str) -> Self { Self::new(Program::File { name, file }) }
+    pub fn file(file: &'a dyn AsHandle, name: &'a str) -> Self { Self::new(Program::File { name, file }) }
 
     pub fn arg(mut self, argument: impl Into<String>) -> Self {
         self.arguments.push(argument.into());
@@ -240,7 +254,7 @@ impl Program<'_> {
                 Ok(ProgramOffer { name, entrypoint: Some(entrypoint), executable: None })
             },
             Self::File { name, file } => {
-                let executable = offers.offer(file.handle(), AccessRights::READ | AccessRights::EXECUTE)?;
+                let executable = offers.offer(file.as_handle(), AccessRights::READ | AccessRights::EXECUTE)?;
                 Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: Some(executable) })
             },
         }

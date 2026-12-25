@@ -1,44 +1,43 @@
-extern crate alloc;
-use vstd::HandleReader;
-use vstd::packet::{
-    PacketByteReader,
-    PacketOutput,
+use std::fs::File;
+use std::io::{
+    self,
+    BufRead,
+    BufReader,
 };
+
+use vstd::packet::PacketOutput;
 use vstd::prelude::*;
 mod echo;
 mod read;
 mod write;
 
-pub enum Input<'a> {
-    File { file: File, path: &'a str },
-    Source(PacketByteReader<HandleReader>),
+pub struct Input<'a> {
+    name: &'a str,
+    reader: Box<dyn BufRead>,
 }
 
-impl Input<'_> {
-    fn name(&self) -> &str {
-        match self {
-            Self::File { path, .. } => path,
-            Self::Source(_) => "standard input",
-        }
-    }
-}
-
-impl Read for Input<'_> {
-    type Error = Error;
-
-    fn read(&self, buf: &mut [u8]) -> Result<usize, Error> {
-        let result = match self {
-            Self::File { file, .. } => file.read(buf),
-            Self::Source(source) => source.read(buf),
+impl<'a> Input<'a> {
+    pub fn open(path: Option<&'a str>) -> Result<Self, Error> {
+        let Some(path) = path.filter(|path| *path != "-") else {
+            return Ok(Self { name: "standard input", reader: Box::new(io::stdin().lock()) });
         };
-        result.map_err(|error| error.context(format_args!("cannot read '{}'", self.name())))
+        let file = File::open(path).map_err(|error| Error::from(error).context(format_args!("cannot open '{path}'")))?;
+        Ok(Self { name: path, reader: Box::new(BufReader::new(file)) })
     }
-}
 
-pub fn input_from_path(path: Option<&str>) -> Result<Input<'_>, Error> {
-    match path {
-        None | Some("-") => Ok(Input::Source(PacketByteReader::stdin())),
-        Some(path) => File::open(&Path::new(path)).map(|file| Input::File { file, path }),
+    pub fn next_line(&mut self, line: &mut Vec<u8>) -> Result<bool, Error> {
+        line.clear();
+        let read = self.reader.read_until(b'\n', line);
+        if read.map_err(|error| Error::from(error).context(format_args!("cannot read '{}'", self.name)))? == 0 {
+            return Ok(false);
+        }
+        if line.ends_with(b"\n") {
+            line.pop();
+        }
+        if line.ends_with(b"\r") {
+            line.pop();
+        }
+        Ok(true)
     }
 }
 
