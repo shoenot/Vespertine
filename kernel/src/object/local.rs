@@ -1,11 +1,10 @@
 use alloc::sync::Arc;
 
 use vespertine_abi::{
-    AccessRights as R,
-    HandleID,
-    LocalOp,
+    AccessRights as R, HandleID, LocalOp, THREAD_NAME_LEN_MAX,
 };
 
+use crate::cpu::NUM_CORES;
 use crate::executor::async_sleep::{
     sleep_async_ns,
     sleep_until_ticks,
@@ -19,9 +18,10 @@ use crate::object::invoke::{
 use crate::object::ipc::pipeline::PacketPipeEnd;
 use crate::object::ipc::portal::Portal;
 use crate::object::ipc::socket::SocketEndpoint;
-use crate::process::current_process;
+use crate::process::{current_process, current_thread};
 use crate::process::task_group::TaskGroup;
 use crate::random;
+use crate::sched::ThreadName;
 use crate::time::{
     get_realtime,
     get_uptime_ns,
@@ -88,6 +88,16 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
                 deadline => Some(sleep_until_ticks(uptime_deadline_ticks(usize::try_from(deadline).unwrap_or(usize::MAX)))),
             };
             process.wait_many(ctx, items_ptr, count, timeout).await
+        },
+        LocalOp::GetCpuCount => Ok(*NUM_CORES),
+        LocalOp::GetThreadID => Ok(unsafe { (*current_thread()).thread_id }),
+        LocalOp::SetThreadName { name_ptr, name_len } => {
+            let mut bytes = [0u8; THREAD_NAME_LEN_MAX];
+            let name = bytes.get_mut(..name_len).ok_or(InvocationError::InvalidArgument)?;
+            unsafe { ctx.read_buffer(name_ptr, name)? };
+            let name = ThreadName::new(name).ok_or(InvocationError::InvalidArgument)?;
+            unsafe { (*current_thread()).name = name };
+            Ok(0)
         },
     }
 }

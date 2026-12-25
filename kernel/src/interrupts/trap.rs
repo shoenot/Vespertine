@@ -13,6 +13,7 @@ use hal::usercopy::fixup_nofault_user_access;
 use vespertine_abi::{
     PROC_FAULT_GENERAL_PROTECTION,
     PROC_FAULT_INVALID_OPCODE,
+    PROC_FAULT_GUARD_PAGE,
     PROC_FAULT_PAGE,
 };
 
@@ -25,11 +26,10 @@ use crate::interrupts::extable::{
     fixup_exception,
     is_usercopy_fault,
 };
-use crate::memory::handle_page_fault;
+use crate::memory::{FaultError, handle_page_fault};
 use crate::memory::shootdown::service_pending_shootdown;
 use crate::process::{
-    ProcTermination,
-    current_process,
+    ProcTermination, current_process, current_thread,
 };
 use crate::sched::dispatch::{
     run_user_kernel_entry,
@@ -96,6 +96,8 @@ fn dispatch_dynamic_irq(frame: &mut TrapFrame) {
 
 fn terminate_user_fault(frame: &TrapFrame, code: u32, detail: usize) -> ! {
     if let Some(proc) = current_process() {
+        let thread = unsafe { &*current_thread() };
+        klogln!("faulted: {} (pid {}), thread '{}' (tid {})", *proc.proc_name.lock(), proc.proc_id, thread.name.as_str(), thread.thread_id);
         proc.request_terminate(ProcTermination::faulted(code, detail));
     } else {
         panic!("user fault without current process: {:#?}", frame);
@@ -153,7 +155,8 @@ fn resolve_page_fault(frame: &mut TrapFrame) {
                     frame.rbp,
                     frame.rax
                 );
-                terminate_user_fault(frame, PROC_FAULT_PAGE, cr2 as usize);
+                let code = if e == FaultError::GuardPage { PROC_FAULT_GUARD_PAGE } else { PROC_FAULT_PAGE };
+                terminate_user_fault(frame, code, cr2 as usize);
             }
 
             klogln!("");

@@ -10,6 +10,7 @@ use crate::{
 };
 
 pub const PROC_NAME_LEN_MAX: usize = 128;
+pub const THREAD_NAME_LEN_MAX: usize = 128;
 pub const SPAWN_ARGS_MAX: usize = 2 * 1024 * 1024;
 pub const SPAWN_GRANTS_MAX: usize = 1024;
 pub const EXEC_PATH_MAX: usize = 4096;

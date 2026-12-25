@@ -87,7 +87,7 @@ async fn test_native_vmo_rights() {
         let slot = proc.vmm.read();
         slot.as_ref().expect("test process has no address space").handle_page_fault(addr, USER)
     };
-    assert_eq!(fault(), Err(FaultError::AccessDenied));
+    assert_eq!(fault(), Err(FaultError::GuardPage));
 
     kernel_invoke(SELF, protect(addr, RW), InvokeContext::kernel()).await.unwrap();
     assert_eq!(fault(), Ok(()));
@@ -96,7 +96,7 @@ async fn test_native_vmo_rights() {
 
     kernel_invoke(SELF, protect(addr, NONE), InvokeContext::kernel()).await.unwrap();
     assert_eq!(Arc::strong_count(&frame), 2);
-    assert_eq!(fault(), Err(FaultError::AccessDenied));
+    assert_eq!(fault(), Err(FaultError::GuardPage));
 
     kernel_invoke(SELF, protect(addr, RW), InvokeContext::kernel()).await.unwrap();
     assert_eq!(fault(), Ok(()));

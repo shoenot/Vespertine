@@ -523,6 +523,9 @@ impl VirtMemManager {
         let vma_entry = self.find_vma(addr).map_err(|_| FaultError::InvalidAddress)?;
         let vma = &vma_entry.value;
 
+        if vma.permissions.contains(VmPermissions::GUARD) {
+            return Err(FaultError::GuardPage);
+        }
         if write && !vma.permissions.contains(VmPermissions::WRITE) {
             return Err(FaultError::AccessDenied);
         }
@@ -530,9 +533,6 @@ impl VirtMemManager {
             return Err(FaultError::AccessDenied);
         }
         if user && !vma.permissions.contains(VmPermissions::USER) {
-            return Err(FaultError::AccessDenied);
-        }
-        if vma.permissions.contains(VmPermissions::GUARD) {
             return Err(FaultError::AccessDenied);
         }
 

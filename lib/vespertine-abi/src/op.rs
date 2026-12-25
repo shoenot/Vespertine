@@ -25,6 +25,12 @@ pub enum LocalOp {
     CreateTaskGroup,
     #[rights()]
     WaitMany { items_ptr: usize, count: usize, deadline_ns: u64 },
+    #[rights()]
+    GetCpuCount,
+    #[rights()]
+    GetThreadID,
+    #[rights()]
+    SetThreadName { name_ptr: usize, name_len: usize },
 }
 
 #[repr(C)]

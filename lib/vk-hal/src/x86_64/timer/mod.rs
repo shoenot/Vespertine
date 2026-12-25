@@ -193,7 +193,7 @@ pub fn arm_relative_ticks(ticks: usize) {
 
     let lapic_fq = *LAPIC_FQ;
     let global_fq = counter_frequency();
-    let lapic_ticks = ((ticks as u128 * lapic_fq as u128) / global_fq as u128).max(1);
+    let lapic_ticks = ((ticks as u128 * lapic_fq as u128) / global_fq as u128).clamp(1, u32::MAX as u128);
 
     arm_local_timer_oneshot(lapic_ticks as u32);
 }

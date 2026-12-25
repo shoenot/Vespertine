@@ -1,4 +1,5 @@
 use alloc::sync::Arc;
+use vespertine_abi::THREAD_NAME_LEN_MAX;
 use core::ptr;
 use core::sync::atomic::{
     AtomicBool,
@@ -55,6 +56,26 @@ pub struct UserEntry {
     pub arg: usize,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct ThreadName {
+    bytes: [u8; THREAD_NAME_LEN_MAX],
+    len: usize,
+}
+
+impl ThreadName {
+    pub const EMPTY: Self = Self { bytes: [0; THREAD_NAME_LEN_MAX], len: 0 };
+
+    pub fn new(name: &[u8]) -> Option<Self> {
+        core::str::from_utf8(name).ok()?;
+        let mut this = Self::EMPTY;
+        this.bytes.get_mut(..name.len())?.copy_from_slice(name);
+        this.len = name.len();
+        Some(this)
+    }
+
+    pub fn as_str(&self) -> &str { core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("") }
+}
+
 #[repr(C)]
 #[derive(Debug)]
 pub struct Thread {
@@ -92,6 +113,7 @@ pub struct Thread {
     pub process: Arc<ProcessControlBlock>,
     pub next: *mut Thread,
     pub fault_nosleep: AtomicUsize,
+    pub name: ThreadName,
 }
 
 impl PartialEq for Thread {
@@ -140,6 +162,7 @@ impl Thread {
             ptr::write(&mut self.process, proc);
             ptr::write(&mut self.next, ptr::null_mut());
             ptr::write(&mut self.fault_nosleep, AtomicUsize::new(0));
+            ptr::write(&mut self.name, ThreadName::EMPTY);
         }
     }
 

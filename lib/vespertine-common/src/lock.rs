@@ -15,6 +15,7 @@ use core::sync::atomic::{
 };
 
 pub trait RawLock {
+    const INIT: Self;
     fn lock(&self);
     fn unlock(&self);
     unsafe fn force_unlock(&self);
@@ -32,6 +33,7 @@ impl RawSpinLock {
 }
 
 impl RawLock for RawSpinLock {
+    const INIT: Self = Self::new();
     fn lock(&self) {
         loop {
             if !self.locked.swap(true, Acquire) {
@@ -62,6 +64,7 @@ impl RawTicketLock {
 }
 
 impl RawLock for RawTicketLock {
+    const INIT: Self = Self::new();
     fn lock(&self) {
         let ticket = self.ticket.fetch_add(1, Relaxed);
 
@@ -90,6 +93,10 @@ pub struct Lock<R: RawLock, T> {
 }
 
 impl<R: RawLock, T> Lock<R, T> {
+    pub const fn new(val: T) -> Self { 
+        Self { raw: R::INIT, data: UnsafeCell::new(val) } 
+    }
+
     pub fn lock(&self) -> LockGuard<'_, R, T> {
         self.raw.lock();
         LockGuard { lock: self }
@@ -133,11 +140,3 @@ impl<'a, R: RawLock, T> Drop for LockGuard<'_, R, T> {
 
 pub type SpinLock<T> = Lock<RawSpinLock, T>;
 pub type TicketLock<T> = Lock<RawTicketLock, T>;
-
-impl<T> SpinLock<T> {
-    pub const fn new(val: T) -> Self { Self { raw: RawSpinLock::new(), data: UnsafeCell::new(val) } }
-}
-
-impl<T> TicketLock<T> {
-    pub const fn new(val: T) -> Self { Self { raw: RawTicketLock::new(), data: UnsafeCell::new(val) } }
-}

@@ -98,9 +98,7 @@ use crate::sched::dispatch::{
     request_thread_termination,
 };
 use crate::sched::{
-    Thread,
-    ThreadPin,
-    UserEntry,
+    Thread, ThreadName, ThreadPin, UserEntry,
 };
 use crate::security::credentials::Credentials;
 use crate::sync::{
@@ -803,6 +801,7 @@ impl ProcessControlBlock {
             // a SpawnThread thread's stack belonged to the old image
             (*thread).managed_user_stack = None;
             (*thread).exec_entry = Some(entry);
+            (*thread).name = ThreadName::EMPTY;
         }
 
         Ok(0) // dispatch_syscall sees exec_entry and never delivers this

@@ -16,7 +16,8 @@ use vespertine_abi::{
 };
 use vespertine_common::once::KernelOnceCell;
 
-use crate::object::handle::HandleTable;
+use crate::sched::Thread;
+use crate::{interrupts::IrqGuard, object::handle::HandleTable};
 use crate::object::namespace::resolver::adapter::ProcessNamespace;
 pub use crate::process::pcb::{
     Process,
@@ -27,9 +28,13 @@ use crate::security::credentials::Credentials;
 pub static KERNEL_PROCESS: KernelOnceCell<Process> = KernelOnceCell::new();
 pub static INIT_PID: KernelOnceCell<usize> = KernelOnceCell::new();
 
-pub fn current_process<'a>() -> Option<&'a Process> {
-    let thread = crate::cpu::current_core_mut().scheduler.get_current_thread();
+pub fn current_thread() -> *mut Thread {
+    let _irq = IrqGuard::new();
+    crate::cpu::current_core_mut().scheduler.get_current_thread()
+}
 
+pub fn current_process<'a>() -> Option<&'a Process> {
+    let thread = current_thread();
     if thread.is_null() { KERNEL_PROCESS.get() } else { unsafe { Some(&(*thread).process) } }
 }
 

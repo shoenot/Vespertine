@@ -77,6 +77,7 @@ pub enum ProcTermReason {
 pub const PROC_FAULT_PAGE: u32 = 1;
 pub const PROC_FAULT_GENERAL_PROTECTION: u32 = 2;
 pub const PROC_FAULT_INVALID_OPCODE: u32 = 3;
+pub const PROC_FAULT_GUARD_PAGE: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Debug)]
@@ -134,6 +135,7 @@ impl ProcInfo {
             PROC_FAULT_PAGE => "page fault",
             PROC_FAULT_GENERAL_PROTECTION => "general protection fault",
             PROC_FAULT_INVALID_OPCODE => "invalid_opcode",
+            PROC_FAULT_GUARD_PAGE => "guard page hit, likely stack overflow",
             _ => "unknown fault",
         }
     }

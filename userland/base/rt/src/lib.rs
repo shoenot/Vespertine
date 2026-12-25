@@ -36,12 +36,13 @@ use vsys::{
 };
 
 use crate::memory::UserPageProvider;
+use crate::mutex::RawMutex;
 use crate::once::OnceCell;
 
 pub const ARENA_SIZE: usize = 1024 * 64; // pre allocate 64kb per init heap
 
 pub struct GlobalUserAlloc {
-    inner: OnceCell<SlabAllocator<UserPageProvider>>,
+    inner: OnceCell<SlabAllocator<UserPageProvider, RawMutex>>,
 }
 
 unsafe impl GlobalAlloc for GlobalUserAlloc {
@@ -61,28 +62,8 @@ unsafe impl GlobalAlloc for GlobalUserAlloc {
 pub static ALLOCATOR: GlobalUserAlloc = GlobalUserAlloc { inner: OnceCell::new() };
 
 fn init_heap() {
-    let pkg = get_init_pkg();
-    if pkg.is_null() {
-        panic!("Missing process init package")
-    };
-    let pool = unsafe { (*pkg).memory_pool_handle };
-
-    let op = MemPoolOp::AllocateVmo { size: ARENA_SIZE };
-    let vmo_id = sys_invoke(pool, &Invocation::MemPool(op)).expect("Failed to allocate initial heap VMO");
-
-    let op = VmoOp::MapIntoProc { vaddr: 0, len: ARENA_SIZE, vm_flags: VmFlags::WRITE };
-    let mapped_addr = sys_invoke(HandleID(vmo_id), &Invocation::Vmo(op)).expect("Failed to map initial heap VMO");
-
-    let _ = sys_close(HandleID(vmo_id));
-
-    let provider = UserPageProvider {
-        self_handle: unsafe { (*pkg).self_handle },
-        mem_pool_handle: pool,
-        arena_start: mapped_addr,
-        arena_offset: AtomicUsize::new(0),
-        arena_size: ARENA_SIZE,
-    };
-    ALLOCATOR.inner.get_or_init(|| SlabAllocator::new(provider));
+    let Some(pkg) = (unsafe { get_init_pkg().as_ref() }) else { panic!("Missing process init package") };
+    ALLOCATOR.inner.get_or_init(|| SlabAllocator::new(UserPageProvider::new(pkg.self_handle, pkg.memory_pool_handle)));
 }
 
 static mut INITIAL_PACKAGE: *const ProcessInitPackage = null();

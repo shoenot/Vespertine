@@ -165,6 +165,7 @@ pub enum FaultError {
     OutOfMemory,
     WouldBlock,
     Io,
+    GuardPage,
 }
 
 #[derive(Debug)]

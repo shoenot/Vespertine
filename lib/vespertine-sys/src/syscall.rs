@@ -175,6 +175,15 @@ pub fn sys_get_random(buf: &mut [u8]) -> SyscallResult<usize> {
     sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetRandom { buffer_ptr: buf.as_mut_ptr() as usize, len: buf.len() }))
 }
 
+pub fn sys_get_cpu_count() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetCpuCount)) }
+
+pub fn sys_get_thread_id() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetThreadID)) }
+
+pub fn sys_set_thread_name(name: &str) -> SyscallResult<()> {
+    let op = LocalOp::SetThreadName { name_ptr: name.as_ptr() as usize, name_len: name.len() };
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(op)).map(|_| ())
+}
+
 //----------------------------------------------------------//
 //--------------------- SOCKET HELPERS ---------------------//
 //----------------------------------------------------------//
