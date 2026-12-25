@@ -15,8 +15,6 @@ vespertine-common = { workspace = true }
 vsys = { workspace = true }
 
 [features]
-standalone = []
-
 rustc-dep-of-std = [
     "dep:core",
     "dep:alloc",

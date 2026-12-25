@@ -1,5 +1,3 @@
-#![no_std]
-#![no_main]
 mod chown;
 mod common;
 mod create;
@@ -10,6 +8,7 @@ mod perm;
 mod transfer;
 
 extern crate alloc;
+use std::process::ExitCode;
 use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
@@ -22,22 +21,19 @@ const HELP: &str = "\
 usage: ns <command> [args...]
 commands: list, stat, mkdir, touch, delete";
 
-#[vapp::main]
-fn main() {
+fn main() -> ExitCode {
     let sink = Socket::borrow_handle(env::sink());
     let mut out = PacketOutput::new(sink, Presentation::Preserve);
 
     match run(&mut out) {
-        Ok(true) => return,
-        Ok(false) => {},
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(error) => {
             let message = error.to_string();
             let _ = out.send(PacketRef::new(KIND_ERROR, message.as_bytes()));
+            ExitCode::FAILURE
         },
     }
-
-    let _ = vsys::sys_close(env::sink());
-    vsys::sys_terminate(1);
 }
 
 fn run(out: &mut PacketOutput<Socket>) -> Result<bool, Error> {

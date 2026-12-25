@@ -81,8 +81,8 @@ pub fn sys_terminate(exit_code: u32) -> ! {
 pub fn sys_yield() {
     unsafe {
         asm!(
-            "mov rax, 3",
             "syscall",
+            inlateout("rax") 3usize => _,
             out("rdx") _,   // clobbered
             out("rcx") _,   // clobbered
             out("r11") _,   // clobbered

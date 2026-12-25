@@ -1,5 +1,6 @@
 use alloc::format;
 use alloc::string::String;
+use alloc::string::ToString;
 use core::fmt::Display;
 
 use vpacket::io::IoError;
@@ -87,6 +88,15 @@ impl From<PathError> for Error {
             PathError::NameTooLong => ErrorKind::NameTooLong,
         };
         Error { kind, message: "".into() }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        match error.raw_os_error().and_then(|code| usize::try_from(code).ok()) {
+            Some(code) => SysError::from_raw(code).into(),
+            None => Self::unknown(error.to_string()),
+        }
     }
 }
 

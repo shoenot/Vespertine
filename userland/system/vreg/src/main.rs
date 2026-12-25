@@ -1,6 +1,4 @@
-#![no_std]
-#![no_main]
-
+#![feature(nonpoison_rwlock)]
 extern crate alloc;
 
 mod registry;
@@ -18,7 +16,6 @@ use vespertine_abi::tag::{
     CAP_SERVICE_PUBLISH,
     CAP_VREG_CONNECT,
 };
-use vrt::thread as rt_thread;
 use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
@@ -39,8 +36,11 @@ use vstd::vreg::{
     decode_app_query,
     status_from_error,
 };
-
 use crate::registry::AppRegistry;
+
+use std::thread;
+
+const SESSION_STACK: usize = 64 * 1024;
 
 type SharedRegistry = Arc<RwLock<AppRegistry>>;
 
@@ -106,7 +106,7 @@ fn handle_request(
         VREG_RELOAD_REQUEST => match AppRegistry::load() {
             Ok(loaded) => {
                 report_skipped(&loaded, log);
-                registry.replace(loaded);
+                *registry.write() = loaded;
                 let _ = log.write_string("vreg registry reloaded".into());
                 replies.success(id, &[])
             },
@@ -128,7 +128,7 @@ fn serve(socket: &Socket, registry: &SharedRegistry, log: &SystemLog) -> Result<
 }
 
 fn spawn_vreg_session(handle: HandleID, registry: SharedRegistry) -> Result<(), Error> {
-    rt_thread::spawn(move || {
+    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
         let log = SystemLog::connect();
         let socket = Socket::from_handle(handle);
 
@@ -155,8 +155,9 @@ fn report_skipped(registry: &AppRegistry, log: &SystemLog) {
     }
 }
 
-#[vapp::main]
-fn main() -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let log = SystemLog::connect();
 
     println!("[INFO] vreg starting");

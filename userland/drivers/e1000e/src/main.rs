@@ -1,5 +1,3 @@
-#![no_std]
-#![no_main]
 extern crate alloc;
 
 use alloc::rc::Rc;
@@ -35,12 +33,11 @@ pub mod tx;
 
 const PENDING_WAITS: usize = 16;
 
-#[vapp::main]
 fn main() {
     let log = Rc::new(SystemLog::connect());
     if let Err(error) = run(&log) {
         let _ = log.error(&error.to_string());
-        vsys::sys_terminate(1);
+        std::process::exit(1);
     }
 }
 

@@ -17,7 +17,6 @@ members = [
     "userland/base/rt", 
     "userland/base/std", 
 
-	"userland/libraries/app",
     "userland/libraries/async",
     "userland/libraries/cli",
 	"userland/libraries/config",
@@ -64,11 +63,9 @@ vrand    = { package = "vespertine-rand", path = "lib/vespertine-rand" }
 libvespertine  = { package = "libvespertine", path = "lib/libvespertine" }
 
 # userland base
-vrt     = { package = "vespertine-rt", path = "userland/base/rt", features = ["standalone"] }
 vstd    = { package = "vespertine-std", path = "userland/base/std" }
 
 # userland libs
-vapp    = { package = "vespertine-app", path = "userland/libraries/app" }
 vasync    = { package = "vespertine-async", path = "userland/libraries/async" }
 vcli    = { package = "vespertine-cli", path = "userland/libraries/cli" }
 vconfig = { package = "vespertine-config", path = "userland/libraries/config" }

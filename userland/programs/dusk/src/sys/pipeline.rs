@@ -9,10 +9,7 @@ use vespertine_abi::tag::{
     CAP_TERM_CONNECT,
     is_attachment,
 };
-use vrt::thread::{
-    self,
-    JoinHandle,
-};
+use std::thread::{self, JoinHandle};
 use vstd::fs::{
     File,
     Path,
@@ -150,7 +147,7 @@ fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket, gro
     result
 }
 
-fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle>) -> ShellResult {
+fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle<()>>) -> ShellResult {
     let (pending, final_input) = match spawn_stages(stages, context, input, group, reports) {
         Ok(pair) => pair,
         Err(result) => return result,
@@ -172,7 +169,7 @@ fn spawn_stages(
     context: &ShellContext,
     mut input: Socket,
     group: &TaskGroup,
-    reports: &mut Vec<JoinHandle>,
+    reports: &mut Vec<JoinHandle<()>>,
 ) -> Result<(Vec<Pending>, Socket), ShellResult> {
     let mut launcher = Launcher::connect().map_err(pipeline_launch_error)?;
     let mut registry = VRegistryClient::connect().map_err(pipeline_launch_error)?;
@@ -232,8 +229,8 @@ fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResu
 
 fn file_name(path: &str) -> &str { path.rsplit('/').next().unwrap_or(path) }
 
-fn watch_reports(name: String, source: Socket) -> Result<JoinHandle, Error> {
-    thread::spawn(move || {
+fn watch_reports(name: String, source: Socket) -> Result<JoinHandle<()>, Error> {
+    thread::Builder::new().spawn(move || {
         if let Err(e) = render_report(&name, source, &TerminalWriter) {
             terminal_println!("dusk: cannot show messages from {name}: {e}");
         }

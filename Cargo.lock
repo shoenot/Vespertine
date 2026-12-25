@@ -33,9 +33,7 @@ name = "auth"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-config",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -163,9 +161,7 @@ dependencies = [
  "serde",
  "toml",
  "vespertine-abi",
- "vespertine-app",
  "vespertine-config",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -175,10 +171,8 @@ name = "details"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
  "vespertine-config",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -200,9 +194,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -212,9 +204,7 @@ name = "dusk"
 version = "0.1.2"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-liner",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -224,12 +214,10 @@ name = "e1000e"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-async",
  "vespertine-common",
  "vespertine-driver",
  "vespertine-link",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -255,8 +243,6 @@ name = "gloam"
 version = "0.1.2"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
  "vte",
@@ -351,11 +337,8 @@ name = "ns"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
- "vespertine-sys",
 ]
 
 [[package]]
@@ -373,10 +356,8 @@ version = "0.1.5"
 dependencies = [
  "libnyx",
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
  "vespertine-config",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -448,9 +429,7 @@ dependencies = [
  "serde",
  "toml",
  "vespertine-abi",
- "vespertine-app",
  "vespertine-common",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -525,9 +504,7 @@ name = "select"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -605,9 +582,7 @@ name = "stream"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -639,9 +614,7 @@ name = "sys"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -651,9 +624,7 @@ name = "table"
 version = "0.1.1"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-cli",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -742,20 +713,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "vespertine-app"
-version = "0.1.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "vespertine-async"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -766,7 +727,6 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -794,7 +754,6 @@ dependencies = [
  "vespertine-async",
  "vespertine-common",
  "vespertine-link",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -817,7 +776,6 @@ version = "0.1.0"
 dependencies = [
  "vespertine-abi",
  "vespertine-common",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -865,7 +823,6 @@ dependencies = [
  "vespertine-common",
  "vespertine-hw",
  "vespertine-packet",
- "vespertine-rt",
  "vespertine-sys",
 ]
 
@@ -890,9 +847,7 @@ name = "vlog"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-common",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -903,12 +858,10 @@ version = "0.1.0"
 dependencies = [
  "bindgen",
  "vespertine-abi",
- "vespertine-app",
  "vespertine-async",
  "vespertine-libc",
  "vespertine-link",
  "vespertine-rand",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -918,10 +871,8 @@ name = "vreg"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-common",
  "vespertine-config",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]
@@ -941,9 +892,7 @@ name = "vtest"
 version = "0.1.0"
 dependencies = [
  "vespertine-abi",
- "vespertine-app",
  "vespertine-async",
- "vespertine-rt",
  "vespertine-std",
  "vespertine-sys",
 ]

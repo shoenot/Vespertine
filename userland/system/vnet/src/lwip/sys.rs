@@ -5,7 +5,7 @@ use core::ffi::{
 };
 
 use vrand::Blake2s256;
-use vrt::once::OnceCell;
+use std::sync::OnceLock;
 use vstd::builtin::{
     random_bytes,
     random_u64,
@@ -17,7 +17,7 @@ use crate::lwip::{
     raw,
 };
 
-static TCP_SECRET: OnceCell<[u8; 32]> = OnceCell::new();
+static TCP_SECRET: OnceLock<[u8; 32]> = OnceLock::new();
 
 /// milliseconds since boot. lwIP's timers only compare differences, so wrapping at u32 is fine
 #[unsafe(no_mangle)]

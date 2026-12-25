@@ -17,6 +17,15 @@ use vsys::{
 use crate::Error;
 use crate::time::get_monotonic_time;
 
+use std::process::ExitCode;
+
+use vespertine_abi::packet::KIND_ERROR;
+
+use crate::packet::{
+    PacketOutput,
+    PacketRef,
+};
+
 pub fn push_handle(target: HandleID, handle: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
     push_handle_with_descendants(target, handle, rights, AccessRights::new())
 }
@@ -83,4 +92,11 @@ pub fn wait_until(handle: HandleID, signals: Signal, deadline_ns: usize) -> Resu
 pub fn wait_for(handle: HandleID, signals: Signal, duration_ns: usize) -> Result<Signal, Error> {
     let now_ns = get_monotonic_time()?;
     wait_until(handle, signals, now_ns.saturating_add(duration_ns))
+}
+
+/// turn a program's result into its exit code, sending any error to the report channel
+pub fn finish(result: Result<(), Error>) -> ExitCode {
+    let Err(error) = result else { return ExitCode::SUCCESS };
+    let _ = PacketOutput::report().send(PacketRef::new(KIND_ERROR, error.to_string().as_bytes()));
+    ExitCode::FAILURE
 }

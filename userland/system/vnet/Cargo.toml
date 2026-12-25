@@ -10,11 +10,9 @@ bench = false
 
 [dependencies]
 vespertine-abi = { workspace = true }
-vrt = { workspace = true }
 vsys = { workspace = true }
 vlibc = { workspace = true }
 vstd = { workspace = true }
-vapp = { workspace = true }
 vlink = { workspace = true }
 vasync = { workspace = true }
 vrand = { workspace = true }

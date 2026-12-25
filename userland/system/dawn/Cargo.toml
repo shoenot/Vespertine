@@ -11,11 +11,9 @@ bench = false
 [dependencies]
 serde = { version = "1.0.228", default-features = false, features = ["derive", "alloc"] }
 toml = { version = "1.1.2", default-features = false, features = ["serde", "parse"] }
-vrt     = { workspace = true }
 vespertine-abi    = { workspace = true }
 vstd    = { workspace = true }
 vsys = { workspace = true }
-vapp    = { workspace = true }
 vconfig = { workspace = true }
 
 [lints]

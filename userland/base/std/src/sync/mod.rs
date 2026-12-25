@@ -1,8 +1,6 @@
-pub use vrt::mutex::{
+pub use std::sync::nonpoison::{
     Mutex,
     MutexGuard,
-};
-pub use vrt::rwlock::{
     RwLock,
     RwLockReadGuard,
     RwLockWriteGuard,
