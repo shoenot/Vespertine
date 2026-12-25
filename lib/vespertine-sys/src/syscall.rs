@@ -91,35 +91,47 @@ pub fn sys_yield() {
     }
 }
 
-pub fn sys_futex_wait(addr: usize, expected: u32) {
+pub fn sys_futex_wait(addr: usize, expected: u32, deadline_ns: u64) -> SyscallResult<()> {
+    let status: usize;
     unsafe {
         asm!(
-            "mov rax, 4",
             "syscall",
+            inlateout("rax") 4usize => status,
             in("rdi") addr,
             in("rsi") expected,
-            out("rax") _,   // clobbered
-            out("rdx") _,   // clobbered
-            out("rcx") _,   // clobbered
-            out("r11") _,   // clobbered
-            options(nomem, nostack),
+            inlateout("rdx") deadline_ns => _,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
         );
+    }
+
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(SysError::from_raw(status))
     }
 }
 
-pub fn sys_futex_wake(addr: usize, count: usize) {
+pub fn sys_futex_wake(addr: usize, count: usize) -> SyscallResult<usize> {
+    let status: usize;
+    let selected: usize;
     unsafe {
         asm!(
-            "mov rax, 5",
             "syscall",
+            inlateout("rax") 5usize => status,
             in("rdi") addr,
             in("rsi") count,
-            out("rax") _,   // clobbered
-            out("rdx") _,   // clobbered
-            out("rcx") _,   // clobbered
-            out("r11") _,   // clobbered
-            options(nomem, nostack),
+            lateout("rdx") selected,
+            lateout("rcx") _,
+            lateout("r11") _,
+            options(nostack),
         );
+    }
+    if status == 0 {
+        Ok(selected)
+    } else {
+        Err(SysError::from_raw(status))
     }
 }
 

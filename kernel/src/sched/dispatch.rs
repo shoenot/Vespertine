@@ -71,7 +71,7 @@ pub fn spawn_kernel_thread(entry_point: usize, arg: usize, priority: ThreadPrior
 }
 
 pub fn spawn_user_thread(entry_point: usize, user_stack_top: usize, arg: usize, priority: ThreadPriority, proc: Process) -> *mut Thread {
-    let tcb_ptr = create_user_tcb(entry_point, user_stack_top, arg, priority, proc).expect("Unable to spawn user thread");
+    let tcb_ptr = create_user_tcb(entry_point, user_stack_top, arg, 0, priority, proc).expect("Unable to spawn user thread");
 
     unsafe { enqueue_new_user_thread(tcb_ptr) };
     tcb_ptr
@@ -106,7 +106,7 @@ pub unsafe fn enqueue_new_user_thread(tcb_ptr: *mut Thread) {
 pub fn create_user_thread_suspended(
     entry_point: usize, user_stack_top: usize, arg: usize, priority: ThreadPriority, proc: Process,
 ) -> *mut Thread {
-    create_user_tcb(entry_point, user_stack_top, arg, priority, proc).expect("Unable to create suspended user thread")
+    create_user_tcb(entry_point, user_stack_top, arg, 0, priority, proc).expect("Unable to create suspended user thread")
 }
 
 pub fn create_tcb(entry_point: usize, arg: usize, priority: ThreadPriority, proc: Process) -> Result<*mut Thread, ThreadError> {
@@ -139,7 +139,7 @@ pub fn create_tcb(entry_point: usize, arg: usize, priority: ThreadPriority, proc
 }
 
 pub fn create_user_tcb(
-    entry_point: usize, user_stack_top: usize, arg: usize, priority: ThreadPriority, proc: Process,
+    entry_point: usize, user_stack_top: usize, arg: usize, fs_base: usize, priority: ThreadPriority, proc: Process,
 ) -> Result<*mut Thread, ThreadError> {
     let stack_size = 4096 * 4;
     let tcb_layout = Layout::new::<Thread>();
@@ -179,6 +179,7 @@ pub fn create_user_tcb(
     // init TCB
     unsafe {
         (*tcb_ptr).init(switch_addr, stack_base, stack_size, fpu_ptr, 0, priority, proc.clone());
+        (*tcb_ptr).fs_base = fs_base;
     }
 
     proc.register_thread(tcb_ptr);

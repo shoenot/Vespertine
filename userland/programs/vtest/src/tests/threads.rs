@@ -52,7 +52,18 @@ fn detach_batch() -> Result<(), Error> {
     Ok(())
 }
 
-pub fn thread_tests() -> Result<(), Error> { run(|_| Ok(())) }
+pub fn thread_tests() -> Result<(), Error> {
+    let word = AtomicU32::new(0);
+    let addr = word.as_ptr() as usize;
+    sys_futex_wait(addr, 1, 0)?;
+
+    let deadline = vsys::sys_get_monotonic_time()? as u64 + 5_000_000;
+    assert_eq!(sys_futex_wait(addr, 0, deadline), Err(SysError::TimedOut));
+    assert!(vsys::sys_get_monotonic_time()? as u64 >= deadline);
+    assert_eq!(sys_futex_wake(addr, 1)?, 0);
+
+    run(|_| Ok(()))
+}
 
 pub fn threads_probe() -> Result<(), Error> {
     use vstd::socket::Socket;
@@ -86,14 +97,14 @@ fn run(mut checkpoint: impl FnMut(u8) -> Result<(), Error>) -> Result<(), Error>
     let hold = move || {
         touch_stack();
         while RELEASE.load(Ordering::Acquire) == 0 {
-            sys_futex_wait(release_addr, 0);
+            sys_futex_wait(release_addr, 0, vsys::NO_DEADLINE).expect("futex wait failed");
         }
     };
     let first = thread::spawn_with_stack(64 * 1024 + 1, hold)?;
     let second = thread::spawn_with_stack(512 * 1024, hold)?;
     checkpoint(b'S')?;
     RELEASE.store(1, Ordering::Release);
-    sys_futex_wake(release_addr, 2);
+    sys_futex_wake(release_addr, 2).expect("futex wake failed");
     assert_eq!(first.join()?, 0);
     assert_eq!(second.join()?, 0);
 

@@ -49,7 +49,7 @@ pub enum E_Type {
 
 // ignore big endian because why would i ever use that i'm not running this on a washing machine
 impl Elf64_Ehdr {
-    pub fn from_bytes(bytes: &[u8]) -> Result<&Self, LoaderError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoaderError> {
         if bytes.len() < size_of::<Self>() {
             return Err(LoaderError::InvalidBuffer);
         }
@@ -57,7 +57,7 @@ impl Elf64_Ehdr {
             return Err(LoaderError::InvalidMagicNumbers);
         }
 
-        unsafe { Ok(&*(bytes.as_ptr() as *const Self)) }
+        Ok(unsafe { bytes.as_ptr().cast::<Self>().read_unaligned() })
     }
 
     pub fn get_type(&self) -> Result<E_Type, LoaderError> {
@@ -130,7 +130,7 @@ pub struct ProgHeaderIter<'a> {
 }
 
 impl<'a> Iterator for ProgHeaderIter<'a> {
-    type Item = &'a Elf64_Phdr;
+    type Item = Elf64_Phdr;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.current >= self.total {
@@ -158,6 +158,7 @@ pub enum P_Type {
     PT_NOTE = 4,
     PT_SHLIB = 5,
     PT_PHDR = 6,
+    PT_TLS = 7,
     PT_LOOS = 0x6000_0000,
     PT_HIOS = 0x6FFF_FFFF,
     PT_LOPROC = 0x7000_0000,
@@ -182,10 +183,10 @@ pub struct Elf64_Phdr {
 }
 
 impl Elf64_Phdr {
-    pub fn from_bytes(bytes: &[u8]) -> Result<&Self, LoaderError> {
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, LoaderError> {
         if bytes.len() < size_of::<Self>() {
             return Err(LoaderError::InvalidBuffer);
         }
-        unsafe { Ok(&*(bytes.as_ptr() as *const Self)) }
+        Ok(unsafe { bytes.as_ptr().cast::<Self>().read_unaligned() })
     }
 }

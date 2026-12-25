@@ -49,6 +49,7 @@ impl ThreadState {
 /// where a thread resumes in user space after exec replaces its image
 #[derive(Debug, Clone, Copy)]
 pub struct UserEntry {
+    pub fs_base: usize,
     pub ip: usize,
     pub sp: usize,
     pub arg: usize,

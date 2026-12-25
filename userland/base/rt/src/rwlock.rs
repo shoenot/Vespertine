@@ -43,12 +43,12 @@ impl<T> RwLock<T> {
             let state = self.state.load(Ordering::Acquire);
 
             if state & WRITER_BIT != 0 || self.writers_waiting.load(Ordering::Acquire) != 0 {
-                sys_futex_wait(addr, state);
+                sys_futex_wait(addr, state, vsys::NO_DEADLINE).expect("futex wait failed");
                 continue;
             }
 
             if state & READER_MASK == READER_MASK {
-                sys_futex_wait(addr, state);
+                sys_futex_wait(addr, state, vsys::NO_DEADLINE).expect("futex wait failed");
                 continue;
             }
 
@@ -71,7 +71,7 @@ impl<T> RwLock<T> {
                 return RwLockWriteGuard { lock: self };
             }
 
-            sys_futex_wait(addr, state);
+            sys_futex_wait(addr, state, vsys::NO_DEADLINE).expect("futex wait failed");
         }
     }
 
@@ -82,7 +82,7 @@ impl<T> RwLock<T> {
 
     fn wake(&self, count: usize) {
         let addr = &self.state as *const AtomicU32 as usize;
-        sys_futex_wake(addr, count);
+        sys_futex_wake(addr, count).expect("futex wake failed");
     }
 }
 

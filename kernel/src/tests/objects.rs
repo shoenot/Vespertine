@@ -44,9 +44,9 @@ async fn test_native_vmo_rights() {
     use crate::process::current_process;
 
     const USER: usize = 1 << 2;
-    const RW: usize = USER | (1 << 0);
-    const RX: usize = USER | (1 << 1);
-    const NONE: usize = USER | (1 << 7);
+    const RW: VmFlags = VmFlags::WRITE;
+    const RX: VmFlags = VmFlags::EXECUTE;
+    const NONE: VmFlags = VmFlags::GUARD;
     const SELF: HandleID = HandleID(1);
 
     let map = |vm_flags| Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: PAGE, vm_flags });
@@ -69,7 +69,7 @@ async fn test_native_vmo_rights() {
     assert_eq!(kernel_invoke(child, map(RW), InvokeContext::kernel()).await, Err(AccessDenied));
     assert_eq!(kernel_invoke(child, map(RX), InvokeContext::kernel()).await, Err(AccessDenied));
 
-    let addr = kernel_invoke(child, map(USER), InvokeContext::kernel()).await.unwrap();
+    let addr = kernel_invoke(child, map(VmFlags::from(0)), InvokeContext::kernel()).await.unwrap();
     kernel_close(child).unwrap();
     assert_eq!(kernel_invoke(SELF, protect(addr, RW), InvokeContext::kernel()).await, Err(AccessDenied));
     assert_eq!(kernel_invoke(SELF, protect(addr, RX), InvokeContext::kernel()).await, Err(AccessDenied));

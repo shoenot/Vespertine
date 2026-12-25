@@ -14,5 +14,7 @@
   "plt-by-default": false,
   "relro-level": "full",
   "stack-probes": { "kind": "inline" },
-  "crt-objects-fallback": "false"
+  "crt-objects-fallback": "false",
+  "has-thread-local": true,
+  "tls-model": "local-exec"
 }

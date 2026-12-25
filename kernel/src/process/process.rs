@@ -35,10 +35,6 @@ use super::current_process;
 use crate::cpu::current_core_mut;
 use crate::executor::async_sleep::AsyncSleep;
 use crate::executor::waiter::AsyncWaiter;
-use crate::memory::vmo::{
-    AnonymousVmo,
-    PagedBackingStore,
-};
 use crate::object::invoke::output::encode_proc_info;
 use crate::object::invoke::{
     InvocationError,
@@ -61,6 +57,7 @@ use crate::process::pcb::{
 };
 use crate::process::task_group::TaskGroup;
 use crate::process::thread_object::ThreadObject;
+use crate::program::tls::PreparedStack;
 use crate::sched::Thread;
 use crate::sched::dispatch::{
     create_user_tcb,
@@ -91,6 +88,7 @@ pub struct LifecycleState {
     pub(super) initial_thread: Option<*mut Thread>,
     pub(super) notification_claim: Option<NotificationClaim>,
     pub(super) exec_in_progress: bool,
+    pub(super) tls: Option<Arc<crate::program::tls::StaticTls>>,
     pub(super) task_group: Arc<TaskGroup>,
     pub(super) exit_recipient: Weak<ProcessControlBlock>,
 }
@@ -261,25 +259,25 @@ impl KernelObject for ProcessControlBlock {
                 }
 
                 let usable = stack_size.checked_next_multiple_of(PAGE_SIZE_4K).ok_or(InvocationError::InvalidArgument)?;
-                let mapped_len = usable.checked_add(PAGE_SIZE_4K).ok_or(InvocationError::InvalidArgument)?;
 
                 let owner = self.require_self()?;
                 if entry == 0 || entry >= USER_SPACE_LIMIT {
                     return Err(InvocationError::InvalidArgument);
                 }
 
-                let backing: Arc<dyn PagedBackingStore> = AnonymousVmo::new_in_pool(mapped_len, owner.default_pool.state())?;
+                let tls = owner.lifecycle.lock().tls.clone();
+                let mut prepared = PreparedStack::new(usable, tls.as_deref(), owner.default_pool.state(), false)?;
                 let thread = {
                     let mut slot = owner.vmm.write();
                     if self.lifecycle.lock().exec_in_progress {
                         return Err(InvocationError::TextBusy);
                     }
                     let vmm = slot.as_mut().ok_or(InvocationError::InvalidHandle)?;
-                    let stack = vmm.reserve_thread_stack(usable, backing)?;
+                    let (stack, fs_base) = prepared.reserve(vmm)?;
 
-                    let stack_top = stack.base + stack.len;
+                    let stack_top = stack.base + prepared.stack_end;
                     let init_stack_pointer = user_thread_entry_stack_pointer(stack_top);
-                    match create_user_tcb(entry, init_stack_pointer, arg, ThreadPriority::from(priority), owner.clone()) {
+                    match create_user_tcb(entry, init_stack_pointer, arg, fs_base, ThreadPriority::from(priority), owner.clone()) {
                         Ok(thread) => {
                             unsafe { (*thread).managed_user_stack = Some(stack) };
                             thread

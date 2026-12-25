@@ -1,5 +1,5 @@
-use core::ptr::null_mut;
-use core::sync::atomic::AtomicUsize;
+use core::{alloc::Layout, ptr::null_mut};
+use core::sync::atomic::{AtomicUsize, Ordering};
 
 use vespertine_abi::{
     HandleID,
@@ -9,82 +9,101 @@ use vespertine_abi::{
     VmFlags,
     VmoOp,
 };
-use vespertine_common::slab::PageProvider;
+use vespertine_common::slab::{PAGE_SIZE_4K, PageProvider};
 use vsys::{
     SysError,
     sys_close,
     sys_invoke,
 };
 
-pub struct UserPageProvider {
-    pub mem_pool_handle: HandleID,
-    pub arena_start: AtomicUsize,
-    pub arena_offset: AtomicUsize,
-    pub arena_size: usize,
+pub(crate) struct UserPageProvider {
+    pub(crate) self_handle: HandleID,
+    pub(crate) mem_pool_handle: HandleID,
+    pub(crate) arena_start: usize,
+    pub(crate) arena_offset: AtomicUsize,
+    pub(crate) arena_size: usize,
 }
 
-impl PageProvider for UserPageProvider {
-    fn allocate_pages(&self, size: usize) -> *mut u8 {
-        use core::sync::atomic::Ordering;
 
-        //  fast path - attempt to allocate from arena
-        let mut offset = self.arena_offset.load(Ordering::Relaxed);
+impl UserPageProvider {
+    fn backing_size(layout: Layout) -> Option<usize> {
+        let size = if layout.align() > PAGE_SIZE_4K {
+            layout.size().checked_add(layout.align())?
+        } else {
+            layout.size()
+        };
+        let size = size.checked_next_multiple_of(PAGE_SIZE_4K)?;
+        (size <= isize::MAX as usize).then_some(size)
+    }
+
+    fn allocate_arena(&self, size: usize) -> Option<*mut u8> {
+        let offset = self.arena_offset.try_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |offset| {
+                offset.checked_add(size)
+                    .filter(|end| *end <= self.arena_size)
+            },
+        ).ok()?;
+
+        Some((self.arena_start + offset) as *mut u8)
+    }
+
+    fn map_pages(&self, size: usize) -> *mut u8 {
         loop {
-            if offset + size <= self.arena_size {
-                match self.arena_offset.compare_exchange_weak(offset, offset + size, Ordering::SeqCst, Ordering::Relaxed) {
-                    Ok(_) => {
-                        let ptr = (self.arena_start.load(Ordering::SeqCst) + offset) as *mut u8;
-                        return ptr;
-                    },
-                    Err(actual) => offset = actual,
-                }
-            } else {
-                break;
-            }
-        }
-
-        // if no fast path then request vmo from kernel
-        loop {
-            let alloc_op = Invocation::MemPool(MemPoolOp::AllocateVmo { size });
-            let vmo_idx = sys_invoke(self.mem_pool_handle, &alloc_op);
-            match vmo_idx {
-                Ok(idx) => {
-                    let vmo_handle = HandleID(idx);
-                    let map_op = Invocation::Vmo(VmoOp::MapIntoProc { vaddr: 0, len: size, vm_flags: VmFlags::WRITE });
-
-                    let mapped_addr = sys_invoke(vmo_handle, &map_op).expect("Out of memory: Out of virtual memory");
-                    let _ = sys_close(vmo_handle);
-                    return mapped_addr as *mut u8;
+            let op = Invocation::MemPool(MemPoolOp::AllocateVmo { size });
+            match sys_invoke(self.mem_pool_handle, &op) {
+                Ok(id) => {
+                    let handle = HandleID(id);
+                    let op = Invocation::Vmo(VmoOp::MapIntoProc {
+                        vaddr: 0,
+                        len: size,
+                        vm_flags: VmFlags::WRITE,
+                    });
+                    let result = sys_invoke(handle, &op);
+                    let _ = sys_close(handle);
+                    return result.unwrap_or(0) as *mut u8;
                 },
                 Err(SysError::PoolExhausted) => {
-                    let expansion = Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes: size });
-                    if sys_invoke(self.mem_pool_handle, &expansion).is_ok() {
-                        continue;
-                    }
-                    return null_mut();
+                    let op = Invocation::MemPool(MemPoolOp::RequestExpansion { additional_bytes: size });
+                    if sys_invoke(self.mem_pool_handle, &op).is_err() { return null_mut() };
                 },
                 Err(_) => return null_mut(),
             }
         }
     }
+}
 
-    fn free_pages(&self, ptr: *mut u8, size: usize) {
-        use core::sync::atomic::Ordering;
-
-        if ptr.is_null() || size == 0 {
-            return;
+unsafe impl PageProvider for UserPageProvider {
+    fn allocate_pages(&self, layout: Layout) -> *mut u8 {
+        let Some(size) = Self::backing_size(layout) else { return null_mut() };
+        if layout.align() <= PAGE_SIZE_4K {
+            if let Some(ptr) = self.allocate_arena(size) { return ptr };
+            return self.map_pages(size);
         }
-
-        // skip unmapping if the memory is part of the arena
-        let start = self.arena_start.load(Ordering::SeqCst);
-        let addr = ptr as usize;
-        if addr >= start && addr < start + self.arena_size {
-            return;
+        let base = self.map_pages(size);
+        if base.is_null() { return null_mut() };
+        let offset = layout.align() - (base.addr() % layout.align());
+        unsafe {
+            let aligned = base.add(offset);
+            aligned.cast::<*mut u8>().sub(1).write(base);
+            aligned
         }
+    }
 
-        let self_handle = HandleID(1);
-        let unmap_op = Invocation::Proc(ProcOp::Unmap { vaddr: ptr as usize, len: size });
-
-        let _ = sys_invoke(self_handle, &unmap_op).expect("Process munmap failed");
+    unsafe fn free_pages(&self, ptr: *mut u8, layout: Layout) {
+        if ptr.addr().wrapping_sub(self.arena_start) < self.arena_size { return };
+        let Some(size) = Self::backing_size(layout) else { return };
+        let base = if layout.align() > PAGE_SIZE_4K {
+            unsafe { ptr.cast::<*mut u8>().sub(1).read() }
+        } else {
+            ptr
+        };
+        let op = Invocation::Proc(ProcOp::Unmap { vaddr: base as usize, len: size });
+        if sys_invoke(self.self_handle, &op).is_err() {
+            let abort = Invocation::Proc(ProcOp::Abort { code: 1 });
+            let _ = sys_invoke(self.self_handle, &abort);
+            vsys::sys_terminate(1);
+        }
     }
 }

@@ -1,8 +1,8 @@
+#[cfg(feature = "standalone")]
 extern crate alloc;
 
+#[cfg(feature = "standalone")]
 use alloc::boxed::Box;
-use alloc::sync::Arc;
-use core::sync::atomic::AtomicBool;
 
 use vespertine_abi::{
     HandleID,
@@ -14,27 +14,22 @@ use vsys::{
     SysError,
     sys_close,
     sys_invoke,
-    sys_terminate,
 };
 
 use crate::get_init_pkg;
 
 const DEFAULT_STACK_SIZE: usize = 4096 * 16;
-const VM_FLAGS_STACK: usize = 0b101;
 
+#[cfg(feature = "standalone")]
 type ThreadEntry = Box<dyn FnOnce() + Send + 'static>;
 
-struct ThreadArgs {
-    func: Box<dyn FnOnce() + Send + 'static>,
-    done: Arc<AtomicBool>,
-}
-
+#[cfg(feature = "standalone")]
 extern "sysv64" fn thread_trampoline(arg: usize) -> ! {
     {
         let entry = unsafe { Box::from_raw(arg as *mut ThreadEntry) };
         (*entry)();
     }
-    sys_terminate(0);
+    vsys::sys_terminate(0);
 }
 
 pub struct JoinHandle {
@@ -51,6 +46,7 @@ impl Drop for JoinHandle {
     fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
+#[cfg(feature = "standalone")]
 pub fn spawn<F>(f: F) -> Result<JoinHandle, SysError>
 where
     F: FnOnce() + Send + 'static,
@@ -58,31 +54,26 @@ where
     spawn_with_stack(DEFAULT_STACK_SIZE, f)
 }
 
+#[cfg(feature = "standalone")]
 pub fn spawn_with_stack<F>(stack_size: usize, f: F) -> Result<JoinHandle, SysError>
 where
     F: FnOnce() + Send + 'static,
 {
-    let pkg = get_init_pkg();
-    if pkg.is_null() {
-        return Err(SysError::InvalidHandle);
-    };
-    let self_handle = unsafe { (*pkg).self_handle };
-
     let entry: ThreadEntry = Box::new(f);
     let arg = Box::into_raw(Box::new(entry));
-
-    let op = Invocation::Proc(ProcOp::SpawnThread {
-        entry: thread_trampoline as *const () as usize,
-        arg: arg as usize,
-        stack_size,
-        priority: 1,
-    });
-
-    match sys_invoke(self_handle, &op) {
-        Ok(id) => Ok(JoinHandle { handle: HandleID(id) }),
+    match unsafe { spawn_raw(stack_size, thread_trampoline, arg.expose_provenance()) } {
+        Ok(handle) => Ok(handle),
         Err(error) => {
             drop(unsafe { Box::from_raw(arg) });
             Err(error)
         },
     }
+}
+
+/// SAFETY: entry must own arg on success, terminate the thread, and never unwind
+pub unsafe fn spawn_raw(stack_size: usize, entry: extern "sysv64" fn(usize) -> !, arg: usize) -> Result<JoinHandle, SysError> {
+    let pkg = unsafe { get_init_pkg().as_ref() }.ok_or(SysError::InvalidHandle)?;
+    let op = Invocation::Proc(ProcOp::SpawnThread { entry: entry as *const () as usize, arg, stack_size, priority: 1 });
+    let id = sys_invoke(pkg.self_handle, &op)?;
+    Ok(JoinHandle { handle: HandleID(id) })
 }

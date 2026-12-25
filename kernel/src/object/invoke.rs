@@ -158,6 +158,7 @@ pub enum InvocationError {
     TextBusy,
     NotExecutable,
     ResourceBusy,
+    TimedOut,
 }
 
 impl fmt::Display for InvocationError {
@@ -191,6 +192,7 @@ impl fmt::Display for InvocationError {
             Self::TextBusy => write!(f, "INVOCATION ERROR: File is being executed."),
             Self::NotExecutable => write!(f, "INVOCATION ERROR: File cannot be executed."),
             Self::ResourceBusy => write!(f, "INVOCATION ERROR: Resource is busy."),
+            Self::TimedOut => write!(f, "INVOCATION ERROR: Timed out."),
         }
     }
 }

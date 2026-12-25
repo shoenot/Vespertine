@@ -55,6 +55,7 @@ impl From<InvocationError> for SysError {
             InvocationError::TextBusy => SysError::TextBusy,
             InvocationError::NotExecutable => SysError::NotExecutable,
             InvocationError::ResourceBusy => SysError::ResourceBusy,
+            InvocationError::TimedOut => SysError::TimedOut,
             InvocationError::Terminating => unreachable!("thread termination consumed by syscall bridge"),
         }
     }
@@ -107,11 +108,14 @@ unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
             4 => {
                 let addr = (*frame).rdi;
                 let expected = (*frame).rsi as u32;
+                let deadline_ns = (*frame).rdx as u64;
+
                 let process = current_process().unwrap();
                 let tcb = current_core_mut().scheduler.get_current_thread();
                 let thread = &*tcb;
 
-                match block_on(interruptible_wait(thread.termination_token(), process.futexes.wait(addr, expected))) {
+                let wait = process.futexes.wait(addr, expected, deadline_ns);
+                match block_on(interruptible_wait(thread.termination_token(), wait)) {
                     Ok(res) => res.map(|()| 0),
                     Err(term) => Err(term.into()),
                 }
@@ -121,7 +125,7 @@ unsafe fn dispatch_syscall(frame: *mut SyscallFrame) {
                 let count = (*frame).rsi;
                 let process = current_process().unwrap();
 
-                process.futexes.wake(addr, count).map(|()| 0)
+                process.futexes.wake(addr, count)
             },
             6 => duplicate_handle(HandleID(handle_id), (*frame).rsi, (*frame).rdx),
             _ => {

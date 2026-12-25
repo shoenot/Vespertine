@@ -15,6 +15,15 @@ SECTIONS {
     }
 
     . = ALIGN(4096);
+    .tdata : ALIGN(ALIGNOF(.tbss)) {
+        *(.tdata .tdata.* .gnu.linkonce.td.*)
+    }
+    .tbss : {
+        *(.tbss .tbss.* .gnu.linkonce.tb.*)
+        *(.tcommon)
+    }
+
+    . = ALIGN(4096);
     .data : {
         *(.data .data.*)
         *(.sdata .sdata.*)

@@ -90,13 +90,13 @@ impl<T> OnceCell<T> {
     fn wait_while_initializing(state: &AtomicU32) {
         while state.load(Ordering::Acquire) == INITIALIZING {
             let address = state as *const AtomicU32 as usize;
-            sys_futex_wait(address, INITIALIZING);
+            sys_futex_wait(address, INITIALIZING, vsys::NO_DEADLINE).expect("futex wait failed");
         }
     }
 
     fn wake_waiters(state: &AtomicU32) {
         let address = state as *const AtomicU32 as usize;
-        sys_futex_wake(address, usize::MAX);
+        sys_futex_wake(address, usize::MAX).expect("futex wake failed");
     }
 }
 

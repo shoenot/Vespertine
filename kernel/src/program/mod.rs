@@ -1,4 +1,6 @@
 pub mod env;
+pub mod tls;
+use crate::memory::pool::PoolState;
 pub mod parser;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -97,6 +99,7 @@ impl From<LoaderError> for InvocationError {
 }
 
 pub struct ElfLoadResult {
+    pub tls: Option<Arc<tls::StaticTls>>,
     pub entry_point: usize,
     pub phdr_addr: usize,
     pub phnum: usize,
@@ -128,21 +131,19 @@ async fn read_elf_header(file_obj: &Arc<dyn KernelObject>, ctx: InvokeContext<'_
     let frame = backing.get_page(0).map_err(|_| LoaderError::FileReadError)?;
     let header_bytes = unsafe { core::slice::from_raw_parts(frame.virt() as *const u8, header_len) }.to_vec();
 
-    let header = *Elf64_Ehdr::from_bytes(&header_bytes)?;
+    let header = Elf64_Ehdr::from_bytes(&header_bytes)?;
     Ok((header_bytes, header))
 }
 
 async fn map_elf_segments(
     file_obj: &Arc<dyn KernelObject>, header: &Elf64_Ehdr, file_bytes: &[u8], vmm: &RwLock<Option<VirtMemManager>>, load_base: usize,
 ) -> Result<usize, LoaderError> {
-    const PT_PHDR: u32 = 6;
-
     let page = PAGE_SIZE_4K;
     let ph_iter = header.prog_headers(file_bytes).ok_or(LoaderError::InvalidBuffer)?;
     let mut phdr_addr = 0;
 
     for ph in ph_iter {
-        if ph.p_type == PT_PHDR {
+        if ph.p_type == P_Type::PT_PHDR as u32 {
             phdr_addr = load_base.checked_add(ph.p_vaddr as usize).ok_or(LoaderError::InvalidBuffer)?;
         }
         if ph.p_type != P_Type::PT_LOAD as u32 {
@@ -245,9 +246,9 @@ async fn map_elf_segments(
 }
 
 pub async fn load_elf(
-    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
+    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, pool: &Arc<PoolState>, ctx: InvokeContext<'_>,
 ) -> Result<ElfLoadResult, LoaderError> {
-    let result = load_elf_inner(file_obj, interpreter, vmm, ctx).await;
+    let result = load_elf_inner(file_obj, interpreter, vmm, pool, ctx).await;
     if let Err(error) = &result &&
         !matches!(error, LoaderError::Terminating)
     {
@@ -257,7 +258,7 @@ pub async fn load_elf(
 }
 
 pub async fn load_elf_inner(
-    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, ctx: InvokeContext<'_>,
+    file_obj: &KObj, interpreter: Option<KObj>, vmm: &RwLock<Option<VirtMemManager>>, pool: &Arc<PoolState>, ctx: InvokeContext<'_>,
 ) -> Result<ElfLoadResult, LoaderError> {
     let (file_bytes, header) = read_elf_header(&file_obj, ctx).await?;
     let dynamic = header.prog_headers(&file_bytes).ok_or(LoaderError::InvalidBuffer)?.any(|ph| ph.p_type == P_Type::PT_INTERP as u32);
@@ -265,6 +266,7 @@ pub async fn load_elf_inner(
     let exec_base = if header.e_type == 3 { USER_IMAGE_BASE } else { 0 }; // ET_DYN: PIE
     let phdr_addr = map_elf_segments(&file_obj, &header, &file_bytes, vmm, exec_base).await?;
     let mut result = ElfLoadResult {
+        tls: if dynamic { None } else { tls::StaticTls::load(file_obj, &header, &file_bytes, pool).await? },
         entry_point: exec_base + header.e_entry as usize,
         phdr_addr,
         phnum: header.e_phnum as usize,

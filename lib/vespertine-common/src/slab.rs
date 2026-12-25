@@ -6,9 +6,17 @@ use core::ptr::null_mut;
 
 use crate::lock::TicketLock;
 
-pub trait PageProvider {
-    fn allocate_pages(&self, size: usize) -> *mut u8;
-    fn free_pages(&self, ptr: *mut u8, size: usize);
+/// SAFETY: Successful allocations must:
+/// - provide at least layout.size() writable bytes 
+/// - satisfy layout.align() and be page-aligned
+/// - remain valid until freed thru free_pages()
+/// - be disjoint from all other live allocs
+///
+/// alloc failure must return a null pointer
+pub unsafe trait PageProvider {
+    fn allocate_pages(&self, layout: Layout) -> *mut u8;
+    /// ptr must be a live alloc returned by this provider with the same layout
+    unsafe fn free_pages(&self, ptr: *mut u8, layout: Layout);
 }
 
 const CACHE_SIZES: [usize; 10] = [8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096];
@@ -21,11 +29,18 @@ struct FreeBlock {
 }
 
 pub struct SlabAllocator<P: PageProvider> {
-    pub caches: [TicketLock<MemCache>; 10],
+    caches: [TicketLock<MemCache>; 10],
     provider: P,
 }
 
-fn calc_size(layout: &Layout) -> usize { layout.size().max(layout.align()).next_power_of_two() }
+fn cache_index(layout: Layout) -> Option<usize> {
+    let size = layout.size().max(layout.align());
+    if size > PAGE_SIZE_4K { return None };
+    Some(size.next_power_of_two().ilog2().saturating_sub(3) as usize)
+}
+
+unsafe impl<P: PageProvider + Send> Send for SlabAllocator<P> {}
+unsafe impl<P: PageProvider + Sync> Sync for SlabAllocator<P> {}
 
 impl<P: PageProvider> SlabAllocator<P> {
     pub const fn new(provider: P) -> Self {
@@ -39,48 +54,37 @@ impl<P: PageProvider> SlabAllocator<P> {
     }
 }
 
-unsafe impl<P: PageProvider> Send for SlabAllocator<P> {}
-unsafe impl<P: PageProvider> Sync for SlabAllocator<P> {}
-
 unsafe impl<P: PageProvider> GlobalAlloc for SlabAllocator<P> {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let size = calc_size(&layout);
-        if size <= PAGE_SIZE_4K {
-            let idx = size.ilog2().saturating_sub(3) as usize;
-            let mut cache_lock = self.caches[idx].lock();
-            unsafe { cache_lock.allocate(&self.provider) }
-        } else {
-            // large allocations go directly to the provider bypassing memcache
-            let pages = (size + PAGE_SIZE_4K - 1) / PAGE_SIZE_4K;
-            let size_needed = pages * PAGE_SIZE_4K;
-            self.provider.allocate_pages(size_needed)
+        match cache_index(layout) {
+            Some(idx) => {
+                let mut cache = self.caches[idx].lock();
+                unsafe { cache.allocate(&self.provider) }
+            },
+            None => self.provider.allocate_pages(layout),
         }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if ptr.is_null() {
-            return;
-        }
-        let size = calc_size(&layout);
-        if size <= PAGE_SIZE_4K {
-            let idx = size.ilog2().saturating_sub(3) as usize;
-            let mut cache_lock = self.caches[idx].lock();
-            unsafe { cache_lock.deallocate(ptr) }
-        } else {
-            let pages = (size + PAGE_SIZE_4K - 1) / PAGE_SIZE_4K;
-            let size_needed = pages * PAGE_SIZE_4K;
-            self.provider.free_pages(ptr, size_needed);
+        match cache_index(layout) {
+            Some(idx) => {
+                let mut cache = self.caches[idx].lock();
+                unsafe { cache.deallocate(ptr) };
+            }
+            None => unsafe {
+                self.provider.free_pages(ptr, layout);
+            },
         }
     }
 }
 
 pub struct MemCache {
-    pub object_size: usize,
+    object_size: usize,
     freelist_head: Option<*mut FreeBlock>,
 }
 
 impl MemCache {
-    pub unsafe fn allocate<P: PageProvider>(&mut self, provider: &P) -> *mut u8 {
+    unsafe fn allocate<P: PageProvider>(&mut self, provider: &P) -> *mut u8 {
         if let Some(block) = self.freelist_head {
             if !block.is_null() {
                 self.freelist_head = unsafe {
@@ -95,7 +99,7 @@ impl MemCache {
     }
 
     unsafe fn refill<P: PageProvider>(&mut self, provider: &P) -> *mut u8 {
-        let page = provider.allocate_pages(PAGE_SIZE_4K);
+        let page = provider.allocate_pages(Layout::from_size_align(PAGE_SIZE_4K, PAGE_SIZE_4K).unwrap());
         if page.is_null() {
             return null_mut();
         };
@@ -122,7 +126,7 @@ impl MemCache {
         virt_page_start as *mut u8
     }
 
-    pub unsafe fn deallocate(&mut self, ptr: *mut u8) {
+    unsafe fn deallocate(&mut self, ptr: *mut u8) {
         unsafe {
             let new_node = ptr as *mut FreeBlock;
             (*new_node).next = self.freelist_head.unwrap_or(null_mut());

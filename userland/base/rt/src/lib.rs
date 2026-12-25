@@ -1,14 +1,14 @@
 #![no_std]
 #![no_main]
-pub mod memory;
+mod memory;
 pub mod mutex;
 pub mod once;
 pub mod rwlock;
 pub mod sink;
 pub mod source;
-pub mod thread;
 #[cfg(feature = "standalone")]
 mod standalone;
+pub mod thread;
 
 use core::alloc::{
     GlobalAlloc,
@@ -24,6 +24,7 @@ use vespertine_abi::{
     HandleID,
     Invocation,
     MemPoolOp,
+    ProcOp,
     ProcessInitPackage,
     VmFlags,
     VmoOp,
@@ -35,34 +36,29 @@ use vsys::{
 };
 
 use crate::memory::UserPageProvider;
-use crate::mutex::Mutex;
+use crate::once::OnceCell;
 
 pub const ARENA_SIZE: usize = 1024 * 64; // pre allocate 64kb per init heap
 
 pub struct GlobalUserAlloc {
-    inner: Mutex<Option<SlabAllocator<UserPageProvider>>>,
+    inner: OnceCell<SlabAllocator<UserPageProvider>>,
 }
-
-unsafe impl Send for GlobalUserAlloc {}
-unsafe impl Sync for GlobalUserAlloc {}
 
 unsafe impl GlobalAlloc for GlobalUserAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let lock = self.inner.lock();
-        if let Some(ref allocator) = *lock { unsafe { allocator.alloc(layout) } } else { null_mut() }
+        let Some(heap) = self.inner.get() else { return null_mut() };
+        unsafe { heap.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        let lock = self.inner.lock();
-        if let Some(ref allocator) = *lock {
-            unsafe { allocator.dealloc(ptr, layout) };
+        if let Some(heap) = self.inner.get() {
+            unsafe { heap.dealloc(ptr, layout) };
         }
     }
 }
 
 #[cfg_attr(feature = "standalone", global_allocator)]
-pub static ALLOCATOR: GlobalUserAlloc = GlobalUserAlloc { inner: Mutex::new(None) };
-
+pub static ALLOCATOR: GlobalUserAlloc = GlobalUserAlloc { inner: OnceCell::new() };
 
 fn init_heap() {
     let pkg = get_init_pkg();
@@ -80,15 +76,13 @@ fn init_heap() {
     let _ = sys_close(HandleID(vmo_id));
 
     let provider = UserPageProvider {
+        self_handle: unsafe { (*pkg).self_handle },
         mem_pool_handle: pool,
-        arena_start: AtomicUsize::new(mapped_addr),
+        arena_start: mapped_addr,
         arena_offset: AtomicUsize::new(0),
         arena_size: ARENA_SIZE,
     };
-    let allocator = SlabAllocator::new(provider);
-
-    let mut lock = ALLOCATOR.inner.lock();
-    *lock = Some(allocator);
+    ALLOCATOR.inner.get_or_init(|| SlabAllocator::new(provider));
 }
 
 static mut INITIAL_PACKAGE: *const ProcessInitPackage = null();
@@ -101,6 +95,42 @@ pub unsafe fn init(pkg: *const ProcessInitPackage) {
     init_heap();
 }
 
-pub fn get_init_pkg() -> *const ProcessInitPackage {
-    unsafe { INITIAL_PACKAGE }
+pub fn get_init_pkg() -> *const ProcessInitPackage { unsafe { INITIAL_PACKAGE } }
+
+#[unsafe(naked)]
+#[unsafe(no_mangle)]
+pub unsafe extern "sysv64" fn _start() -> ! {
+    core::arch::naked_asm!(
+        "xor ebp, ebp",
+        "and rsp, -16",
+        "call {start}",
+        "ud2",
+        start = sym start,
+    )
+}
+
+extern "sysv64" fn start(pkg: *const ProcessInitPackage) -> ! {
+    unsafe { init(pkg) };
+    #[cfg(feature = "standalone")]
+    standalone::start(pkg);
+    #[cfg(not(feature = "standalone"))]
+    {
+        unsafe extern "C" {
+            fn __vespertine_std_main(argc: i32, argv: *const *const u8) -> i32;
+        }
+        let code = unsafe {
+            let argc = i32::try_from((*pkg).argc).unwrap_or_else(|_| abort());
+            __vespertine_std_main(argc, (*pkg).argv)
+        };
+        exit(code);
+    }
+}
+
+pub fn exit(code: i32) -> ! { finish(ProcOp::Exit { code: code as u32 }) }
+pub fn abort() -> ! { finish(ProcOp::Abort { code: 1 }) }
+fn finish(op: ProcOp) -> ! {
+    if let Some(pkg) = unsafe { get_init_pkg().as_ref() } {
+        let _ = sys_invoke(pkg.self_handle, &Invocation::Proc(op));
+    }
+    vsys::sys_terminate(1)
 }

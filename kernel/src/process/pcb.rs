@@ -50,10 +50,8 @@ use crate::memory::vmm::{
     VirtMemManager,
     VmError,
 };
-use crate::memory::vmo::AnonymousVmo;
 use crate::memory::{
     ALLOCATOR,
-    PAGE_SIZE_4K,
     kernel_heap_allocated,
 };
 use crate::object::handle::HandleTable;
@@ -94,6 +92,7 @@ use crate::process::{
 };
 use crate::program::env::ProcessEnvironment;
 use crate::program::load_elf;
+use crate::program::tls::PreparedStack;
 use crate::sched::dispatch::{
     enqueue_new_user_thread,
     request_thread_termination,
@@ -190,6 +189,7 @@ impl Future for OthersGone<'_> {
 
 /// exec replacement image
 struct NewImage {
+    tls: Option<Arc<crate::program::tls::StaticTls>>,
     vmm: VirtMemManager,
     root: usize,
     table: HandleTable,
@@ -218,6 +218,7 @@ impl ProcessControlBlock {
             initial_thread: None,
             notification_claim: None,
             exec_in_progress: false,
+            tls: None,
             task_group,
             exit_recipient: Weak::new(),
         });
@@ -556,6 +557,8 @@ impl ProcessControlBlock {
         if prev == 1 && self.proc_id != 0 {
             debug_assert!(self.is_terminated());
 
+            let template = self.lifecycle.lock().tls.take();
+            drop(template);
             let addr_space = self.vmm.write().take();
             drop(addr_space);
         }
@@ -617,7 +620,7 @@ impl ProcessControlBlock {
         let ExecHandles { executable, interpreter, root, this, pool, cwd, source, sink, report, group } = handles;
 
         let slot = RwLock::new(Some(VirtMemManager::try_new(&ALLOCATOR).map_err(|_| InvocationError::OutOfMemory)?));
-        let load = load_elf(&executable, interpreter, &slot, ctx).await?;
+        let load = load_elf(&executable, interpreter, &slot, self.default_pool.state(), ctx).await?;
 
         let (root_rights, root_descendant_rights) = (root.authority.rights, root.authority.descendant_rights);
         let (cwd_rights, cwd_descendant_rights) = (cwd.authority.rights, cwd.authority.descendant_rights);
@@ -655,13 +658,8 @@ impl ProcessControlBlock {
         let notifications_handle = claim.as_ref().map_or(HandleID::NONE, |claim| claim.owner_handle);
 
         let stack_size = ProcessEnvironment::stack_size(&grants, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
-        let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, self.default_pool.state());
-        let stack = slot
-            .write()
-            .as_mut()
-            .ok_or(InvocationError::InvalidHandle)?
-            .reserve_thread_stack(stack_size, stack_vmo.clone())
-            .map_err(|_| InvocationError::OutOfMemory)?;
+        let mut prepared = PreparedStack::new(stack_size, load.tls.as_deref(), self.default_pool.state(), true)?;
+        let (stack, fs_base) = prepared.reserve(slot.write().as_mut().ok_or(InvocationError::InvalidHandle)?)?;
 
         let initpkg = ProcessInitPackage {
             root_handle: HandleID(0),
@@ -692,9 +690,9 @@ impl ProcessControlBlock {
         };
 
         let (pkg_vaddr, stack_top) = ProcessEnvironment::inject(
-            &stack_vmo,
+            &prepared.vmo,
             stack.base,
-            stack.len,
+            prepared.stack_end,
             &grants,
             &bufs.args,
             bufs.argc,
@@ -712,18 +710,19 @@ impl ProcessControlBlock {
         let root = vmm.address_space_root();
 
         Ok(NewImage {
+            tls: load.tls,
             vmm,
             root,
             table,
             claim,
             name: bufs.name.clone(),
             // as spawn's initial thread: rsp at argc, the package in rdi
-            entry: UserEntry { ip: load.interpreter_entry.unwrap_or(load.entry_point), sp: stack_top, arg: pkg_vaddr },
+            entry: UserEntry { fs_base, ip: load.interpreter_entry.unwrap_or(load.entry_point), sp: stack_top, arg: pkg_vaddr },
         })
     }
 
     fn commit_exec(&self, mut claim: ExecClaim<'_>, image: NewImage) -> Result<UserEntry, InvocationError> {
-        let NewImage { vmm, root, mut table, claim: new_claim, name, entry } = image;
+        let NewImage { tls, vmm, root, mut table, claim: new_claim, name, entry } = image;
 
         let mut handles = self.handles.write();
         let mut lifecycle = self.lifecycle.lock();
@@ -736,6 +735,7 @@ impl ProcessControlBlock {
             table.insert_entry_at(TASK_GROUP_SLOT, inherit_group(current)?);
         }
 
+        let old_tls = core::mem::replace(&mut lifecycle.tls, tls);
         let old_claim = core::mem::replace(&mut lifecycle.notification_claim, new_claim);
         lifecycle.exec_in_progress = false;
         claim.armed = false;
@@ -762,6 +762,7 @@ impl ProcessControlBlock {
 
         wake_all(old_claim.map(|claim| claim.receiver.release()).unwrap_or_default());
         drop(old_table);
+        drop(old_tls);
         drop(old_vmm); // drops the old PrivateFileVmos, which lifts ETXTBSY on the old binary
 
         Ok(entry)
@@ -796,8 +797,8 @@ impl ProcessControlBlock {
 
         let thread = current_core_mut().scheduler.get_current_thread();
         unsafe {
-            (*thread).fs_base = 0;
-            set_user_thread_pointer(0);
+            (*thread).fs_base = entry.fs_base;
+            set_user_thread_pointer(entry.fs_base);
             reset_extended_context((*thread).extended_context);
             // a SpawnThread thread's stack belonged to the old image
             (*thread).managed_user_stack = None;

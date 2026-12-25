@@ -7,9 +7,7 @@ use alloc::format;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vstd::auth::AuthClient;
 use vstd::packet::record::{
-    Field,
-    NUMBER,
-    TEXT,
+    FILESIZE, Field, NUMBER, TEXT,
 };
 use vstd::packet::{
     PacketOutput,
@@ -17,7 +15,7 @@ use vstd::packet::{
 };
 use vstd::socket::Socket;
 use vstd::system::SystemInformation;
-use vstd::typed::UserValue;
+use vstd::typed::{UserValue, FileSizeValue};
 use vstd::{
     Error,
     list_processes,
@@ -35,10 +33,10 @@ const SYSTEM_INFO: RecordDescriptor = RecordDescriptor {
         ("cpu_model", TEXT),
         ("logical_cpus", NUMBER),
         ("uptime_ns", NUMBER),
-        ("managed_memory_bytes", NUMBER),
-        ("free_memory_bytes", NUMBER),
-        ("root_total_bytes", NUMBER),
-        ("root_used_bytes", NUMBER),
+        ("managed_memory_bytes", FILESIZE),
+        ("free_memory_bytes", FILESIZE),
+        ("root_total_bytes", FILESIZE),
+        ("root_used_bytes", FILESIZE),
     ],
 };
 
@@ -56,7 +54,7 @@ const PROCESS: RecordDescriptor = RecordDescriptor {
         ("user_last_name", TEXT),
         ("state", TEXT),
         ("threads", NUMBER),
-        ("memory_bytes", NUMBER),
+        ("memory_bytes", FILESIZE),
         ("reason", NUMBER),
         ("code", NUMBER),
         ("detail", NUMBER),
@@ -76,10 +74,10 @@ pub fn info(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
             Field::Text(text(&info.cpu_model, info.cpu_model_len as usize)?),
             Field::Number(u64::from(info.online_logical_cpus)),
             Field::Number(info.uptime_ns),
-            Field::Number(info.managed_memory_bytes),
-            Field::Number(info.free_memory_bytes),
-            Field::Number(info.total_root_bytes),
-            Field::Number(info.used_root_bytes),
+            Field::FileSize(FileSizeValue { bytes: info.managed_memory_bytes as i128 }),
+            Field::FileSize(FileSizeValue { bytes: info.free_memory_bytes as i128 }),
+            Field::FileSize(FileSizeValue { bytes: info.total_root_bytes as i128 }),
+            Field::FileSize(FileSizeValue { bytes: info.used_root_bytes as i128 }),
         ],
         || None,
     )
@@ -114,7 +112,7 @@ pub fn procs(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
                 Field::Text(user.last_name()),
                 Field::Text(status),
                 Field::Number(entry.active_threads as u64),
-                Field::Number(entry.memory_usage as u64),
+                Field::FileSize(FileSizeValue { bytes: entry.memory_usage as i128 }),
                 Field::Number(entry.term_reason as u64),
                 Field::Number(u64::from(entry.term_code)),
                 Field::Number(entry.term_detail as u64),

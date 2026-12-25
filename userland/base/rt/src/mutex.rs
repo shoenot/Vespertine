@@ -51,7 +51,7 @@ impl<T> Mutex<T> {
 
             // sleep until no longer 2
             let addr = &self.locked as *const AtomicU32 as usize;
-            sys_futex_wait(addr, 2);
+            sys_futex_wait(addr, 2, vsys::NO_DEADLINE).expect("futex wait failed");
         }
     }
 
@@ -63,7 +63,7 @@ impl<T> Mutex<T> {
     // use only for panics plz
     pub(crate) unsafe fn force_unlock(&self) {
         self.locked.store(0, Ordering::Release);
-        sys_futex_wake(&self.locked as *const AtomicU32 as usize, 1);
+        sys_futex_wake(&self.locked as *const AtomicU32 as usize, 1).expect("futex wake failed");
     }
 }
 
@@ -82,7 +82,7 @@ impl<T> Drop for MutexGuard<'_, T> {
         // if 1, just set it to 0
         if self.lock.locked.swap(0, Ordering::Release) == 2 {
             let addr = &self.lock.locked as *const AtomicU32 as usize;
-            sys_futex_wake(addr, 1);
+            sys_futex_wake(addr, 1).expect("futex wake failed");
         }
     }
 }

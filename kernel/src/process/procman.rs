@@ -62,8 +62,6 @@ use vpacket::packet::{
 
 use crate::executor::Executor;
 use crate::executor::waiter::wake_all;
-use crate::memory::PAGE_SIZE_4K;
-use crate::memory::vmo::AnonymousVmo;
 use crate::object::handle::HandleTable;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
@@ -94,6 +92,7 @@ use crate::process::{
 };
 use crate::program::env::ProcessEnvironment;
 use crate::program::load_elf;
+use crate::program::tls::PreparedStack;
 use crate::sched::dispatch::create_user_tcb;
 use crate::sched::priority::ThreadPriority;
 use crate::security::credentials::Credentials;
@@ -311,21 +310,13 @@ impl KernelObject for ProcessManager {
                 let notifications_handle = new_proc.claim_initial_notifications(caught);
 
                 // load_elf uses the parent's executable_handle since we are in the parent's context
-                let load_result = load_elf(&executable, interpreter, &new_proc.vmm, ctx).await?;
+                let load_result = load_elf(&executable, interpreter, &new_proc.vmm, new_proc.default_pool.state(), ctx).await?;
 
                 // stack building: a guard page, then the stack, with the startup payload at its top
                 let stack_size =
                     ProcessEnvironment::stack_size(&child_capabilities, &bufs.args, bufs.argc, &bufs.env, &bufs.exec_path, &bufs.startup);
-                let stack_vmo = AnonymousVmo::new_charged_on_touch(stack_size + PAGE_SIZE_4K, new_proc.default_pool.state());
-
-                // an overflow faults in the guard page instead of running into whatever is mapped below
-                let stack = new_proc
-                    .vmm
-                    .write()
-                    .as_mut()
-                    .ok_or(InvocationError::InvalidHandle)?
-                    .reserve_thread_stack(stack_size, stack_vmo.clone())
-                    .map_err(|_| InvocationError::OutOfMemory)?;
+                let mut prepared = PreparedStack::new(stack_size, load_result.tls.as_deref(), new_proc.default_pool.state(), true)?;
+                let (stack, fs_base) = prepared.reserve(new_proc.vmm.write().as_mut().ok_or(InvocationError::InvalidHandle)?)?;
 
                 let initpkg = ProcessInitPackage {
                     root_handle: HandleID(0),
@@ -358,9 +349,9 @@ impl KernelObject for ProcessManager {
                 // inject the payload
                 let (pkg_vaddr, safe_stack_top) = {
                     ProcessEnvironment::inject(
-                        &stack_vmo,
+                        &prepared.vmo,
                         stack.base,
-                        stack.len,
+                        prepared.stack_end,
                         &child_capabilities,
                         &bufs.args,
                         bufs.argc,
@@ -378,7 +369,7 @@ impl KernelObject for ProcessManager {
                 // spawn thread, passing the struct pointer as an arg
                 task_group.admit(&new_proc)?;
                 let start_ip = load_result.interpreter_entry.unwrap_or(load_result.entry_point);
-                let thread = create_user_tcb(start_ip, safe_stack_top, pkg_vaddr, ThreadPriority::MEDIUM, new_proc.clone())
+                let thread = create_user_tcb(start_ip, safe_stack_top, pkg_vaddr, fs_base, ThreadPriority::MEDIUM, new_proc.clone())
                     .inspect_err(|_| wake_all(task_group.leave(new_proc.proc_id)))?;
 
                 new_proc.handles.write().insert_at(
@@ -387,6 +378,7 @@ impl KernelObject for ProcessManager {
                     AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE | AccessRights::CREATE,
                 );
 
+                new_proc.lifecycle.lock().tls = load_result.tls;
                 unsafe { new_proc.install_initial_thread(thread) };
                 register_process(&new_proc);
 

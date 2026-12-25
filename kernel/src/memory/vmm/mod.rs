@@ -807,10 +807,10 @@ impl VirtMemManager {
 
     pub fn validate(&self) -> bool { self.vmas.validate() }
 
-    pub fn reserve_thread_stack(&mut self, usable: usize, backing: Arc<dyn PagedBackingStore>) -> Result<ManagedUserStack, VmError> {
+    pub fn reserve_thread_stack(&mut self, usable: usize, align: usize, backing: Arc<dyn PagedBackingStore>) -> Result<ManagedUserStack, VmError> {
         let page = PageSize::Size4K.bytes();
         let len = usable.checked_add(page).ok_or(VmError::Overflow)?;
-        let base = self.vmas.find_gap(len, page, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?.ok_or(VmError::OutOfMemory)?;
+        let base = self.vmas.find_gap(len, align, USER_DYNAMIC_BASE, USER_SPACE_LIMIT)?.ok_or(VmError::OutOfMemory)?;
         let inner = base + page;
 
         let mut tx = VmaTransaction::new();

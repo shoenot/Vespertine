@@ -1,51 +1,53 @@
-use core::ptr::null_mut;
+use core::{alloc::Layout, ptr::null_mut};
 
-use vespertine_common::slab::{
-    PageProvider,
-    SlabAllocator,
-};
+use vespertine_common::slab::PageProvider;
 
 use crate::memory::{
-    ALLOCATOR,
-    DIRECT_MAP_OFFSET,
-    PageSize,
+    ALLOCATOR, DIRECT_MAP_OFFSET, PAGE_SIZE_4K, PageSize,
 };
 
 pub struct KernelPageProvider;
 
-impl PageProvider for KernelPageProvider {
-    fn allocate_pages(&self, size: usize) -> *mut u8 {
-        // slab page reqs are normalized to 4kb
-        if size <= 4096 {
-            let Some(phys) = ALLOCATOR.alloc(PageSize::Size4K) else { return null_mut() };
-            return (phys + *DIRECT_MAP_OFFSET) as *mut u8;
+impl KernelPageProvider {
+    fn order(layout: Layout) -> usize {
+        let size = layout.size().max(layout.align());
+        let pages = size.div_ceil(PAGE_SIZE_4K);
+        pages.next_power_of_two().trailing_zeros() as usize
+    }
+}
+
+unsafe impl PageProvider for KernelPageProvider {
+    fn allocate_pages(&self, layout: Layout) -> *mut u8 {
+        let order = Self::order(layout);
+        let phys = if order == 0 {
+            ALLOCATOR.alloc(PageSize::Size4K)
         } else {
-            // large allocations go directly to the buddy
-            let pages = (size + 4095) / 4096;
-            let order = pages.next_power_of_two().trailing_zeros() as usize;
-            if order > 11 {
-                crate::klogln!(Error, "Heap", "kernel heap request of {size} bytes (order {order})");
+            ALLOCATOR.alloc_order(order)
+        };
+
+        let Some(phys) = phys else { return null_mut() };
+        let addr = phys + *DIRECT_MAP_OFFSET;
+
+        if !addr.is_multiple_of(layout.align().max(PAGE_SIZE_4K)) {
+            if order == 0 {
+                ALLOCATOR.free(phys, PageSize::Size4K);
+            } else {
+                ALLOCATOR.free_order(phys, order);
             }
-            if let Some(phys) = ALLOCATOR.alloc_order(order) {
-                return (phys + *DIRECT_MAP_OFFSET) as *mut u8;
-            }
+            return null_mut();
         }
-        null_mut()
+
+        addr as *mut u8
     }
 
-    fn free_pages(&self, ptr: *mut u8, size: usize) {
-        if ptr.is_null() {
-            return;
-        }
+    unsafe fn free_pages(&self, ptr: *mut u8, layout: Layout) {
         let phys = ptr as usize - *DIRECT_MAP_OFFSET;
-        if size <= 4096 {
+        let order = Self::order(layout);
+
+        if order == 0 {
             ALLOCATOR.free(phys, PageSize::Size4K);
         } else {
-            let pages = (size + 4095) / 4096;
-            let order = pages.next_power_of_two().trailing_zeros() as usize;
             ALLOCATOR.free_order(phys, order);
         }
     }
 }
-
-pub type KernelAllocator = SlabAllocator<KernelPageProvider>;
