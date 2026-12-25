@@ -13,7 +13,6 @@ use vespertine_abi::{
     AccessRights as R,
     Delegation,
 };
-use vrt::thread as rt_thread;
 use vstd::Process;
 use vstd::launcher::{
     DesignatedOffer,
@@ -55,6 +54,10 @@ use crate::launch::{
 };
 use crate::plan::LaunchPlan;
 
+use std::thread;
+
+const SESSION_STACK: usize = 64 * 1024;
+
 pub enum LaunchAuthority {
     Unrestricted,
     Restricted(Arc<LaunchPlan>),
@@ -80,7 +83,7 @@ pub fn endpoint(launcher: Arc<Launcher>, authority: LaunchAuthority) -> Result<S
     let delegation = if authority.ceiling().is_some() { Delegation::Inheritable } else { Delegation::Local };
     let endpoint = Arc::new(Endpoint { launcher, authority });
 
-    rt_thread::spawn(move || {
+    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
         let mut bytes = [0; 8];
         loop {
             match accept.read_exact_or_eof(&mut bytes) {
@@ -97,8 +100,7 @@ pub fn endpoint(launcher: Arc<Launcher>, authority: LaunchAuthority) -> Result<S
             }
         }
     })
-    .map_err(Error::from)?
-    .detach();
+    .map_err(Error::from)?;
 
     Ok(Slot { tag: CAP_LAUNCHER_CONNECT, handle, rights: R::READ, descendant_rights: R::new(), delegation })
 }
@@ -109,7 +111,7 @@ fn serve(bytes: [u8; 8], endpoint: Arc<Endpoint>) -> Result<(), Error> {
     let word = |at: usize| HandleID(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize);
     let socket = Socket::from_handle(word(0));
     let caller = Process::from_handle(word(4));
-    rt_thread::spawn(move || {
+    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
         let serve = || -> Result<(), Error> {
             if caller.info()?.user != launcher.account.identity.user() {
                 return Err(Error::access_denied("launcher caller is outside the desktop account".into()));

@@ -1,5 +1,3 @@
-#![no_std]
-#![no_main]
 
 extern crate alloc;
 
@@ -15,7 +13,6 @@ use vstd::prelude::*;
 
 const HELP: &str = "usage: sys info | sys procs";
 
-#[vapp::main]
 fn main() {
     let sink = Socket::borrow_handle(env::sink());
     let mut out = PacketOutput::new(sink, Presentation::Preserve);
@@ -23,8 +20,7 @@ fn main() {
     if let Err(error) = run(&mut out) {
         let message = error.to_string();
         let _ = out.send(PacketRef::new(KIND_ERROR, message.as_bytes()));
-        let _ = vsys::sys_close(env::sink());
-        vsys::sys_terminate(1);
+        std::process::exit(1);
     }
 }
 

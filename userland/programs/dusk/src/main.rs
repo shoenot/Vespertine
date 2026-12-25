@@ -1,6 +1,4 @@
-#![no_std]
-#![no_main]
-
+#![feature(nonpoison_mutex)]
 extern crate alloc;
 
 mod error;
@@ -41,11 +39,10 @@ fn cd_user_home(runtime: &mut ShellRuntime) -> Result<(), Error> {
     runtime.context.change_dir(Path::new(&home).to_path_buf())
 }
 
-#[vapp::main]
-fn main(_pkg: &ProcessInitPackage) {
+fn main() {
     if let Err(error) = run() {
         terminal_println!("dusk: {error}");
-        vsys::sys_terminate(1);
+        std::process::exit(1);
     }
 }
 

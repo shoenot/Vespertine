@@ -12,14 +12,10 @@ use vespertine_abi::{
     HandleID,
     ProcessInitPackage,
 };
-use vrt::get_init_pkg;
 
 fn pkg() -> &'static ProcessInitPackage {
-    let ptr = get_init_pkg();
-    if ptr.is_null() {
-        panic!("Uninitialized Process Environment: cannot find ProcessInitPackage");
-    }
-    unsafe { &*ptr }
+    let pkg = std::os::vespertine::init_package().cast::<ProcessInitPackage>();
+    unsafe { pkg.as_ref() }.expect("Uninitialized Process Environment: cannot find ProcessInitPackage")
 }
 
 /// Caller-provided spelling. Never use this for authorization.

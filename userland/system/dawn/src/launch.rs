@@ -17,7 +17,7 @@ use vespertine_abi::{
     Delegation,
     STAT_DEVICE_EXT2,
 };
-use vrt::mutex::Mutex;
+use vstd::sync::Mutex;
 use vstd::Process;
 use vstd::exec::Namespace;
 use vstd::fs::{
@@ -735,7 +735,7 @@ fn within(path: &str, root: &str) -> bool {
 fn report_to_log(name: &str, log: Arc<SystemLog>) -> Result<Owned, Error> {
     let (reader, writer) = Socket::new_packet_pipe()?;
     let name = String::from(name);
-    vrt::thread::spawn(move || {
+    std::thread::Builder::new().stack_size(64 * 1024).spawn(move || {
         let mut packets = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(REPORT_PACKET_LIMIT);
         while let Ok(Some(packet)) = packets.read_packet(&reader) {
             let text = String::from_utf8_lossy(&packet.payload);

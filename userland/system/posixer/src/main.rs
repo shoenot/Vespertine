@@ -1,6 +1,3 @@
-#![no_std]
-#![no_main]
-
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -55,8 +52,9 @@ fn prepare_environment(app_id: &str) -> Result<Vec<(String, String)>, Error> {
     Ok(config.defaults.into_iter().collect())
 }
 
-#[vapp::main]
-fn main() -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let source = Socket::borrow_handle(env::source());
     let sink = Socket::borrow_handle(env::sink());
     let mut replies = ReplyWriter::new(&sink);

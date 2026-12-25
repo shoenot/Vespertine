@@ -1,6 +1,3 @@
-#![no_std]
-#![no_main]
-
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -88,8 +85,9 @@ fn open_serial_sink() -> Result<Socket, Error> {
     Ok(Socket::from_handle(handle))
 }
 
-#[vapp::main]
-fn main() -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     println!("vlog starting");
 
     ensure_dir(LOG_ROOT)?;

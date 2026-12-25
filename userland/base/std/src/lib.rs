@@ -1,4 +1,4 @@
-#![no_std]
+#![feature(nonpoison_mutex, nonpoison_rwlock, sync_nonpoison, vespertine_ext)]
 extern crate alloc;
 
 pub mod env;

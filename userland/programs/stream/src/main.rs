@@ -1,5 +1,3 @@
-#![no_std]
-#![no_main]
 extern crate alloc;
 use vstd::HandleReader;
 use vstd::packet::{
@@ -46,8 +44,9 @@ pub fn input_from_path(path: Option<&str>) -> Result<Input<'_>, Error> {
 
 fn write_help(text: &str) -> Result<(), Error> { PacketOutput::stdout().emit_text(text) }
 
-#[vapp::main]
-fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let args = env::args();
 
     let Some(command) = args.first() else {

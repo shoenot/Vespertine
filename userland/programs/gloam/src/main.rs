@@ -1,10 +1,8 @@
-#![no_std]
-#![no_main]
-
 pub mod font;
 mod input;
 mod term;
 use core::task::Poll;
+use std::thread;
 
 use input::translate_key_event;
 use vespertine_abi::app::termios::*;
@@ -24,7 +22,6 @@ use vespertine_abi::{
     ProcSignal,
     Signal,
 };
-use vrt::thread as rt_thread;
 use vstd::Exec;
 use vstd::fb::Framebuffer;
 use vstd::log::SystemLog;
@@ -76,8 +73,9 @@ extern crate alloc;
 pub const FG_COLOR: u32 = 0xe0ddd8;
 pub const BG_COLOR: u32 = 0x11080d;
 
-#[vapp::main]
-fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let log = SystemLog::connect();
     let fb_grant = env::capability(CAP_FRAMEBUFFER).ok_or_else(|| Error::access_denied("Gloam requires a framebuffer grant".into()))?;
     let fb = Framebuffer::from_handle(fb_grant.id)?;
@@ -138,7 +136,7 @@ fn main(_pkg: &ProcessInitPackage) -> Result<(), Error> {
     drop(app_replies);
 
     // Spawn the cursor blinker thread
-    rt_thread::spawn(move || {
+    thread::Builder::new().spawn(move || {
         let dummy = [1u8; 1];
         loop {
             if Time::sleep_ms(500).is_err() {

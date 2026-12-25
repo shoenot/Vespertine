@@ -39,7 +39,7 @@ use crate::sched::{
     Thread,
     ThreadState,
 };
-use crate::sync::IrqTicketLock;
+use crate::sync::{IrqTicketLock, Semaphore};
 use crate::time::{
     get_time,
     ns_to_ticks,
@@ -59,6 +59,13 @@ pub const DEFAULT_QUANTUM: usize = 10_000_000;
 
 pub static GRAVEYARD: IrqTicketLock<TCBQueue> =
     IrqTicketLock::new(TCBQueue { queue_length: AtomicUsize::new(0), head: null_mut(), tail: null_mut() });
+
+pub static ZOMBIES: Semaphore = Semaphore::new(0);
+
+fn bury(thread: *mut Thread) {
+    GRAVEYARD.lock().push(thread);
+    ZOMBIES.signal();
+}
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum ScheduleReason {
@@ -487,7 +494,7 @@ fn retire_queued_thread(thread: *mut Thread, exit_code: u32) -> bool {
         (*thread).set_state(ThreadState::Terminated);
         publish_thread_exit(thread, exit_code);
         proc.finish_thread_retire();
-        GRAVEYARD.lock().push(thread);
+        bury(thread);
 
         true
     }
@@ -525,5 +532,5 @@ unsafe fn publish_thread_exit(thread: *mut Thread, exit_code: u32) {
 extern "sysv64" fn publish_retired_thread(arg: *mut ()) {
     let thread = arg.cast::<Thread>();
     unsafe { (*thread).process.finish_thread_retire() };
-    GRAVEYARD.lock().push(arg.cast::<Thread>());
+    bury(thread);
 }

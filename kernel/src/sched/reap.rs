@@ -11,13 +11,15 @@ use hal::context::deallocate_extended_context;
 
 use crate::memory::reclaim_boot_memory;
 use crate::sched::Thread;
-use crate::sched::scheduler::GRAVEYARD;
+use crate::sched::scheduler::{GRAVEYARD, ZOMBIES};
 use crate::time::sleep;
 
 pub static BOOT_THREADS: AtomicUsize = AtomicUsize::new(1); // kmain 
 
 pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
     loop {
+        // the whole graveyard is about to be scanned, so older signals are stale
+        while ZOMBIES.try_wait() {}
         let budget = GRAVEYARD.lock().queue_length.load(Ordering::Relaxed);
         let mut made_progress = false;
 
@@ -67,8 +69,10 @@ pub extern "C" fn reaper_daemon(_arg: usize) -> ! {
             made_progress = true;
         }
 
-        if !made_progress {
-            sleep(100_000_000);
+        if budget == 0 {
+            ZOMBIES.wait();
+        } else if !made_progress {
+            sleep(1_000_000);
         }
     }
 }

@@ -21,7 +21,7 @@ pub(crate) fn build_libvespertine(root: &Path) -> Result<(), String> {
         .args(["build", "--release", "-p", "libvespertine"])
         .arg("--target-dir")
         .arg(&target_dir);
-    userland_target(root, &mut cargo);
+    userland_target(root, &mut cargo, "core,alloc,compiler_builtins");
     run_cmd(cargo, "building libvespertine")?;
 
     let archive = target_dir.join(USERLAND_TARGET).join("release/libvespertine.a");

@@ -1,6 +1,3 @@
-#![no_std]
-#![no_main]
-
 extern crate alloc;
 use vstd::portal::create_portal;
 use vstd::prelude::*;
@@ -15,7 +12,6 @@ use vespertine_abi::tag::{
     CAP_AUTH_CONNECT,
     CAP_SERVICE_PUBLISH,
 };
-use vrt::thread as rt_thread;
 use vstd::auth::{
     ACCOUNT_RECORD,
     AccountInfo,
@@ -33,8 +29,10 @@ use vstd::packet::{
     decode_u64_value,
 };
 use vstd::proc::Waiter;
-
 use crate::accounts::AccountStore;
+use std::thread;
+
+const SESSION_STACK: usize = 64 * 1024;
 
 fn recv_auth_accept(socket: &Socket) -> Result<HandleID, Error> {
     let mut bytes = [0u8; 8];
@@ -82,7 +80,7 @@ fn serve(socket: &Socket, accounts: &AccountStore) -> Result<(), Error> {
 }
 
 fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(), Error> {
-    rt_thread::spawn(move || {
+    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
         let log = SystemLog::connect();
         let socket = Socket::from_handle(handle);
 
@@ -101,8 +99,9 @@ fn publish_service() -> Result<Socket, Error> {
     Ok(accept)
 }
 
-#[vapp::main]
-fn main() -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let log = SystemLog::connect();
 
     println!("[INFO] auth starting");

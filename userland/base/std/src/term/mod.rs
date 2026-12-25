@@ -5,7 +5,7 @@ use vespertine_abi::tag::{
     CAP_APP_TERM_REQUEST,
 };
 pub use vpacket::terminal as control;
-use vrt::mutex::Mutex;
+use crate::sync::Mutex;
 
 use crate::socket::Socket;
 use crate::{

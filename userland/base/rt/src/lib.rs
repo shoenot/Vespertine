@@ -1,13 +1,9 @@
 #![no_std]
-#![no_main]
 mod memory;
 pub mod mutex;
 pub mod once;
-pub mod rwlock;
 pub mod sink;
 pub mod source;
-#[cfg(feature = "standalone")]
-mod standalone;
 pub mod thread;
 
 use core::alloc::{
@@ -18,28 +14,18 @@ use core::ptr::{
     null,
     null_mut,
 };
-use core::sync::atomic::AtomicUsize;
 
 use vespertine_abi::{
-    HandleID,
     Invocation,
-    MemPoolOp,
     ProcOp,
     ProcessInitPackage,
-    VmFlags,
-    VmoOp,
 };
 use vespertine_common::slab::SlabAllocator;
-use vsys::{
-    sys_close,
-    sys_invoke,
-};
+use vsys::sys_invoke;
 
 use crate::memory::UserPageProvider;
 use crate::mutex::RawMutex;
 use crate::once::OnceCell;
-
-pub const ARENA_SIZE: usize = 1024 * 64; // pre allocate 64kb per init heap
 
 pub struct GlobalUserAlloc {
     inner: OnceCell<SlabAllocator<UserPageProvider, RawMutex>>,
@@ -58,7 +44,6 @@ unsafe impl GlobalAlloc for GlobalUserAlloc {
     }
 }
 
-#[cfg_attr(feature = "standalone", global_allocator)]
 pub static ALLOCATOR: GlobalUserAlloc = GlobalUserAlloc { inner: OnceCell::new() };
 
 fn init_heap() {
@@ -91,20 +76,16 @@ pub unsafe extern "sysv64" fn _start() -> ! {
 }
 
 extern "sysv64" fn start(pkg: *const ProcessInitPackage) -> ! {
-    unsafe { init(pkg) };
-    #[cfg(feature = "standalone")]
-    standalone::start(pkg);
-    #[cfg(not(feature = "standalone"))]
-    {
-        unsafe extern "C" {
-            fn __vespertine_std_main(argc: i32, argv: *const *const u8) -> i32;
-        }
-        let code = unsafe {
-            let argc = i32::try_from((*pkg).argc).unwrap_or_else(|_| abort());
-            __vespertine_std_main(argc, (*pkg).argv)
-        };
-        exit(code);
+    unsafe extern "C" {
+        fn __vespertine_std_main(argc: i32, argv: *const *const u8) -> i32;
     }
+
+    unsafe { init(pkg) };
+    let code = unsafe {
+        let argc = i32::try_from((*pkg).argc).unwrap_or_else(|_| abort());
+        __vespertine_std_main(argc, (*pkg).argv)
+    };
+    exit(code)
 }
 
 pub fn exit(code: i32) -> ! { finish(ProcOp::Exit { code: code as u32 }) }

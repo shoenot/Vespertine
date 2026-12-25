@@ -17,7 +17,7 @@ pub use vespertine_abi::{
     HandleID,
     ProcessInitPackage,
 };
-pub use vrt::{
+pub use std::{
     print,
     println,
 };

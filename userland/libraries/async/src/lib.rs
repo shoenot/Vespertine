@@ -1,4 +1,5 @@
 #![no_std]
+#![feature(nonpoison_rwlock)]
 extern crate alloc;
 
 mod executor;

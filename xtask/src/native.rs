@@ -4,9 +4,11 @@ use std::{fs, path::Path, process::Command};
 pub(crate) fn compile(root: &Path, names: &[String]) -> Result<(), String> {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
+        // native programs link the Vespertine std fork
+        .env("RUSTUP_TOOLCHAIN", "vespertine")
         .env("RUSTFLAGS", format!("-C link-arg=-T{}", root.join("scripts/userland.ld").display()))
         .args(["build", "--release"]);
-    userland_target(root, &mut cmd);
+    userland_target(root, &mut cmd, "std,panic_abort");
     for name in names {
         cmd.arg("-p").arg(name);
     }

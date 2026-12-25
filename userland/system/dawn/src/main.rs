@@ -1,6 +1,4 @@
-#![no_std]
-#![no_main]
-
+#![feature(nonpoison_mutex)]
 extern crate alloc;
 
 mod boot;
@@ -41,8 +39,9 @@ struct StartupProgram {
     name: String,
 }
 
-#[vapp::main]
-fn main() -> Result<(), Error> {
+fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
+
+fn run() -> Result<(), Error> {
     let caps = BootCaps::take()?;
     let vol_inventory = vstd::volume::VolumeInventory::borrow_handle(caps.vol_inventory);
     let volumes = boot::BootVolumes::discover(vol_inventory)?;

@@ -5,7 +5,7 @@ use core::sync::atomic::{
     Ordering,
 };
 
-use vrt::thread;
+use std::thread;
 use vstd::Error;
 use vsys::{
     SysError,
@@ -22,29 +22,28 @@ fn touch_stack() {
     core::hint::black_box(&mut page);
 }
 
+fn spawn_with_stack(size: usize, f: impl FnOnce() + Send + 'static) -> Result<thread::JoinHandle<()>, Error> {
+    thread::Builder::new().stack_size(size).spawn(f).map_err(Error::from)
+}
+
 fn join_batch() -> Result<(), Error> {
     let mut batch = Vec::with_capacity(8);
     for _ in 0..8 {
-        batch.push(thread::spawn(touch_stack)?);
+        batch.push(spawn_with_stack(64 * 1024, touch_stack)?);
     }
     for worker in batch {
-        assert_eq!(worker.join()?, 0);
+        worker.join().unwrap();
     }
     Ok(())
 }
 
 fn detach_batch() -> Result<(), Error> {
     let target = FINISHED.load(Ordering::Acquire) + 8;
-    for i in 0..8 {
-        let worker = thread::spawn_with_stack(64 * 1024, || {
+    for _ in 0..8 {
+        drop(spawn_with_stack(64 * 1024, || {
             touch_stack();
             FINISHED.fetch_add(1, Ordering::Release);
-        })?;
-        if i % 2 == 0 {
-            worker.detach();
-        } else {
-            drop(worker);
-        }
+        })?);
     }
     while FINISHED.load(Ordering::Acquire) != target {
         sys_yield();
@@ -90,9 +89,7 @@ fn run(mut checkpoint: impl FnMut(u8) -> Result<(), Error>) -> Result<(), Error>
     checkpoint(b'B')?;
     let release_addr = &RELEASE as *const AtomicU32 as usize;
 
-    for size in [0, 16 * 1024 - 1, usize::MAX] {
-        assert!(matches!(thread::spawn_with_stack(size, || {}), Err(SysError::InvalidArgument)));
-    }
+    assert!(spawn_with_stack(usize::MAX, || {}).is_err());
 
     let hold = move || {
         touch_stack();
@@ -100,13 +97,13 @@ fn run(mut checkpoint: impl FnMut(u8) -> Result<(), Error>) -> Result<(), Error>
             sys_futex_wait(release_addr, 0, vsys::NO_DEADLINE).expect("futex wait failed");
         }
     };
-    let first = thread::spawn_with_stack(64 * 1024 + 1, hold)?;
-    let second = thread::spawn_with_stack(512 * 1024, hold)?;
+    let first = spawn_with_stack(64 * 1024 + 1, hold)?;
+    let second = spawn_with_stack(512 * 1024, hold)?;
     checkpoint(b'S')?;
     RELEASE.store(1, Ordering::Release);
     sys_futex_wake(release_addr, 2).expect("futex wake failed");
-    assert_eq!(first.join()?, 0);
-    assert_eq!(second.join()?, 0);
+    first.join().unwrap();
+    second.join().unwrap();
 
     for _ in 0..32 {
         join_batch()?;

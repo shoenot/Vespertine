@@ -8,7 +8,7 @@ use vespertine_abi::{
     MAX_LOG_PAYLOAD_BYTES,
     MIN_LOG_PAYLOAD_BYTES,
 };
-use vrt::mutex::Mutex;
+use crate::sync::Mutex;
 
 use crate::packet::{
     ServiceDescriptor,

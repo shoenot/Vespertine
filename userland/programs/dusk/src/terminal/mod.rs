@@ -1,4 +1,4 @@
-use vrt::mutex::Mutex;
+use vstd::sync::Mutex;
 use vstd::packet::{
     PacketByteReader,
     PacketOutput,
