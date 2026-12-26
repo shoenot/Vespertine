@@ -61,3 +61,5 @@ pub fn view_path(dir: HandleID) -> Result<String, Error> {
     buffer.truncate(len);
     String::from_utf8(buffer).map_err(|_| Error::invalid_encoding("view path is not UTF-8".into()))
 }
+
+

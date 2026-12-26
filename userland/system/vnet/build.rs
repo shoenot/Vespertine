@@ -40,7 +40,10 @@ const BINDINGS: &[&str] = &[
 ];
 
 const CONSTANTS: &[&str] =
-    &["NETIF_FLAG_.*", "ETH_HWADDR_LEN", "SIZEOF_ETH_HDR", "LWIP_DNS_ADDRTYPE_.*", "TCP_WRITE_FLAG_COPY", "TCP_WND", "TF_WND_SCALE"];
+    &[
+        "NETIF_FLAG_.*", "ETH_HWADDR_LEN", "SIZEOF_ETH_HDR", "LWIP_DNS_ADDRTYPE_.*", "TCP_WRITE_FLAG_COPY", "TCP_WND", "TF_WND_SCALE", 
+        "TCP_TTL", "TF_NODELAY", "SOF_KEEPALIVE",
+    ];
 
 const TYPES: &[&str] = &["err_enum_t", "lwip_ip_addr_type"];
 

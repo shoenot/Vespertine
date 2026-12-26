@@ -9,6 +9,7 @@ use crate::interface::{
     as_ipv4,
     as_ipv6,
 };
+use std::net::IpAddr;
 
 #[derive(Clone, Copy, Debug)]
 pub enum TransportError {
@@ -38,12 +39,6 @@ pub fn check_timeouts() { unsafe { raw::sys_check_timeouts() }; }
 
 pub fn next_timeout_ms() -> u32 { unsafe { raw::sys_timeouts_sleeptime() } }
 
-pub fn ip_addr_to_v6_bytes(addr: &raw::ip_addr_t) -> [u8; 16] {
-    if let Some(v4) = as_ipv4(addr) {
-        v4.to_ipv6_mapped().octets()
-    } else if let Some(v6) = as_ipv6(addr) {
-        v6.octets()
-    } else {
-        unreachable!("a connection should never have such an address");
-    }
+pub fn ip_address(address: &raw::ip_addr_t) -> Option<IpAddr> {
+    as_ipv4(address).map(IpAddr::V4).or_else(|| as_ipv6(address).map(IpAddr::V6))
 }

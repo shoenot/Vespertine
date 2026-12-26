@@ -2,6 +2,7 @@ use std::fmt::Display;
 
 use vpacket::io::IoError;
 use vsys::SysError;
+use vespertine_base::net::protocol::Failure;
 
 #[derive(Debug, Clone)]
 pub struct Error {
@@ -67,6 +68,7 @@ impl From<SysError> for Error {
             SysError::DirectoryNotEmpty => ErrorKind::DirectoryNotEmpty,
             SysError::TypeMismatch => ErrorKind::TypeMismatch,
             SysError::ResourceBusy => ErrorKind::ResourceBusy,
+            SysError::TimedOut => ErrorKind::TimedOut,
             SysError::AlreadyExists => ErrorKind::AlreadyExists,
             SysError::NotDirectory => ErrorKind::NotDirectory,
             SysError::NoSpace => return Error::no_space("no space left on filesystem".into()),
@@ -114,7 +116,26 @@ impl From<vespertine_base::Error> for Error {
             vespertine_base::Error::Sys(error) => error.into(),
             vespertine_base::Error::Packet(error) => error.into(),
             vespertine_base::Error::Stream(error) => error.into(),
+            vespertine_base::Error::Network(failure) => failure.into(),
+            vespertine_base::Error::Disconnected => Self::broken_socket(error.to_string()),
         }
+    }
+}
+
+impl From<Failure> for Error {
+    fn from(failure: Failure) -> Self {
+        let kind = match failure {
+            Failure::Internal => ErrorKind::Io,
+            Failure::InvalidRequest => ErrorKind::InvalidArgument,
+            Failure::VersionMismatch => ErrorKind::UnsupportedOperation,
+            Failure::TooManyConnections | Failure::ResourceExhausted => ErrorKind::PoolExhausted,
+            Failure::HostNotFound => ErrorKind::NotFound,
+            Failure::Unreachable => ErrorKind::NetworkUnreachable,
+            Failure::Refused => ErrorKind::ConnectionRefused,
+            Failure::Reset => ErrorKind::ConnectionReset,
+            Failure::TimedOut => ErrorKind::TimedOut,
+        };
+        Self::new(kind, failure.to_string())
     }
 }
 

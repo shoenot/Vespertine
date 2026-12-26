@@ -13,6 +13,16 @@ mod socket;
 pub mod task_group;
 pub mod vmo;
 pub mod wait;
+mod service;
+mod mutex;
+pub mod net;
+
+pub use mutex::{
+    Mutex,
+    MutexGuard,
+    RawMutex,
+};
+pub use service::ServiceDescriptor;
 
 pub use error::Error;
 pub use handle::Handle;

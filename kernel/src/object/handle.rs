@@ -96,4 +96,12 @@ impl HandleTable {
     pub fn insert_with_authority(&mut self, object: KObj, authority: HandleAuthority) -> HandleID {
         self.insert_entry(HandleEntry::new(object, authority))
     }
+
+    pub fn replace(&mut self, target: HandleID, source: HandleID) -> InvocationResult<HandleEntry> {
+        if target == source || !self.entries.contains_key(&target) {
+            return Err(InvocationError::InvalidHandle);
+        }
+        let entry = self.remove(source)?;
+        self.entries.insert(target, entry).ok_or(InvocationError::InvalidHandle)
+    }
 }

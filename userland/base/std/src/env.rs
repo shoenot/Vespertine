@@ -31,9 +31,9 @@ pub fn root_rights() -> AccessRights { pkg().root_rights }
 
 pub fn root_descendant_rights() -> AccessRights { pkg().root_descendant_rights }
 
-pub fn cwd_rights() -> AccessRights { pkg().cwd_rights }
+pub fn cwd_rights() -> AccessRights { AccessRights::from(std::os::vespertine::current_dir_rights().0) }
 
-pub fn cwd_descendant_rights() -> AccessRights { pkg().cwd_descendant_rights }
+pub fn cwd_descendant_rights() -> AccessRights { AccessRights::from(std::os::vespertine::current_dir_rights().1) }
 
 pub fn task_group() -> HandleID { pkg().task_group_handle }
 

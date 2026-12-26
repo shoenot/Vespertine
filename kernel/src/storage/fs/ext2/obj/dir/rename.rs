@@ -1,7 +1,9 @@
 use alloc::vec::Vec;
 
 use super::*;
-use crate::storage::fs::ext2::reclaim::PointerEdit;
+use crate::storage::fs::{backing::RenameOptions, ext2::reclaim::PointerEdit};
+
+const MAX_LINKS: u16 = 32000;
 
 pub(super) struct DirectoryEntry {
     pub(super) block: u32,
@@ -266,7 +268,7 @@ impl Ext2Directory {
     }
 
     pub(super) async fn rename_ext2_child_locked(
-        &self, name: &str, destination: &Self, destination_name: &str, destination_rights: AccessRights, directory_required: bool,
+        &self, name: &str, destination: &Self, destination_name: &str, destination_rights: AccessRights, options: RenameOptions,
     ) -> Result<(), InvocationError> {
         Name::new(name)?;
         Name::new(destination_name)?;
@@ -284,11 +286,14 @@ impl Ext2Directory {
 
         let (source_entry, mut source_buffer) = self.read_entry(&source_parent, name).await?.ok_or(InvocationError::PathNotFound)?;
         let source = self.open_rename_inode(source_entry.inode).await?;
-        if directory_required && !matches!(&source, RenameInode::Directory(_)) {
+        if options.directory_required && !matches!(&source, RenameInode::Directory(_)) {
             return Err(InvocationError::NotDirectory);
         }
         let destination_entry = self.read_entry(&destination_parent, destination_name).await?;
 
+        if destination_entry.is_some() && !options.replace {
+            return Err(InvocationError::AlreadyExists);
+        }
         if destination_entry.as_ref().is_some_and(|(entry, _)| entry.inode == source_entry.inode) {
             return Ok(());
         }
@@ -491,5 +496,42 @@ impl Ext2Directory {
             _ => {},
         }
         Ok(())
+    }
+
+    pub(super) async fn link_file_locked(&self, name: &str, destination: &Self, destination_name: &str) -> Result<(), InvocationError> {
+        Name::new(name)?;
+        Name::new(destination_name)?;
+        let source_parent = *self.inode_data.read();
+        let parent = *destination.inode_data.read();
+        Self::check_live_parent(&source_parent)?;
+        Self::check_live_parent(&parent)?;
+        self.fs.check_directory_writable(&parent)?;
+
+        let inode_num = self.fs.lookup_in_dir(&source_parent, name).await?.ok_or(InvocationError::PathNotFound)?;
+        let RenameInode::File(file) = self.open_rename_inode(inode_num).await? else { return Err(InvocationError::IsDirectory) };
+        if self.fs.lookup_in_dir(&parent, destination_name).await?.is_some() {
+            return Err(InvocationError::AlreadyExists);
+        }
+
+        let _io = file.file_vmo.io_lock.lock().await;
+        let mut inode = *file.inode_data.read();
+        if inode.links_count >= MAX_LINKS {
+            return Err(InvocationError::NoSpace);
+        }
+        inode.links_count += 1;
+        inode.ctime = get_realtime().0 as u32;
+
+        // count first: a crash in between leaks the file's space, where the other order could free a file that still has a name
+        self.fs.write_inode(inode_num, &inode).await?;
+        *file.inode_data.write() = inode;
+
+        let added = destination.add_dir_entry(&parent, destination_name, inode_num, 1).await;
+        if added.is_err() {
+            inode.links_count -= 1;
+            if self.fs.write_inode(inode_num, &inode).await.is_ok() {
+                *file.inode_data.write() = inode;
+            }
+        }
+        added
     }
 }

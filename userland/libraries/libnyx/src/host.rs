@@ -65,8 +65,10 @@ impl PackageFs for RootedFs {
 
     fn hard_link(&self, target: &str, path: &str) -> Result<()> {
         match std::fs::hard_link(self.at(target), self.at(path)) {
-            // Vespertine has no hard links yet
-            Err(e) if e.kind() == ErrorKind::Unsupported => self.write(path, &self.read(target)?),
+            // on Vespertine this takes MUTATE and both names in one binding
+            Err(e) if matches!(e.kind(), ErrorKind::Unsupported | ErrorKind::PermissionDenied | ErrorKind::CrossesDevices) => {
+                self.write(path, &self.read(target)?)
+            },
             result => result.map_err(|e| Error::io(path, e)),
         }
     }

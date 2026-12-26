@@ -154,6 +154,13 @@ pub enum CommitAt {
     Epoch(u64),
 }
 
+#[derive(Clone, Copy)]
+pub struct RenameOptions {
+    pub directory_required: bool,
+    /// whether the new name may already exist
+    pub replace: bool,
+}
+
 pub struct Page {
     pub entries: Vec<(String, DirEntryType)>,
     pub next: Option<usize>,
@@ -192,9 +199,15 @@ pub trait BackingDirectory: Debug + Send + Sync {
     async fn unlink(&self, name: Name<'_>, parent: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()>;
 
     async fn rename(
-        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, directory_required: bool,
+        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, options: RenameOptions,
         at: CommitAt,
     ) -> InvocationResult<()>;
+
+    async fn link(
+        &self, _from: Name<'_>, _source: Rights, _destination: &dyn BackingDirectory, _to: Name<'_>, _target: Rights, _at: CommitAt,
+    ) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
 

@@ -9,20 +9,7 @@ use vespertine_abi::{
 use super::*;
 use crate::object::FileMetadataChange;
 use crate::storage::fs::backing::{
-    AncestryClock,
-    BackingDirectory,
-    BackingOpened,
-    ClockRef,
-    CommitAt,
-    CreateKind,
-    DirRef,
-    Entry,
-    Name,
-    OpenRequest,
-    OpenValue,
-    Page,
-    RemoveKind,
-    Rights,
+    AncestryClock, BackingDirectory, BackingOpened, ClockRef, CommitAt, CreateKind, DirRef, Entry, Name, OpenRequest, OpenValue, Page, RemoveKind, RenameOptions, Rights,
 };
 
 #[derive(Debug)]
@@ -145,7 +132,7 @@ impl BackingDirectory for Ext2BackingDir {
     }
 
     async fn rename(
-        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, directory_required: bool,
+        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, options: RenameOptions,
         at: CommitAt,
     ) -> InvocationResult<()> {
         let dest = destination.as_any().downcast_ref::<Self>().ok_or(InvocationError::CrossDeviceLink)?;
@@ -156,7 +143,24 @@ impl BackingDirectory for Ext2BackingDir {
         self.available(source)?.here.err_if_no(AccessRights::REMOVE)?;
         let target = dest.available(target)?;
         target.here.err_if_no(AccessRights::CREATE)?;
-        self.dir.rename_ext2_child_locked(from.as_str(), &dest.dir, to.as_str(), target.here, directory_required).await
+        self.dir.rename_ext2_child_locked(from.as_str(), &dest.dir, to.as_str(), target.here, options).await
+    }
+
+    async fn link(
+        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, at: CommitAt,
+    ) -> InvocationResult<()> {
+        let dest = destination.as_any().downcast_ref::<Self>().ok_or(InvocationError::CrossDeviceLink)?;
+        if !Arc::ptr_eq(&self.dir.fs, &dest.dir.fs) {
+            return Err(InvocationError::CrossDeviceLink);
+        }
+        let _guard = self.dir.fs.begin_namespace_mutation(at).await?;
+        // whoever can reach the new name gets the file from there, so only someone with full rights to it can hand it out
+        self.available(source)?.below.err_if_no(AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?;
+        let target = dest.available(target)?;
+        target.here.err_if_no(AccessRights::CREATE)?;
+        // same as for creating a file
+        target.below.err_if_no(AccessRights::READ | AccessRights::WRITE)?;
+        self.dir.link_file_locked(from.as_str(), &dest.dir, to.as_str()).await
     }
 
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Ok(self.dir.fs.stats()) }

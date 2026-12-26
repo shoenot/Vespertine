@@ -191,6 +191,10 @@ pub fn sys_set_thread_name(name: &str) -> SyscallResult<()> {
     sys_invoke(HandleID::LOCAL, &Invocation::Local(op)).map(|_| ())
 }
 
+pub fn sys_replace_handle(target: HandleID, source: HandleID) -> SyscallResult<()> {
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::ReplaceHandle { target, source })).map(drop)
+}
+
 //----------------------------------------------------------//
 //--------------------- SOCKET HELPERS ---------------------//
 //----------------------------------------------------------//
@@ -379,6 +383,13 @@ pub fn sys_view_path(dir: HandleID, buffer: &mut [u8]) -> SyscallResult<usize> {
     let op = DirectoryOp::ViewPath { buffer_ptr: buffer.as_mut_ptr() as usize, buffer_len: buffer.len() };
     sys_invoke(dir, &Invocation::Directory(op))
 }
+
+/// fails with WouldBlock if file is already locked
+pub fn sys_file_lock(file: HandleID, exclusive: bool, wait: bool) -> SyscallResult<()> {
+    sys_invoke(file, &Invocation::File(FileOp::Lock { exclusive, wait })).map(drop)
+}
+
+pub fn sys_file_unlock(file: HandleID) -> SyscallResult<()> { sys_invoke(file, &Invocation::File(FileOp::Unlock)).map(drop) }
 
 //----------------------------------------------------------//
 //----------------------- VMO HELPERS ----------------------//

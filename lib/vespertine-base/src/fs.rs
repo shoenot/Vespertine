@@ -133,6 +133,30 @@ impl PathBase {
     fn edit(&self, path: &str, edit: PathOp) -> SyscallResult<usize> {
         invoke(self.root, DirectoryOp::EditPath { start: self.cwd, path_ptr: path.as_ptr() as usize, path_len: path.len(), edit })
     }
+
+    /// fails with AlreadyExists 
+    pub fn rename_new(&self, from: &str, to: &str) -> SyscallResult<()> {
+        let op = DirectoryOp::RenamePathNew {
+            start: self.cwd,
+            from_ptr: from.as_ptr() as usize,
+            from_len: from.len(),
+            to_ptr: to.as_ptr() as usize,
+            to_len: to.len(),
+        };
+        invoke(self.root, op).map(drop)
+    }
+
+    /// takes READ, WRITE and MUTATE on 'from'
+    pub fn hard_link(&self, from: &str, to: &str) -> SyscallResult<()> {
+        let op = DirectoryOp::LinkPath {
+            start: self.cwd,
+            from_ptr: from.as_ptr() as usize,
+            from_len: from.len(),
+            to_ptr: to.as_ptr() as usize,
+            to_len: to.len(),
+        };
+        invoke(self.root, op).map(drop)
+    }
 }
 
 /// opens a relative path that cannot leave 'dir'

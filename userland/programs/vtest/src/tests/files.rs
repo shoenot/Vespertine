@@ -1,8 +1,5 @@
 use std::fs::{
-    self,
-    Dir,
-    File,
-    OpenOptions,
+    self, Dir, File, OpenOptions, TryLockError,
 };
 use std::io::{
     self,
@@ -40,6 +37,8 @@ pub fn files_test() -> Result<(), Error> {
     native(&root.join("a.txt"))?;
     directories(root)?;
     open_directories(root)?;
+    links(root)?;
+    working_directory(root)?;
 
     fs::remove_dir_all(root)?;
     assert!(!root.exists());
@@ -185,5 +184,72 @@ fn open_directories(root: &Path) -> io::Result<()> {
     fs::write(held.join("keep"), "")?;
     assert_eq!(kind(dir.remove_file("keep")), ErrorKind::NotFound);
     assert!(held.join("keep").exists());
+    Ok(())
+}
+
+fn links(root: &Path) -> io::Result<()> {
+    let (first, second, taken) = (root.join("first"), root.join("second"), root.join("taken"));
+    fs::write(&first, "shared")?;
+    fs::write(&taken, "taken")?;
+
+    fs::hard_link(&first, &second)?;
+    assert_eq!(kind(fs::hard_link(&first, &taken)), ErrorKind::AlreadyExists);
+    assert_eq!(fs::metadata(&first)?.links(), 2);
+    assert_eq!(fs::metadata(&first)?.inode(), fs::metadata(&second)?.inode());
+
+    fs::write(&second, "changed")?;
+    fs::remove_file(&first)?;
+    assert_eq!(fs::read(&second)?, b"changed");
+    assert_eq!(fs::metadata(&second)?.links(), 1);
+
+    assert_eq!(kind(fs::rename_noreplace(&second, &taken)), ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&taken)?, b"taken");
+    fs::rename_noreplace(&second, &first)?;
+    assert!(first.exists() && !second.exists());
+    Ok(())
+}
+
+fn working_directory(root: &Path) -> io::Result<()> {
+    let before = std::env::current_dir()?;
+    let inside = before.join(root).join("work");
+    fs::create_dir(&inside)?;
+
+    assert_eq!(kind(std::env::set_current_dir(root.join("missing"))), ErrorKind::NotFound);
+    assert_eq!(kind(std::env::set_current_dir(root.join("taken"))), ErrorKind::NotADirectory);
+    std::env::set_current_dir(&inside)?;
+    assert_eq!(std::env::current_dir()?, inside);
+    fs::write("here", "x")?;
+    // vstd resolves from the same directory
+    let resolved = vstd::fs::resolve("here", AccessRights::READ);
+
+    std::env::set_current_dir(&before)?;
+    assert!(resolved.is_ok_and(|handle| vsys::sys_close(handle).is_ok()));
+    assert_eq!(fs::read(inside.join("here"))?, b"x");
+    Ok(())
+}
+
+fn locks(path: &Path) -> io::Result<()> {
+    let first = File::create(path)?;
+    let second = File::open(path)?;
+
+    first.lock_shared()?;
+    second.lock_shared()?;
+    // a failed conversion keeps the shared lock
+    assert!(matches!(first.try_lock(), Err(TryLockError::WouldBlock)));
+    second.unlock()?;
+    first.lock()?;
+    assert!(matches!(second.try_lock_shared(), Err(TryLockError::WouldBlock)));
+
+    // a clone is the same open file, so the lock lasts until both are gone
+    let clone = first.try_clone()?;
+    drop(first);
+    let waiter = std::thread::spawn(move || second.lock().map(|()| second));
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!waiter.is_finished());
+    drop(clone);
+    let second = waiter.join().expect("the waiter panicked")?;
+    assert!(matches!(File::open(path)?.try_lock_shared(), Err(TryLockError::WouldBlock)));
+    drop(second);
+    File::open(path)?.try_lock()?;
     Ok(())
 }

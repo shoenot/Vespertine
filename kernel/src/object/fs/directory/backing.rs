@@ -84,7 +84,7 @@ impl BackingDirectory for ServiceBackingDir {
         Err(InvocationError::UnsupportedOperation)
     }
     async fn rename(
-        &self, _: Name<'_>, _: Rights, _: &dyn BackingDirectory, _: Name<'_>, _: Rights, _: bool, _: CommitAt,
+        &self, _: Name<'_>, _: Rights, _: &dyn BackingDirectory, _: Name<'_>, _: Rights, _: RenameOptions, _: CommitAt,
     ) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }

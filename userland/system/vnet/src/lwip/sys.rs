@@ -13,8 +13,10 @@ use std::random::{
 use std::sync::OnceLock;
 use vstd::time::get_monotonic_time;
 
+use vstd::net::protocol::address_bytes;
+
 use crate::lwip::{
-    ip_addr_to_v6_bytes,
+    ip_address,
     raw,
 };
 
@@ -43,8 +45,9 @@ unsafe extern "C" fn vespertine_lwip_tcp_isn(
 ) -> u32 {
     // SAFETY: lwIP passes pointers to ip addresses
     let (local_addr, remote_addr) = unsafe { (&*local_addr, &*remote_addr) };
-    let local = ip_addr_to_v6_bytes(local_addr);
-    let remote = ip_addr_to_v6_bytes(remote_addr);
+    let bytes = |address| address_bytes(ip_address(address).expect("a connection has IP addresses"));
+    let local = bytes(local_addr);
+    let remote = bytes(remote_addr);
 
     let mut connection = [0u8; 36];
     connection[..16].copy_from_slice(&local);

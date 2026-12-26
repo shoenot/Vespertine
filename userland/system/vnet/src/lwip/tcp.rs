@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::future::poll_fn;
 use std::net::Ipv4Addr;
+use std::net::SocketAddr;
 use std::ptr::{
     self,
     NonNull,
@@ -21,6 +22,7 @@ use super::{
     Pbuf,
     TransportError,
     raw,
+    ip_address,
 };
 use crate::interface::from_ipv4;
 use crate::stack::Stack;
@@ -30,6 +32,13 @@ enum Pcb {
     Owned(NonNull<raw::tcp_pcb>),
     Released,
     Failed(TransportError),
+}
+
+#[derive(Clone, Copy)]
+pub struct Options {
+    pub no_delay: bool,
+    pub keep_alive: bool,
+    pub ttl: u8,
 }
 
 /// what lwIP's callbacks reach through the pcb's argument
@@ -311,6 +320,33 @@ impl TcpConnection {
         state.release_finished();
         self.stack.reschedule();
         Ok(())
+    }
+
+    /// (local, remote)
+    pub fn addresses(&self) -> LwIPResult<(SocketAddr, SocketAddr)> {
+        let pcb = self.state.borrow().live_pcb()?;
+        let pcb = unsafe { pcb.as_ref() };
+        let address = |ip: &raw::ip_addr_t| ip_address(ip).ok_or(TransportError::Internal);
+        Ok((SocketAddr::new(address(&pcb.local_ip)?, pcb.local_port), SocketAddr::new(address(&pcb.remote_ip)?, pcb.remote_port)))
+    }
+
+    pub fn configure(&self, options: Options) {
+        let pcb = self.state.borrow().pcb;
+        let Pcb::Owned(mut pcb) = pcb else { return };
+        let set = |bits: u32, bit: u32, enabled: bool| if enabled { bits | bit } else { bits & !bit };
+        let flush = {
+            let pcb = unsafe { pcb.as_mut() };
+            let delayed = u32::from(pcb.flags) & raw::TF_NODELAY == 0;
+            pcb.flags = set(pcb.flags.into(), raw::TF_NODELAY, options.no_delay) as _;
+            pcb.so_options = set(pcb.so_options.into(), raw::SOF_KEEPALIVE, options.keep_alive) as _;
+            pcb.ttl = options.ttl;
+            delayed && options.no_delay
+        };
+        if flush {
+            // send what was being held back. lwIP's timer retries a failed output
+            unsafe { raw::tcp_output(pcb.as_ptr()) };
+            self.stack.reschedule();
+        }
     }
 }
 

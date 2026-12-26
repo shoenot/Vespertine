@@ -30,12 +30,7 @@ use crate::object::{
     KernelObject,
 };
 use crate::storage::fs::backing::{
-    AncestryClock,
-    BackingDirectory,
-    CommitAt,
-    CreateKind,
-    Page,
-    RemoveKind,
+    AncestryClock, BackingDirectory, CommitAt, CreateKind, Page, RemoveKind, RenameOptions,
 };
 use crate::sync::RwLock;
 
@@ -165,7 +160,7 @@ impl BackingDirectory for MemDir {
 
     // a slot must refuse before ever reaching the backing, so this answer would show it didn't
     async fn rename(
-        &self, _: Name<'_>, _: Authority, _: &dyn BackingDirectory, _: Name<'_>, _: Authority, _: bool, _: CommitAt,
+        &self, _: Name<'_>, _: Authority, _: &dyn BackingDirectory, _: Name<'_>, _: Authority, _: RenameOptions, _: CommitAt,
     ) -> Result<()> {
         Err(Error::UnsupportedOperation)
     }
@@ -246,7 +241,7 @@ async fn test_slot_cannot_remove_or_rename() {
     assert_eq!(edit(&ns, "/home/a", PathOp::Unlink).await.err(), Some(Error::AccessDenied));
     let from = Path::new("/home/a").unwrap();
     let to = Path::new("/home/b").unwrap();
-    assert_eq!(ns.rename(Start::Root, from, to).await, Err(Error::AccessDenied));
+    assert_eq!(ns.rename(Start::Root, from, to, true).await, Err(Error::AccessDenied));
     assert!(state.has("a") && !state.has("b"));
 }
 

@@ -50,6 +50,7 @@ use crate::{
     klogln,
     klogln_serial,
 };
+use crate::object::file_lock::LockKind;
 
 pub fn kernel_register_obj(obj: KObj, init_rights: AccessRights) -> HandleID {
     current_process().expect("No active process").handles.write().insert(obj, init_rights)
@@ -172,6 +173,8 @@ impl FileDescription {
         self.inner.change_metadata(change).await?;
         Ok(0)
     }
+
+    fn lock_owner(&self) -> usize { core::ptr::from_ref(self).addr() }
 }
 
 #[async_trait]
@@ -246,6 +249,25 @@ impl KernelObject for FileDescription {
                 };
                 self.change_metadata(change).await
             },
+            Invocation::File(FileOp::Lock { exclusive, wait }) => {
+                if (authority.rights & (AccessRights::READ | AccessRights::WRITE)).is_empty() {
+                    return Err(InvocationError::AccessDenied);
+                }
+                let locks = self.inner.locks().ok_or(InvocationError::UnsupportedOperation)?;
+                let kind = if *exclusive { LockKind::Exclusive } else { LockKind::Shared };
+                if locks.try_acquire(self.lock_owner(), kind) {
+                    return Ok(0);
+                }
+                if !*wait {
+                    return Err(InvocationError::WouldBlock);
+                }
+                ctx.wait(async { Ok(locks.acquire(self.lock_owner(), kind).await) }).await?;
+                Ok(0)
+            },
+            Invocation::File(FileOp::Unlock) => {
+                self.inner.locks().ok_or(InvocationError::UnsupportedOperation)?.release(self.lock_owner());
+                Ok(0)
+            },
             _ => self.inner.invoke(invocation, authority, ctx).await,
         }
     }
@@ -258,5 +280,13 @@ impl KernelObject for FileDescription {
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> InvocationResult<()> {
         self.inner.copy_file_into_vmo(offset, bytes, backing).await
+    }
+}
+
+impl Drop for FileDescription {
+    fn drop(&mut self) {
+        if let Some(locks) = self.inner.locks() {
+            locks.release(self.lock_owner());
+        }
     }
 }

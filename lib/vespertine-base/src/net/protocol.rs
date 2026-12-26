@@ -1,4 +1,9 @@
-use std::num::NonZeroU32;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt;
+use core::num::NonZeroU32;
+use core::net::{IpAddr, Ipv6Addr};
 
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_NETWORK_CONNECT;
@@ -6,34 +11,30 @@ use vespertine_abi::{
     AccessRights,
     Signal,
 };
+use vpacket::packet::RecordDescriptor;
 use vpacket::packet::record::{
+    Field,
     NUMBER,
     TEXT,
-};
-
-use crate::packet::record::{
-    Field,
+    BYTES,
     encode_record,
 };
-use crate::packet::{
-    RecordDescriptor,
-    ServiceDescriptor,
-};
+
 use crate::portal::PortalOfferId;
 use crate::{
     Error,
-    ErrorKind,
-    StdResult,
+    ServiceDescriptor,
 };
 
 pub const NETWORK_SERVICE: ServiceDescriptor =
     ServiceDescriptor { path: "/Services/Network", capability: CAP_NETWORK_CONNECT, rights: AccessRights::READ.union(AccessRights::WRITE) };
 
-pub const VERSION: u64 = 2;
+pub const VERSION: u64 = 3;
 
 pub const OP_HELLO: u32 = 1;
 pub const OP_OPEN: u32 = 2;
 pub const OP_CLOSE: u32 = 3;
+pub const OP_RESOLVE: u32 = 4;
 
 pub const MAX_HOST_LEN: usize = 253;
 
@@ -51,7 +52,6 @@ pub const EVENT_RIGHTS: AccessRights = AccessRights::MUTATE;
 pub const REGION_RIGHTS: AccessRights = AccessRights::READ.union(AccessRights::WRITE).union(AccessRights::MUTATE);
 
 pub mod region {
-    // Fixed for version 2. Negotiate sizes before mapping in a future version.
     pub const RECEIVE_LEN: usize = 256 * 1024;
     pub const SEND_LEN: usize = 256 * 1024;
 
@@ -60,11 +60,27 @@ pub mod region {
     pub const RECEIVE_TAIL: usize = 4;
     pub const SEND_HEAD: usize = 8;
 
+    pub const LOCAL_PORT: usize = 12;
+    pub const LOCAL_ADDRESS: usize = 16;
+    pub const REMOTE_ADDRESS: usize = 32;
+    pub const REMOTE_PORT: usize = 48;
+
     // written by the client
     pub const RECEIVE_HEAD: usize = 64;
     pub const SEND_TAIL: usize = 68;
     /// nonzero once the client has published its last byte
     pub const SEND_FINISHED: usize = 72;
+
+    /// NO_DELAY and KEEP_ALIVE
+    pub const OPTIONS: usize = 76;
+    /// 0 for DEFAULT_TTL
+    pub const TTL: usize = 80;
+
+    /// send small writes right away instead of gathering them
+    pub const NO_DELAY: u32 = 1;
+    /// probe an idle peer
+    pub const KEEP_ALIVE: u32 = 2;
+    pub const DEFAULT_TTL: u8 = 255;
 
     pub const RECEIVE_RING: usize = 4096;
     pub const SEND_RING: usize = RECEIVE_RING + RECEIVE_LEN;
@@ -91,6 +107,14 @@ pub const OPENED_RECORD: RecordDescriptor = RecordDescriptor {
     version: 1,
     fields: &[("id", NUMBER), ("region", NUMBER)],
 };
+
+const RESOLVE_RECORD: RecordDescriptor =
+    RecordDescriptor { id: TYPE_FIRST_RECORD + 4, name: "vespertine.network.Resolve", version: 1, fields: &[("host", TEXT)] };
+
+pub const RESOLVED_RECORD: RecordDescriptor =
+    RecordDescriptor { id: TYPE_FIRST_RECORD + 5, name: "vespertine.network.Resolved", version: 1, fields: &[("addresses", BYTES)] };
+
+pub const REPLY_RECORDS: [RecordDescriptor; 2] = [OPENED_RECORD, RESOLVED_RECORD];
 
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +160,50 @@ pub struct Opened {
     pub region: PortalOfferId,
 }
 
-fn invalid(what: &str) -> Error { Error::invalid_encoding(format!("bad network {what}")) }
+#[derive(Debug, Clone)]
+pub struct Resolve {
+    pub host: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub addresses: Vec<IpAddr>,
+}
+
+pub fn address_bytes(address: IpAddr) -> [u8; 16] {
+    match address {
+        IpAddr::V4(address) => address.to_ipv6_mapped().octets(),
+        IpAddr::V6(address) => address.octets(),
+    }
+}
+
+pub fn address_from_bytes(bytes: [u8; 16]) -> IpAddr { Ipv6Addr::from(bytes).to_canonical() }
+
+pub(super) fn check_host(host: &str) -> Result<(), Error> {
+    if host.is_empty() || host.len() > MAX_HOST_LEN || host.contains('\0') {
+        return Err(vpacket::Error::invalid_argument("invalid host name".into()).into());
+    }
+    Ok(())
+}
+
+fn invalid(what: &str) -> Error { vpacket::Error::invalid_encoding(format!("bad network {what}")).into() }
+
+impl fmt::Display for Failure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Internal => "the network service failed",
+            Self::InvalidRequest => "the network service rejected the request",
+            Self::VersionMismatch => "the network service speaks another protocol version",
+            Self::TooManyConnections => "too many open connections",
+            Self::HostNotFound => "host not found",
+            Self::Unreachable => "no route to the host",
+            Self::Refused => "the host refused the connection",
+            Self::Reset => "the peer reset the connection",
+            Self::TimedOut => "the connection timed out",
+            Self::ResourceExhausted => "network resources exhausted",
+        })
+    }
+}
 
 impl Failure {
     pub fn code(self) -> NonZeroU32 { NonZeroU32::new(self as u32).expect("failures start at 1") }
@@ -154,24 +221,6 @@ impl Failure {
             10 => Self::ResourceExhausted,
             _ => Self::Internal,
         }
-    }
-}
-
-impl From<Failure> for Error {
-    fn from(failure: Failure) -> Self {
-        let (kind, message) = match failure {
-            Failure::Internal => (ErrorKind::Io, "the network service failed"),
-            Failure::InvalidRequest => (ErrorKind::InvalidArgument, "the network service rejected the request"),
-            Failure::VersionMismatch => (ErrorKind::UnsupportedOperation, "the network service speaks another protocol version"),
-            Failure::TooManyConnections => (ErrorKind::PoolExhausted, "too many open connections"),
-            Failure::HostNotFound => (ErrorKind::NotFound, "host not found"),
-            Failure::Unreachable => (ErrorKind::NetworkUnreachable, "no route to the host"),
-            Failure::Refused => (ErrorKind::ConnectionRefused, "the host refused the connection"),
-            Failure::Reset => (ErrorKind::ConnectionReset, "the peer reset the connection"),
-            Failure::ResourceExhausted => (ErrorKind::PoolExhausted, "network resources exhausted"),
-            Failure::TimedOut => (ErrorKind::TimedOut, "the connection timed out"),
-        };
-        Error::new(kind, message.into())
     }
 }
 
@@ -198,12 +247,12 @@ impl ConnectionState {
 }
 
 impl Hello {
-    pub fn encode(&self) -> StdResult<Vec<u8>> {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let numbers = [self.version, self.pool as u64, self.bell as u64];
         Ok(encode_record(HELLO_RECORD, &numbers.map(Field::Number))?)
     }
 
-    pub fn decode(bytes: &[u8]) -> StdResult<Self> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let fields = HELLO_RECORD.decode_argument(bytes)?;
         let [Field::Number(version), Field::Number(pool), Field::Number(bell)] = fields[..] else { return Err(invalid("hello")) };
         Ok(Self { version, pool: pool as PortalOfferId, bell: bell as PortalOfferId })
@@ -211,12 +260,12 @@ impl Hello {
 }
 
 impl Open {
-    pub fn encode(&self) -> StdResult<Vec<u8>> {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let fields = [Field::Text(&self.host), Field::Number(u64::from(self.port)), Field::Number(self.event as u64)];
         Ok(encode_record(OPEN_RECORD, &fields)?)
     }
 
-    pub fn decode(bytes: &[u8]) -> StdResult<Self> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let fields = OPEN_RECORD.decode_argument(bytes)?;
         let [Field::Text(host), Field::Number(port), Field::Number(event)] = fields[..] else {
             return Err(invalid("open request"));
@@ -230,15 +279,40 @@ impl Open {
 }
 
 impl Opened {
-    pub fn encode(&self) -> StdResult<Vec<u8>> {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
         let numbers = [u64::from(self.id), self.region as u64];
         Ok(encode_record(OPENED_RECORD, &numbers.map(Field::Number))?)
     }
 
-    pub fn decode(bytes: &[u8]) -> StdResult<Self> {
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let fields = OPENED_RECORD.decode_argument(bytes)?;
         let [Field::Number(id), Field::Number(region)] = fields[..] else { return Err(invalid("opened reply")) };
         let id = u32::try_from(id).map_err(|_| invalid("connection id"))?;
         Ok(Self { id, region: region as PortalOfferId })
+    }
+}
+
+impl Resolve {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> { Ok(encode_record(RESOLVE_RECORD, &[Field::Text(&self.host)])?) }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let fields = RESOLVE_RECORD.decode_argument(bytes)?;
+        let [Field::Text(host)] = fields[..] else { return Err(invalid("resolve request")) };
+        check_host(host)?;
+        Ok(Self { host: host.into() })
+    }
+}
+
+impl Resolved {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        let bytes: Vec<u8> = self.addresses.iter().flat_map(|&address| address_bytes(address)).collect();
+        Ok(encode_record(RESOLVED_RECORD, &[Field::Bytes(&bytes)])?)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let fields = RESOLVED_RECORD.decode_argument(bytes)?;
+        let [Field::Bytes(bytes)] = fields[..] else { return Err(invalid("resolved reply")) };
+        let (addresses, []) = bytes.as_chunks::<16>() else { return Err(invalid("address length")) };
+        Ok(Self { addresses: addresses.iter().map(|&address| address_from_bytes(address)).collect() })
     }
 }

@@ -43,9 +43,7 @@ use crate::object::{
 use crate::process::current_process;
 use crate::read_consistently;
 use crate::storage::fs::backing::{
-    CommitAt,
-    RemoveKind,
-    RootIssuer,
+    CommitAt, RemoveKind, RenameOptions, RootIssuer,
 };
 
 #[derive(Debug)]
@@ -273,12 +271,21 @@ impl KernelObject for ProcessNamespace {
                     None => Ok(0),
                 };
             },
-            Invocation::Directory(DirectoryOp::RenamePath { start, from_ptr, from_len, to_ptr, to_len }) => {
+            Invocation::Directory(
+                DirectoryOp::RenamePath { start, from_ptr, from_len, to_ptr, to_len } |
+                DirectoryOp::RenamePathNew { start, from_ptr, from_len, to_ptr, to_len } |
+                DirectoryOp::LinkPath { start, from_ptr, from_len, to_ptr, to_len },
+            ) => {
                 let from = copy_path(from_ptr, from_len, ctx)?;
                 let to = copy_path(to_ptr, to_len, ctx)?;
                 let cwd = checked_cwd(start, !from.starts_with('/') || !to.starts_with('/'))?;
                 let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
-                checked.rename(start, Path::new(&from)?, Path::new(&to)?).await?;
+                let (from, to) = (Path::new(&from)?, Path::new(&to)?);
+                match op {
+                    Invocation::Directory(DirectoryOp::LinkPath { .. }) => checked.link(start, from, to).await?,
+                    Invocation::Directory(DirectoryOp::RenamePathNew { .. }) => checked.rename(start, from, to, false).await?,
+                    _ => checked.rename(start, from, to, true).await?,
+                }
                 return Ok(0);
             },
             Invocation::Directory(DirectoryOp::OpenAny {
@@ -431,7 +438,7 @@ impl KernelObject for DirectoryLocation {
                     destination.as_ref(),
                     Name::new(&name.name)?,
                     target_rights,
-                    false,
+                    RenameOptions { directory_required: false, replace: true },
                     CommitAt::HeldDirectory,
                 )
                 .await?;

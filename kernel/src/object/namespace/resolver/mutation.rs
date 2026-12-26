@@ -6,9 +6,7 @@ use vespertine_abi::{
 use super::*;
 use crate::read_consistently;
 use crate::storage::fs::backing::{
-    CommitAt,
-    CreateKind,
-    RemoveKind,
+    CommitAt, CreateKind, RemoveKind, RenameOptions,
 };
 
 struct Target<'a> {
@@ -98,32 +96,40 @@ impl NamespaceCap {
         Err(Error::WouldBlock)
     }
 
-    pub(super) async fn rename(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>) -> Result<()> {
+    async fn pair<'a>(&self, start: &Start<'_>, from: Path<'a>, to: Path<'a>) -> Result<(Target<'a>, Target<'a>, CommitAt)> {
+        read_consistently!(attempt, {
+            let source = self.target(attempt, start, from).await?;
+            let dest = self.target(attempt, start, to).await?;
+            if source.slot.is_some() || dest.slot.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            if !source.parent.same_binding(&dest.parent) {
+                return Err(Error::CrossDeviceLink);
+            }
+            let at = attempt.commit_at(&source.dir)?;
+            Ok((source, dest, at))
+        })
+    }
+
+    pub(super) async fn rename(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>, replace: bool) -> Result<()> {
         for _ in 0..4 {
-            let (source, dest, at) = read_consistently!(attempt, {
-                let source = self.target(attempt, &start, from).await?;
-                let dest = self.target(attempt, &start, to).await?;
-                if source.slot.is_some() || dest.slot.is_some() {
-                    return Err(Error::AccessDenied);
-                }
-                if !source.parent.same_binding(&dest.parent) {
-                    return Err(Error::CrossDeviceLink);
-                }
-                let at = attempt.commit_at(&source.dir)?;
-                Ok((source, dest, at))
-            })?;
-            let result = source
-                .dir
-                .rename(
-                    source.name,
-                    source.held,
-                    dest.dir.as_ref(),
-                    dest.name,
-                    dest.held,
-                    source.directory_required || dest.directory_required,
-                    at,
-                )
-                .await;
+            let (source, dest, at) = self.pair(&start, from, to).await?;
+            let options = RenameOptions { directory_required: source.directory_required || dest.directory_required, replace };
+            let result = source.dir.rename(source.name, source.held, dest.dir.as_ref(), dest.name, dest.held, options, at).await;
+            if result != Err(Error::StalePrecondition) {
+                return result;
+            }
+        }
+        Err(Error::WouldBlock)
+    }
+
+    pub(super) async fn link(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>) -> Result<()> {
+        for _ in 0..4 {
+            let (source, dest, at) = self.pair(&start, from, to).await?;
+            if source.directory_required || dest.directory_required {
+                return Err(Error::NotDirectory);
+            }
+            let result = source.dir.link(source.name, source.held, dest.dir.as_ref(), dest.name, dest.held, at).await;
             if result != Err(Error::StalePrecondition) {
                 return result;
             }

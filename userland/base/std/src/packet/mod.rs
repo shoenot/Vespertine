@@ -6,15 +6,12 @@ use vespertine_abi::packet::{
     KIND_VALUE,
     MAX_PIPE_PACKET_CONTENT,
 };
-use vespertine_abi::{
-    AccessRights,
-    CapabilityID,
-    HandleID,
-};
+use vespertine_abi::HandleID;
 use vpacket::packet::ServiceClient as PacketClient;
 pub use vpacket::packet::*;
+pub use vespertine_base::ServiceDescriptor;
+use vespertine_base::fs::PathBase;
 
-use crate::fs::resolve_from;
 use crate::socket::Socket;
 use vpacket::io::IoError;
 use vsys::SysError;
@@ -25,7 +22,6 @@ use crate::{
     Read,
     Write,
     env,
-    portal,
 };
 
 const BYTE_CHUNK_SIZE: usize = 32 * 1024;
@@ -66,19 +62,10 @@ where
     pub fn is_open(&self) -> bool { self.0.transport().is_some() }
 }
 
-pub struct ServiceDescriptor {
-    pub path: &'static str,
-    pub capability: CapabilityID,
-    pub rights: AccessRights,
-}
-
-impl ServiceDescriptor {
-    pub(crate) fn open_socket(self, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
-        let portal = resolve_from(self.path, root, cwd, AccessRights::READ)?;
-        let session = portal::connect(portal, self.capability, self.rights);
-        let _ = vsys::sys_close(portal);
-        Ok(Socket::from_handle(session?))
-    }
+fn open_service(service: ServiceDescriptor, root: HandleID, cwd: HandleID) -> Result<Socket, Error> {
+    service
+        .connect(PathBase { root, cwd })
+        .map_err(|error| Error::from(error).context(format_args!("cannot connect to '{}'", service.path)))
 }
 
 impl ServiceClient<Socket> {
@@ -87,7 +74,7 @@ impl ServiceClient<Socket> {
     }
 
     pub fn connect_from(service: ServiceDescriptor, root: HandleID, cwd: HandleID) -> Result<Self, Error> {
-        Ok(Self::from_transport(service.open_socket(root, cwd)?))
+        Ok(Self::from_transport(open_service(service, root, cwd)?))
     }
 
     pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Self::connect_from(service, env::root(), env::cwd()) }
@@ -103,7 +90,7 @@ pub(crate) fn kernel_reply_error(error: CallError) -> Error {
 pub struct ServiceSender(Option<Socket>);
 
 impl ServiceSender {
-    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self(Some(service.open_socket(env::root(), env::cwd())?))) }
+    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self(Some(open_service(service, env::root(), env::cwd())?))) }
 
     pub fn from_handle(handle: vespertine_abi::HandleID) -> Self { Self(Some(Socket::from_handle(handle))) }
 

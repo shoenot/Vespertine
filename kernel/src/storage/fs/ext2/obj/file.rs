@@ -80,6 +80,7 @@ use crate::sync::{
     RwLock,
 };
 use crate::time::get_realtime;
+use crate::object::file_lock::FileLocks;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
 
@@ -91,6 +92,7 @@ pub struct Ext2File {
     pub file_vmo: Arc<FileVmo>,
     reservations: Mutex<BTreeMap<usize, u32>>,
     self_ref: Weak<Self>,
+    locks: FileLocks
 }
 
 const MAX_PAGE_BLOCKS: usize = PAGE_SIZE_4K / 1024;
@@ -223,6 +225,7 @@ impl Ext2File {
                 file_vmo: FileVmo::new(node),
                 reservations: Mutex::new(BTreeMap::new()),
                 self_ref: me.clone(),
+                locks: FileLocks::new(),
             }
         });
         active.insert(inode_num, Arc::downgrade(&file));
@@ -710,6 +713,8 @@ impl KernelFile for Ext2File {
     }
 
     async fn fs_stats(&self) -> Result<FsStats, InvocationError> { Ok(self.fs.stats()) }
+
+    fn locks(&self) -> Option<&FileLocks> { Some(&self.locks) }
 }
 
 #[async_trait]

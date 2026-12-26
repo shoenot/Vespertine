@@ -99,5 +99,11 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
             unsafe { (*current_thread()).name = name };
             Ok(0)
         },
+        LocalOp::ReplaceHandle { target, source } => {
+            // the old object must not be dropped under the table's lock
+            let replaced = process.handles.write().replace(target, source)?;
+            drop(replaced);
+            Ok(0)
+        },
     }
 }

@@ -89,3 +89,7 @@ impl Write for SocketTryWriter<'_> {
 
     fn write(&self, buf: &[u8]) -> Result<usize, Error> { Ok(sys_socket_try_write(self.0.handle(), buf.as_ptr(), buf.len())?) }
 }
+
+impl From<Handle> for Socket {
+    fn from(handle: Handle) -> Self { Self(handle) }
+}

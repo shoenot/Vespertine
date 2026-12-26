@@ -15,7 +15,7 @@ use vsys::{
     sys_invoke,
 };
 
-use crate::mutex::Mutex;
+use vespertine_base::Mutex;
 
 const CHUNK_SIZE: usize = 1024 * 1024;
 const RUN_CLASSES: usize = 5; // 4, 8, 16, 32 and 64 KiB

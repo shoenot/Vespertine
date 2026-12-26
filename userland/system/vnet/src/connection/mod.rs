@@ -25,6 +25,7 @@ use vstd::net::protocol::{
     Open,
     READABLE,
     WRITABLE,
+    address_bytes,
     region,
 };
 use vstd::vmo::SharedVmo;
@@ -40,11 +41,15 @@ use crate::lwip::{
 };
 use crate::notify::Notify;
 use crate::stack::Stack;
+use crate::lwip::tcp::Options;
+use crate::lwip::raw;
 
 const CHUNK: usize = 16 * 1024;
 const LINGER_NS: u64 = 30_000_000_000;
 
-fn failure(error: TransportError) -> Failure {
+const _: () = assert!(raw::TCP_TTL == region::DEFAULT_TTL as u32);
+
+pub fn failure(error: TransportError) -> Failure {
     match error {
         TransportError::Refused => Failure::Refused,
         TransportError::Reset => Failure::Reset,
@@ -195,6 +200,7 @@ impl Transfer {
         self.control.phase.set(Phase::Connecting);
         let tcp = TcpConnection::connect(address, open.port, stack).await.map_err(failure)?;
         self.control.phase.set(Phase::Established);
+        self.publish_addresses(&tcp)?;
         self.set_state(ConnectionState::Open)?;
         // drain already received pbufs before publishing a concurrent reset
         race(try_join(self.receive(&tcp), self.send(&tcp)), async { Err(failure(tcp.failure().await)) }).await
@@ -203,6 +209,26 @@ impl Transfer {
     fn set_state(&self, state: ConnectionState) -> Result<(), Failure> {
         self.region.atomic::<AtomicU32>(region::STATE).store(state.to_word(), Ordering::Release);
         self.raise(READABLE | WRITABLE)
+    }
+
+    fn publish_addresses(&self, tcp: &TcpConnection) -> Result<(), Failure> {
+        let (local, remote) = tcp.addresses().map_err(failure)?;
+        for (address, at, port) in
+            [(local, region::LOCAL_ADDRESS, region::LOCAL_PORT), (remote, region::REMOTE_ADDRESS, region::REMOTE_PORT)]
+        {
+            self.region.copy_in(at, &address_bytes(address.ip()));
+            self.region.atomic::<AtomicU32>(port).store(address.port().into(), Ordering::Relaxed);
+        }
+        Ok(())
+    }
+
+    fn configure(&self, tcp: &TcpConnection) {
+        let options = self.region.atomic::<AtomicU32>(region::OPTIONS).load(Ordering::Acquire);
+        let ttl = match self.region.atomic::<AtomicU32>(region::TTL).load(Ordering::Acquire) as u8 {
+            0 => region::DEFAULT_TTL,
+            ttl => ttl,
+        };
+        tcp.configure(Options { no_delay: options & region::NO_DELAY != 0, keep_alive: options & region::KEEP_ALIVE != 0, ttl });
     }
 
     fn raise(&self, signals: Signal) -> Result<(), Failure> { self.event.update(signals, Signal::new()).map_err(|_| Failure::Internal) }

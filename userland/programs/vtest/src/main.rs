@@ -1,4 +1,4 @@
-#![feature(vespertine_ext, dirfd)]
+#![feature(vespertine_ext, dirfd, rename_noreplace)]
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
@@ -37,6 +37,7 @@ fn run(out: &mut PacketOutput) -> Result<(), Error> {
         "files" => tests::files_test()?,
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
+        "network-std" => tests::network_std_test()?,
         "network-echo" => tests::network_echo_test()?,
         "network-cancel" => tests::network_cancel_test()?,
         "network-reuse" => tests::network_reuse_test()?,
