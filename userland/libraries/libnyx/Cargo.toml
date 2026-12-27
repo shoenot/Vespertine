@@ -8,8 +8,8 @@ test = false
 bench = false
 
 [features]
-hash = ["dep:sha2"]
-std = ["hash"]
+# building packages and the repository index
+build = ["dep:sha2"]
 
 [dependencies]
 vconfig = { workspace = true }

@@ -1,19 +1,22 @@
-use core::ffi::{
+use std::ffi::{
     CStr,
     c_char,
     c_int,
 };
 
 use vrand::Blake2s256;
-use std::sync::OnceLock;
-use vstd::builtin::{
-    random_bytes,
-    random_u64,
+use std::random::{
+    Rng,
+    SystemRng,
+    random,
 };
+use std::sync::OnceLock;
 use vstd::time::get_monotonic_time;
 
+use vstd::net::protocol::address_bytes;
+
 use crate::lwip::{
-    ip_addr_to_v6_bytes,
+    ip_address,
     raw,
 };
 
@@ -24,7 +27,7 @@ static TCP_SECRET: OnceLock<[u8; 32]> = OnceLock::new();
 extern "C" fn sys_now() -> u32 { (get_monotonic_time().expect("reading the monotonic clock") / 1_000_000) as u32 }
 
 #[unsafe(no_mangle)]
-extern "C" fn vespertine_lwip_rand() -> u32 { random_u64() as u32 }
+extern "C" fn vespertine_lwip_rand() -> u32 { random(..) }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn vespertine_lwip_assert(message: *const c_char, file: *const c_char, line: c_int) -> ! {
@@ -42,8 +45,9 @@ unsafe extern "C" fn vespertine_lwip_tcp_isn(
 ) -> u32 {
     // SAFETY: lwIP passes pointers to ip addresses
     let (local_addr, remote_addr) = unsafe { (&*local_addr, &*remote_addr) };
-    let local = ip_addr_to_v6_bytes(local_addr);
-    let remote = ip_addr_to_v6_bytes(remote_addr);
+    let bytes = |address| address_bytes(ip_address(address).expect("a connection has IP addresses"));
+    let local = bytes(local_addr);
+    let remote = bytes(remote_addr);
 
     let mut connection = [0u8; 36];
     connection[..16].copy_from_slice(&local);
@@ -53,7 +57,7 @@ unsafe extern "C" fn vespertine_lwip_tcp_isn(
 
     let secret = TCP_SECRET.get_or_init(|| {
         let mut bytes = [0u8; 32];
-        random_bytes(&mut bytes);
+        SystemRng.fill_bytes(&mut bytes);
         bytes
     });
     let digest = Blake2s256::keyed_hash(secret, &connection).expect("a 32-byte key is allowed");

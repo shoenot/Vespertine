@@ -1,5 +1,3 @@
-use alloc::vec::Vec;
-
 use vespertine_abi::key::{
     KeyCode,
     KeyEvent,
@@ -40,7 +38,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
     match event.code {
         KeyCode::Enter | KeyCode::KpEnter => {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[13;{}u", mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[13;{}u", mod_param).as_bytes());
             } else {
                 out.push(b'\r');
             }
@@ -48,7 +46,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         },
         KeyCode::Tab => {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[9;{}u", mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[9;{}u", mod_param).as_bytes());
             } else {
                 out.push(b'\t');
             }
@@ -56,7 +54,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         },
         KeyCode::Backspace => {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[127;{}u", mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[127;{}u", mod_param).as_bytes());
             } else {
                 out.push(b'\x08');
             }
@@ -64,7 +62,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         },
         KeyCode::Escape => {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[27;{}u", mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[27;{}u", mod_param).as_bytes());
             } else {
                 out.push(b'\x1b');
             }
@@ -90,15 +88,15 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
     if let Some((final_char, tilde_num)) = nav {
         if tilde_num > 0 {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[{};{}~", tilde_num, mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[{};{}~", tilde_num, mod_param).as_bytes());
             } else {
-                out.extend_from_slice(alloc::format!("\x1b[{}~", tilde_num).as_bytes());
+                out.extend_from_slice(format!("\x1b[{}~", tilde_num).as_bytes());
             }
         } else {
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[1;{}{}", mod_param, final_char).as_bytes());
+                out.extend_from_slice(format!("\x1b[1;{}{}", mod_param, final_char).as_bytes());
             } else {
-                out.extend_from_slice(alloc::format!("\x1b[{}", final_char).as_bytes());
+                out.extend_from_slice(format!("\x1b[{}", final_char).as_bytes());
             }
         }
         return;
@@ -122,9 +120,9 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         if f_idx <= 4 {
             let ch = (b'P' + (f_idx - 1)) as char;
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[1;{}{}", mod_param, ch).as_bytes());
+                out.extend_from_slice(format!("\x1b[1;{}{}", mod_param, ch).as_bytes());
             } else {
-                out.extend_from_slice(alloc::format!("\x1bO{}", ch).as_bytes());
+                out.extend_from_slice(format!("\x1bO{}", ch).as_bytes());
             }
         } else {
             let num = match f_idx {
@@ -139,9 +137,9 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
                 _ => unreachable!(),
             };
             if mod_param > 1 {
-                out.extend_from_slice(alloc::format!("\x1b[{};{}~", num, mod_param).as_bytes());
+                out.extend_from_slice(format!("\x1b[{};{}~", num, mod_param).as_bytes());
             } else {
-                out.extend_from_slice(alloc::format!("\x1b[{}~", num).as_bytes());
+                out.extend_from_slice(format!("\x1b[{}~", num).as_bytes());
             }
         }
         return;
@@ -181,7 +179,7 @@ pub fn translate_key_event(event: &KeyEvent, out: &mut Vec<u8>) {
         }
 
         if event.unicode != '\0' {
-            out.extend_from_slice(alloc::format!("\x1b[{};{}u", event.unicode as u32, mod_param).as_bytes());
+            out.extend_from_slice(format!("\x1b[{};{}u", event.unicode as u32, mod_param).as_bytes());
             return;
         }
     }

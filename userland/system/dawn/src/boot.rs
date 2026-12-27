@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
@@ -21,7 +18,6 @@ use vstd::exec::{
 use vstd::fs::{
     link_object,
     open_directory_from,
-    resolve_from,
 };
 use vstd::log::SystemLog;
 use vstd::prelude::*;
@@ -213,7 +209,7 @@ pub const PROVIDERS: &[Provider] = &[
 pub const NETWORK: Provider = Provider { name: "vnet", memory: 64 * MIB, trees: &[], services: &["Log"], devices: &[("Link0", R::READ)] };
 
 pub struct Running {
-    pub name: alloc::string::String,
+    pub name: String,
     pub process: Process,
 }
 
@@ -247,7 +243,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
     }
 
     let executable = format!("/Volumes/Root/System/Core/{}", provider.name);
-    let executable = Owned::new(resolve_from(&Path::new(&executable), view.handle(), HandleID::NONE, R::READ | R::EXECUTE)?);
+    let executable = Owned::open(view, &executable, R::READ | R::EXECUTE)?;
 
     let publisher = Owned::new(sys_duplicate(caps.service_publish, R::CREATE, R::new())?);
 
@@ -258,7 +254,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
         identity: issue::system(),
         pool: create_pool(caps.memory, provider.memory)?,
         view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
-        slots: alloc::vec![
+        slots: vec![
             Slot {
                 delegation: Delegation::Inheritable,
                 tag: CAP_SERVICE_PUBLISH,
@@ -282,7 +278,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
 pub fn export_tree(view: &Namespace, path: &str, ceiling: R) -> Result<BindingSource, Error> {
     let (here, below) = (ceiling.directory_operations(), ceiling);
     let source = format!("/Volumes/Root{path}");
-    let dir = Owned::new(open_directory_from(&Path::new(&source), view.handle(), HandleID::NONE, here, below)?);
+    let dir = Owned::new(open_directory_from(&source, view.handle(), HandleID::NONE, here, below)?);
     export_dir(&dir, here, below)
 }
 
@@ -321,29 +317,27 @@ pub fn await_ready(event: &Owned, process: &Process) -> Result<(), Error> {
 }
 
 pub fn connect_log(view: &Namespace) -> Result<SystemLog, Error> {
-    let portal = Owned::new(resolve_from(&Path::new("/Services/Log"), view.handle(), HandleID::NONE, R::READ)?);
+    let portal = Owned::open(view, "/Services/Log", R::READ)?;
     let session = vstd::portal::connect(portal.id(), CAP_LOGGER, R::WRITE)?;
     Ok(SystemLog::from_handle(session))
 }
 
 pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
     let path = format!("/Services/{name}");
-    let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, R::READ)
-        .map_err(|error| error.context(format_args!("binding service '{name}'")))?;
+    let handle = Owned::open(view, &path, R::READ).map_err(|error| error.context(format_args!("binding service '{name}'")))?;
     Ok(Binding {
         delegation: Delegation::Inheritable,
         at: AbsPath::new(&path)?,
-        source: BindingSource::Object { handle: Owned::new(handle), rights: R::READ },
+        source: BindingSource::Object { handle, rights: R::READ },
     })
 }
 
 pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Result<Binding, Error> {
     let path = format!("/Devices/{name}");
-    let handle = resolve_from(&Path::new(&path), view.handle(), HandleID::NONE, rights)
-        .map_err(|error| error.context(format_args!("binding device '{name}'")))?;
+    let handle = Owned::open(view, &path, rights).map_err(|error| error.context(format_args!("binding device '{name}'")))?;
     Ok(Binding {
         delegation: Delegation::Inheritable,
         at: AbsPath::new(at)?,
-        source: BindingSource::Object { handle: Owned::new(handle), rights },
+        source: BindingSource::Object { handle, rights },
     })
 }

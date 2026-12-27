@@ -74,6 +74,7 @@ impl Rights {
 pub struct OpenRequest {
     /// ACCEPT_* bits, or types this open may return
     pub accept: u8,
+    pub links: vespertine_abi::LinkPolicy,
     /// rights for anything that isn't a dir
     pub object: Rights,
     pub optional: AccessRights,
@@ -86,7 +87,7 @@ impl OpenRequest {
             Some(kind) => accept_bit(kind),
             None => ACCEPT_ANY,
         };
-        Self { accept, object: authority, optional: AccessRights::new(), directory: authority }
+        Self { accept, links: vespertine_abi::LinkPolicy::Reject, object: authority, optional: AccessRights::new(), directory: authority }
     }
 
     pub fn authorize(self, kind: ObjectType, available: Rights) -> InvocationResult<Rights> {
@@ -154,9 +155,23 @@ pub enum CommitAt {
     Epoch(u64),
 }
 
+#[derive(Clone, Copy)]
+pub struct RenameOptions {
+    pub directory_required: bool,
+    /// whether the new name may already exist
+    pub replace: bool,
+}
+
+pub struct ListedEntry {
+    pub name: String,
+    pub kind: DirEntryType,
+    /// the offset that resumes a listing after this entry
+    pub next: usize,
+}
+
 pub struct Page {
-    pub entries: Vec<(String, DirEntryType)>,
-    pub next: Option<usize>,
+    pub entries: Vec<ListedEntry>,
+    pub more: bool,
 }
 
 #[async_trait]
@@ -189,14 +204,31 @@ pub trait BackingDirectory: Debug + Send + Sync {
         &self, name: Name<'_>, parent: Rights, kind: CreateKind, owner: UserID, at: CommitAt,
     ) -> InvocationResult<BackingOpened>;
 
+    async fn symlink(&self, _name: Name<'_>, _parent: Rights, _target: &str, _owner: UserID, _at: CommitAt) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
+
+    async fn read_link(&self, _name: Name<'_>, _parent: Rights) -> InvocationResult<String> {
+        Err(InvocationError::UnsupportedOperation)
+    }
+
     async fn unlink(&self, name: Name<'_>, parent: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()>;
 
     async fn rename(
-        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, directory_required: bool,
+        &self, from: Name<'_>, source: Rights, destination: &dyn BackingDirectory, to: Name<'_>, target: Rights, options: RenameOptions,
         at: CommitAt,
     ) -> InvocationResult<()>;
 
+    async fn link(
+        &self, _from: Name<'_>, _source: Rights, _destination: &dyn BackingDirectory, _to: Name<'_>, _target: Rights, _at: CommitAt,
+    ) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
+
     async fn fs_stats(&self) -> InvocationResult<FsStats> { Err(InvocationError::UnsupportedOperation) }
+
+    /// makes finished changes to the directory's names durable
+    async fn sync(&self) -> InvocationResult<()> { Err(InvocationError::UnsupportedOperation) }
 
     async fn change_metadata(&self, _held: Rights, _change: FileMetadataChange) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)

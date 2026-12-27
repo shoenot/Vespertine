@@ -1,11 +1,9 @@
-#![no_std]
-extern crate alloc;
 
 pub mod dma;
 pub mod mmio;
 pub mod network;
 
-use core::sync::atomic::{
+use std::sync::atomic::{
     AtomicBool,
     Ordering,
 };

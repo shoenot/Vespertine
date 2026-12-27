@@ -1,6 +1,7 @@
 //! Interpreter selection and runtime metadata are independent.
-use alloc::string::String;
-use alloc::vec;
+use std::fs::File;
+use std::io;
+use std::os::vespertine::prelude::*;
 
 use vstd::prelude::*;
 
@@ -17,7 +18,7 @@ pub fn metadata(image: &File) -> Result<(Option<String>, Option<String>), Error>
         return Err(Error::new(ErrorKind::NotExecutable, "not a 64-bit little-endian ELF image".into()));
     }
 
-    let phoff = u64_at(&header, 0x20) as usize;
+    let phoff = u64_at(&header, 0x20);
     let (phentsize, phnum) = (u16_at(&header, 0x36) as usize, u16_at(&header, 0x38) as usize);
     if phentsize != PHDR_LEN || phnum > MAX_PHDRS {
         return Err(Error::new(ErrorKind::NotExecutable, "unexpected ELF program header table".into()));
@@ -28,7 +29,7 @@ pub fn metadata(image: &File) -> Result<(Option<String>, Option<String>), Error>
     let mut interpreter = None;
     let mut runtime = None;
     for ph in table.chunks_exact(PHDR_LEN) {
-        let (offset, len) = (u64_at(ph, 0x08) as usize, u64_at(ph, 0x20) as usize);
+        let (offset, len) = (u64_at(ph, 0x08), u64_at(ph, 0x20) as usize);
         match u32_at(ph, 0) {
             PT_NOTE => {
                 if len > 64 * 1024 {
@@ -80,18 +81,14 @@ fn read_notes(mut bytes: &[u8], runtime: &mut Option<String>) -> Result<(), Erro
     Ok(())
 }
 
-fn read_exact(file: &File, buf: &mut [u8], offset: usize) -> Result<(), Error> {
-    let mut done = 0;
-    while done < buf.len() {
-        match file.read_at(
-            &mut buf[done..],
-            offset.checked_add(done).ok_or_else(|| Error::new(ErrorKind::NotExecutable, "ELF offset overflow".into()))?,
-        )? {
-            0 => return Err(Error::new(ErrorKind::NotExecutable, "truncated ELF image".into())),
-            n => done += n,
-        }
-    }
-    Ok(())
+fn read_exact(file: &File, buf: &mut [u8], offset: u64) -> Result<(), Error> {
+    file.read_exact_at(buf, offset).map_err(|error| match error.kind() {
+        // the second is an offset past i64::MAX
+        io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput => {
+            Error::new(ErrorKind::NotExecutable, "truncated ELF image".into())
+        },
+        _ => error.into(),
+    })
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 { u16::from_le_bytes([b[at], b[at + 1]]) }

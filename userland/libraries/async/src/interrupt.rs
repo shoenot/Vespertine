@@ -16,7 +16,7 @@ impl AsyncInterrupt {
     /// waits for at least one delivery, then takes the count
     pub async fn wait(&self) -> StdResult<u64> {
         let interrupt = &self.interrupt;
-        let take = || interrupt.take().map(|count| (count != 0).then_some(count));
+        let take = || Ok(Some(interrupt.take()?).filter(|&count| count != 0));
         Readiness::new(&self.handle, interrupt.handle(), Signal::READABLE, take).await
     }
 }

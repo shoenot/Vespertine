@@ -1,5 +1,4 @@
-
-extern crate alloc;
+#![feature(random)]
 
 mod connection;
 mod interface;
@@ -10,8 +9,7 @@ mod service;
 mod session;
 mod stack;
 
-use alloc::rc::Rc;
-use alloc::string::ToString;
+use std::rc::Rc;
 
 use limits::MAX_SESSIONS;
 use vasync::{

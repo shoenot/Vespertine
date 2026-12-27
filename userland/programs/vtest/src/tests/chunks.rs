@@ -46,11 +46,11 @@ fn wait_for_probe(child: &Process, mode: &str) -> Result<(), Error> {
 
     let mut item = WaitItem { handle: child.handle(), signal: Signal::TERMINATED, pending: Signal(0) };
     if vsys::sys_wait_many_timeout(core::slice::from_mut(&mut item), 1, 5_000_000_000)? == 0 {
-        return Err(Error::unknown(alloc::format!("ctest {mode} timed out")));
+        return Err(Error::unknown(format!("ctest {mode} timed out")));
     }
     let info = child.info()?;
     if info.term_reason != ProcTermReason::Exited || info.term_code != 0 {
-        return Err(Error::application(alloc::format!("ctest {mode} failed: {info:?}")));
+        return Err(Error::application(format!("ctest {mode} failed: {info:?}")));
     }
     Ok(())
 }
@@ -71,7 +71,7 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
 
     // Keep the writer open. EOF must not make a readiness check appear to pass.
     for length in [4096, 32 * 1024] {
-        let bytes = alloc::vec![b'a'; length];
+        let bytes = vec![b'a'; length];
         for mode in ["packet-first-read", "packet-first-poll"] {
             let (source, input) = Socket::new_packet_pipe()?;
             let (_output, sink) = Socket::new_packet_pipe()?;
@@ -88,8 +88,8 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
     loop {
         match sink.publish_packet(PacketRef::new(KIND_BYTES, &bytes), true) {
             Ok(()) => filled += 1,
-            Err(error) if error.kind == vstd::ErrorKind::WouldBlock => break,
-            Err(error) => return Err(error),
+            Err(error) if error.is_would_block() => break,
+            Err(error) => return Err(error.into()),
         }
     }
     assert!(filled > 0);
@@ -107,7 +107,7 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
     assert_eq!(packet.kind, KIND_BYTES);
     assert_eq!(packet.payload, [b'b'; 4096]);
     let error = output.try_reader().read(&mut [0]).expect_err("extra bytes after atomic writes");
-    assert_eq!(error.kind, vstd::ErrorKind::WouldBlock);
+    assert!(error.is_would_block());
     drop(output);
     run("packet-output-closed", &empty, &sink)?;
 

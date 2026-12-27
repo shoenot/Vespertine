@@ -31,6 +31,8 @@ pub enum LocalOp {
     GetThreadID,
     #[rights()]
     SetThreadName { name_ptr: usize, name_len: usize },
+    #[rights()]
+    ReplaceHandle { target: HandleID, source: HandleID } // closes target 
 }
 
 #[repr(C)]
@@ -91,7 +93,26 @@ pub enum DirectoryOp {
         optional: AccessRights,
         directory_rights: AccessRights,
         directory_descendants: AccessRights,
+        links: LinkPolicy,
     },
+    #[rights(TRAVERSE)]
+    RenamePathNew { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
+    /// gives a file a second name
+    #[rights(TRAVERSE)]
+    LinkPath { start: HandleID, from_ptr: usize, from_len: usize, to_ptr: usize, to_len: usize },
+    #[rights(TRAVERSE)]
+    Symlink { start: HandleID, target_ptr: usize, target_len: usize, path_ptr: usize, path_len: usize },
+    #[rights(TRAVERSE)]
+    Canonicalize { start: HandleID, path_ptr: usize, path_len: usize, buffer_ptr: usize, buffer_len: usize },
+}
+
+#[repr(u8)]
+#[derive(Debug, Wire, Clone, Copy, PartialEq, Eq)]
+pub enum LinkPolicy {
+    Reject,
+    Follow,
+    Inspect,
+    NoFollow,
 }
 
 #[repr(u8)]
@@ -101,6 +122,7 @@ pub enum PathOp {
     CreateDirectory,
     Unlink,
     RemoveDirectory,
+    CreateTarget,
 }
 
 // ext2
@@ -117,7 +139,7 @@ pub enum FileOp {
     /// Copies the requested file range into private anonymous backing and returns a VMO handle.
     #[rights(READ)]
     GetPrivateVmo { offset: usize, len: usize },
-    #[rights(WRITE)]
+    #[rights()]
     Sync,
     /// Queues a read into a VMO. The completion reports the byte count and status with the supplied cookie.
     #[rights(READ)]
@@ -151,6 +173,10 @@ pub enum FileOp {
     SetAppend { enabled: u8 },
     #[rights(MUTATE)]
     SetTimes { accessed_time_s: i64, accessed_time_ns: i64, modified_time_s: i64, modified_time_ns: i64 },
+    #[rights()]
+    Lock { exclusive: bool, wait: bool },
+    #[rights()]
+    Unlock,
 }
 
 #[repr(C)]

@@ -1,5 +1,5 @@
-use core::mem::ManuallyDrop;
-use core::ptr::NonNull;
+use std::mem::ManuallyDrop;
+use std::ptr::NonNull;
 
 use super::{
     OK,

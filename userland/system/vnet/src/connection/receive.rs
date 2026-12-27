@@ -1,5 +1,4 @@
-use alloc::sync::Arc;
-use alloc::vec;
+use std::sync::Arc;
 
 use vasync::race;
 use vstd::net::protocol::{
@@ -27,6 +26,7 @@ impl Transfer {
         let mut buf = vec![0; CHUNK];
         let mut window = tcp.window(region::RECEIVE_LEN).map_err(failure)?;
         loop {
+            self.configure(tcp);
             let unread = if self.control.receiving.get() == Receiving::Discarding {
                 0
             } else {

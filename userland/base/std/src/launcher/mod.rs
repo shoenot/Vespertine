@@ -1,15 +1,9 @@
 mod builder;
 
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::mem::ManuallyDrop;
-
 pub use builder::{
     AsHandle,
     Exec,
     Program,
-    SuspendedProcess,
 };
 use vespertine_abi::app::launcher::*;
 use vespertine_abi::tag::CAP_LAUNCHER_CONNECT;
@@ -18,26 +12,16 @@ use vespertine_abi::{
     CapabilityGrant,
     HandleID,
 };
+use vespertine_base::launcher;
+use vespertine_base::portal::PortalOfferId;
+pub use vespertine_base::process::SuspendedProcess;
 pub use vpacket::launcher::*;
 use vsys::sys_close;
 
 use crate::fs::{
-    Dir,
-    Path,
     open_directory_from,
     resolve_from,
-};
-use crate::packet::{
-    CallError,
-    ServiceClient,
-};
-use crate::portal::{
-    self,
-    PortalOfferId,
-    accept_handle,
-    offer_handle,
-    offer_handle_with_descendants,
-    revoke_offer,
+    view_path,
 };
 use crate::socket::Socket;
 use crate::task_group::TaskGroup;
@@ -48,37 +32,34 @@ use crate::{
     env,
 };
 
-pub struct Launcher {
-    session: ServiceClient<Socket>,
+pub struct Launcher(launcher::Launcher);
+
+fn session_error(error: vespertine_base::Error) -> Error {
+    match error {
+        vespertine_base::Error::Disconnected => Error::end_of_stream("service session is closed".into()),
+        error => error.into(),
+    }
 }
+
 impl Launcher {
     pub fn connect() -> Result<Self, Error> {
         let grant = env::capability(CAP_LAUNCHER_CONNECT).ok_or_else(|| Error::access_denied("no launcher capability".into()))?;
-        let handle = portal::connect(grant.id, CAP_LAUNCHER_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-
-        Ok(Self { session: ServiceClient::from_transport(Socket::from_handle(handle)) })
+        Ok(Self(launcher::Launcher::connect(grant.id)?))
     }
 
     pub fn execute(&mut self, request: ExecuteRequest) -> Result<ExecuteResponse, Error> {
-        let argument = request.encode()?;
-        match self.session.call(LAUNCHER_EXECUTE_REQUEST, Some(&argument)) {
-            Ok(result) => {
-                Ok(ExecuteResponse { status: LAUNCHER_STATUS_OK, process_offer: Some(positive(result.as_u64()?)?), message: String::new() })
-            },
-            Err(CallError::Remote { code, message }) => Ok(ExecuteResponse { status: code.get(), process_offer: None, message }),
-            Err(e) => Err(e.into()),
-        }
+        self.0.execute(request).map_err(session_error)
     }
 
     pub fn offer(&self, handle: HandleID, max_rights: AccessRights) -> Result<PortalOfferId, Error> {
-        offer_handle(self.session.session_handle()?, handle, max_rights)
+        self.0.offer(handle, max_rights).map_err(session_error)
     }
 
     pub fn accept(&self, offer_id: PortalOfferId, requested_rights: AccessRights) -> Result<HandleID, Error> {
-        accept_handle(self.session.session_handle()?, offer_id, requested_rights)
+        Ok(self.0.accept(offer_id, requested_rights).map_err(session_error)?.into_id())
     }
 
-    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { revoke_offer(self.session.session_handle()?, offer_id) }
+    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { self.0.revoke(offer_id).map_err(session_error) }
 }
 
 pub fn cwd_rights(below: AccessRights) -> AccessRights { AccessRights::TRAVERSE | AccessRights::LIST | below.directory_operations() }
@@ -158,20 +139,19 @@ impl Access {
 /// hand `path` to the next launch with exactly `access`, for the shell's `run`.
 /// unlike designate this fails loudly because the user asked for these rights by name
 pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> Result<Designated, Error> {
-    let path = Path::new(candidate);
-    path.validate().map_err(Error::from)?;
     let explicit = |path, place, creatable| Designated { path, place, creatable, explicit: true };
 
     let below = access.below();
-    let as_dir = open_directory_from(&path, root, cwd, cwd_rights(below), below);
+    let as_dir = open_directory_from(candidate, root, cwd, cwd_rights(below), below);
     match as_dir {
         Ok(handle) => {
-            let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
+            let view = view_path(handle);
             let view = view.inspect_err(|_| {
                 let _ = sys_close(handle);
             })?;
             return Ok(explicit(view, Place { handle, rights: cwd_rights(below), below }, false));
         },
+        Err(error) if error.kind == ErrorKind::SymlinkLoop => return Err(error),
         Err(ref error) if error.kind == ErrorKind::NotFound => {
             if access != Access::Write {
                 return Err(Error::not_found(format!("'{candidate}' doesn't exist")));
@@ -186,13 +166,13 @@ pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> 
     }
 
     let (parent, name) = split_name(candidate).ok_or_else(|| Error::invalid_argument(format!("cannot grant '{candidate}'")))?;
-    let parent = open_directory_from(&Path::new(parent), root, cwd, AccessRights::TRAVERSE, AccessRights::new())?;
-    let parent_path = ManuallyDrop::new(Dir::from_handle(parent)).view_path();
+    let parent = open_directory_from(parent, root, cwd, AccessRights::TRAVERSE, AccessRights::new())?;
+    let parent_path = view_path(parent);
     let _ = sys_close(parent);
     let view = join(&parent_path?, name);
 
     let rights = access.file();
-    match resolve_from(&path, root, cwd, rights) {
+    match resolve_from(candidate, root, cwd, rights) {
         Ok(handle) => Ok(explicit(view, Place { handle, rights, below: AccessRights::new() }, false)),
         // a directory we lack the rights for says more than the file attempt does
         Err(error) => Err(match as_dir {
@@ -203,16 +183,13 @@ pub fn grant(candidate: &str, access: Access, root: HandleID, cwd: HandleID) -> 
 }
 
 fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Designated> {
-    let path = Path::new(candidate);
-    path.validate().ok()?;
-
     // directories: the strongest delegable rights the view allows, then read-only, then none
     let ceiling = env::root_descendant_rights();
     let read = AccessRights::READ | AccessRights::TRAVERSE | AccessRights::LIST;
     for below in [ceiling, ceiling & read, AccessRights::new()] {
-        match open_directory_from(&path, root, cwd, cwd_rights(below), below) {
+        match open_directory_from(candidate, root, cwd, cwd_rights(below), below) {
             Ok(handle) => {
-                let view = ManuallyDrop::new(Dir::from_handle(handle)).view_path();
+                let view = view_path(handle);
                 return match view {
                     Ok(path) => Some(Designated {
                         path,
@@ -227,6 +204,7 @@ fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Desig
                 };
             },
             Err(error) if error.kind == ErrorKind::AccessDenied => continue,
+            Err(error) if error.kind == ErrorKind::SymlinkLoop => return None,
             Err(error) if error.kind == ErrorKind::NotFound => return designate_creatable(candidate, root, cwd),
             // not a directory: try it as a file below
             Err(_) => break,
@@ -235,13 +213,13 @@ fn designate_one(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Desig
 
     // files and other objects: the view path is the parent's plus the name
     let (parent, name) = split_name(candidate)?;
-    let parent = open_directory_from(&Path::new(parent), root, cwd, AccessRights::TRAVERSE, AccessRights::new()).ok()?;
-    let parent_path = ManuallyDrop::new(Dir::from_handle(parent)).view_path();
+    let parent = open_directory_from(parent, root, cwd, AccessRights::TRAVERSE, AccessRights::new()).ok()?;
+    let parent_path = view_path(parent);
     let _ = sys_close(parent);
     let view = join(&parent_path.ok()?, name);
 
     for rights in [AccessRights::READ | AccessRights::WRITE, AccessRights::READ, AccessRights::WRITE] {
-        match resolve_from(&path, root, cwd, rights) {
+        match resolve_from(candidate, root, cwd, rights) {
             Ok(handle) => {
                 return Some(Designated {
                     path: view,
@@ -274,8 +252,8 @@ fn join(parent: &str, name: &str) -> String { if parent == "/" { format!("/{name
 fn designate_creatable(candidate: &str, root: HandleID, cwd: HandleID) -> Option<Designated> {
     let (parent, name) = split_name(candidate)?;
     let (rights, below) = (AccessRights::TRAVERSE | AccessRights::CREATE, AccessRights::READ | AccessRights::WRITE);
-    let handle = open_directory_from(&Path::new(parent), root, cwd, rights, below).ok()?;
-    let Ok(parent_path) = ManuallyDrop::new(Dir::from_handle(handle)).view_path() else {
+    let handle = open_directory_from(parent, root, cwd, rights, below).ok()?;
+    let Ok(parent_path) = view_path(handle) else {
         let _ = sys_close(handle);
         return None;
     };

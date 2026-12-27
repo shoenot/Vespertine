@@ -1,10 +1,3 @@
-use alloc::string::String;
-use alloc::vec::Vec;
-use core::ffi::{
-    CStr,
-    c_char,
-};
-
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
@@ -16,40 +9,6 @@ use vespertine_abi::{
 fn pkg() -> &'static ProcessInitPackage {
     let pkg = std::os::vespertine::init_package().cast::<ProcessInitPackage>();
     unsafe { pkg.as_ref() }.expect("Uninitialized Process Environment: cannot find ProcessInitPackage")
-}
-
-/// Caller-provided spelling. Never use this for authorization.
-pub fn invocation_name() -> String {
-    let p = pkg();
-    if p.argc == 0 {
-        return String::new();
-    }
-    unsafe { CStr::from_ptr((*p.argv).cast()).to_string_lossy().into_owned() }
-}
-
-pub fn executable_path() -> Option<String> {
-    let path = pkg().exec_path;
-    if path.is_null() {
-        return None;
-    }
-    Some(unsafe { CStr::from_ptr(path.cast()).to_string_lossy().into_owned() })
-}
-
-/// User arguments, excluding the invocation name.
-pub fn args() -> Vec<String> {
-    let p = pkg();
-    let mut ret = Vec::with_capacity(p.argc.saturating_sub(1));
-
-    for i in 1..p.argc {
-        unsafe {
-            let arg_ptr = *p.argv.add(i);
-            if !arg_ptr.is_null() {
-                let c_str = CStr::from_ptr(arg_ptr as *const c_char);
-                ret.push(c_str.to_string_lossy().into_owned());
-            }
-        }
-    }
-    ret
 }
 
 pub fn sink() -> HandleID { pkg().sink_handle }
@@ -72,9 +31,9 @@ pub fn root_rights() -> AccessRights { pkg().root_rights }
 
 pub fn root_descendant_rights() -> AccessRights { pkg().root_descendant_rights }
 
-pub fn cwd_rights() -> AccessRights { pkg().cwd_rights }
+pub fn cwd_rights() -> AccessRights { AccessRights::from(std::os::vespertine::current_dir_rights().0) }
 
-pub fn cwd_descendant_rights() -> AccessRights { pkg().cwd_descendant_rights }
+pub fn cwd_descendant_rights() -> AccessRights { AccessRights::from(std::os::vespertine::current_dir_rights().1) }
 
 pub fn task_group() -> HandleID { pkg().task_group_handle }
 

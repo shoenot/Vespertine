@@ -15,6 +15,7 @@ use vespertine_abi::{
     ACCEPT_DIRECTORY,
     AccessRights as R,
     Delegation,
+    LinkPolicy,
     ObjectType,
 };
 
@@ -413,9 +414,13 @@ macro_rules! read_consistently {
 #[cfg(feature = "diagnostics")]
 pub(crate) mod tests;
 
-fn component_present(part: &&str) -> bool { !part.is_empty() }
-
 fn directory_request(here: R, below: R) -> OpenRequest { OpenRequest::exact(Some(ObjectType::Directory), Authority::new(here, below)) }
+
+enum Goal<'a> {
+    Open(OpenRequest),
+    Parent,
+    Create(&'a mut String),
+}
 
 struct Cursor {
     location: Location,
@@ -483,29 +488,138 @@ impl Cursor {
                 return Err(Error::TypeMismatch);
             }
         }
-        let mut parts = path.0.split('/').filter(component_present as fn(&&str) -> bool).peekable();
-        while let Some(part) = parts.next() {
-            if parts.peek().is_none() && part != "." && part != ".." {
-                if let Node::Backing { dir, .. } = self.location.edge().node.as_ref() {
-                    attempt.observe(dir).await?;
-                    let opened = dir.open_child(Name::new(part)?, self.current(), request).await?;
-                    return finish_child(self.location, part, opened);
-                }
-                if let Node::Synthetic { children, .. } = self.location.edge().node.as_ref() &&
-                    let Some(slot) = children.get(part) &&
-                    let Node::Slot { dir, parent } = slot.node.as_ref()
-                {
-                    let slot = slot.clone();
-                    self.authorize(attempt, directory_request(R::TRAVERSE, NONE)).await?;
-                    attempt.observe(dir).await?;
-                    let opened = dir.open_child(Name::new(part)?, self.slot_parent(&slot, *parent), request).await?;
-                    return finish_slot(self.location, part, &slot, opened);
-                }
-            }
-            self.step(attempt, part).await?;
-        }
-        let held = self.authorize(attempt, request).await?;
+        let held = match self.resolve(attempt, path.0, Goal::Open(request)).await? {
+            Some(held) => held,
+            None => self.authorize(attempt, request).await?,
+        };
         finish(self.location, held)
+    }
+
+    async fn resolve(&mut self, attempt: &mut ReadAttempt, path: &str, goal: Goal<'_>) -> Result<Option<Authority>> {
+        let request = match goal {
+            Goal::Open(request) => Some(request),
+            Goal::Parent => None,
+            Goal::Create(_) => {
+                let mut request = OpenRequest::exact(None, Authority::new(NONE, NONE));
+                request.links = LinkPolicy::Follow;
+                Some(request)
+            },
+        };
+        let mut expanded;
+        let mut remaining = path;
+        let mut hops = 0;
+        loop {
+            remaining = remaining.trim_start_matches('/');
+            if remaining.is_empty() {
+                if matches!(goal, Goal::Create(_)) {
+                    return Err(Error::AlreadyExists);
+                }
+                return Ok(None);
+            }
+            let (part, suffix) = remaining.split_at(remaining.find('/').unwrap_or(remaining.len()));
+            if hops != 0 && part == ".." && self.location.edge().binding.is_some() {
+                return Err(Error::CrossDeviceLink);
+            }
+            let last = request.filter(|_| suffix.trim_start_matches('/').is_empty() && part != "." && part != "..");
+            let result = match last {
+                Some(mut open) => {
+                    if !suffix.is_empty() {
+                        open.accept &= ACCEPT_DIRECTORY;
+                        if open.accept == 0 {
+                            return Err(Error::TypeMismatch);
+                        }
+                    }
+                    self.open_last(attempt, part, open).await
+                },
+                None => self.step(attempt, part).await.map(|_| None),
+            };
+            match result {
+                Ok(None) => {
+                    remaining = suffix;
+                    continue;
+                },
+                Ok(_) if matches!(goal, Goal::Create(_)) => return Err(Error::AlreadyExists),
+                Ok(opened) => return Ok(opened),
+                Err(Error::PathNotFound)
+                    if last.is_some() &&
+                        let Goal::Create(leaf) = goal =>
+                {
+                    if !suffix.is_empty() {
+                        return Err(Error::NotDirectory);
+                    }
+                    leaf.push_str(part);
+                    return Ok(None);
+                },
+                Err(Error::SymlinkLoop) => {},
+                Err(error) => return Err(error),
+            }
+            let policy = request.map_or(LinkPolicy::Follow, |open| open.links);
+            if policy == LinkPolicy::Reject || last.is_some() && policy != LinkPolicy::Follow || hops == 40 {
+                return Err(Error::SymlinkLoop);
+            }
+            let Node::Backing { dir, .. } = self.location.edge().node.as_ref() else {
+                return Err(Error::CrossDeviceLink);
+            };
+            let target = dir.read_link(Name::new(part)?, self.current()).await?;
+            if target.len() + suffix.len() > 4096 {
+                return Err(Error::NameTooLong);
+            }
+            let mut next = self.link_start(target)?;
+            next.push_str(suffix);
+            expanded = next;
+            remaining = &expanded;
+            hops += 1;
+        }
+    }
+
+    fn link_start(&mut self, mut target: String) -> Result<String> {
+        if !target.starts_with('/') {
+            return Ok(target);
+        }
+        let route = &mut self.location.route;
+        let root = route.iter().rposition(|frame| frame.edge.binding.is_some()).ok_or(Error::CrossDeviceLink)?;
+        let mut rest = target.as_str();
+        for frame in &route[1..=root] {
+            loop {
+                let (part, tail) = rest.split_once('/').unwrap_or((rest, ""));
+                rest = tail;
+                if part == "." || part.is_empty() && !rest.is_empty() {
+                    continue;
+                }
+                if part != frame.name {
+                    return Err(Error::CrossDeviceLink);
+                }
+                break;
+            }
+        }
+        route.truncate(root + 1);
+        self.effective.truncate(root + 1);
+        target.drain(..target.len() - rest.len());
+        Ok(target)
+    }
+
+    async fn open_last(&mut self, attempt: &mut ReadAttempt, part: &str, request: OpenRequest) -> Result<Option<Authority>> {
+        match self.location.edge().node.as_ref() {
+            Node::Backing { dir, .. } => {
+                attempt.observe(dir).await?;
+                let opened = dir.open_child(Name::new(part)?, self.current(), request).await?;
+                self.location.child(part, opened_edge(opened.value));
+                Ok(Some(opened.rights))
+            },
+            Node::Synthetic { children, .. }
+                if let Some(slot) = children.get(part) &&
+                    let Node::Slot { dir, parent } = slot.node.as_ref() =>
+            {
+                self.authorize(attempt, directory_request(R::TRAVERSE, NONE)).await?;
+                attempt.observe(dir).await?;
+                let opened = dir.open_child(Name::new(part)?, self.slot_parent(slot, *parent), request).await?;
+                let held = opened.rights.limited_by(slot.ceiling);
+                let child = slot.through(opened_edge(opened.value));
+                self.location.child(part, child);
+                Ok(Some(held))
+            },
+            _ => self.step(attempt, part).await.map(|_| None),
+        }
     }
 
     fn slot_parent(&self, slot: &Edge, parent: Authority) -> Authority {

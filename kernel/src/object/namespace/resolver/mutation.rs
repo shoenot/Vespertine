@@ -9,13 +9,14 @@ use crate::storage::fs::backing::{
     CommitAt,
     CreateKind,
     RemoveKind,
+    RenameOptions,
 };
 
-struct Target<'a> {
+struct Target {
     parent: Location,
     dir: DirRef,
     held: Authority,
-    name: Name<'a>,
+    name: String,
     directory_required: bool,
     slot: Option<Edge>,
 }
@@ -32,13 +33,22 @@ impl ReadAttempt {
 }
 
 impl NamespaceCap {
-    async fn target<'a>(&self, attempt: &mut ReadAttempt, start: &Start<'_>, path: Path<'a>) -> Result<Target<'a>> {
+    async fn target(&self, attempt: &mut ReadAttempt, start: &Start<'_>, path: Path<'_>, follow: bool) -> Result<Target> {
         let mut cursor = self.start(attempt, start, path.0.starts_with('/')).await?;
-        let mut parts = path.0.split('/').filter(component_present as fn(&&str) -> bool);
-        let name = Name::new(parts.next_back().ok_or(Error::AccessDenied)?)?;
-        for part in parts {
-            cursor.step(attempt, part).await?;
-        }
+        let name = if follow {
+            let mut leaf = String::new();
+            cursor.resolve(attempt, path.0, Goal::Create(&mut leaf)).await?;
+            leaf
+        } else {
+            let trimmed = path.0.trim_end_matches('/');
+            if trimmed.is_empty() {
+                return Err(Error::AccessDenied);
+            }
+            let (parent, leaf) = trimmed.rsplit_once('/').unwrap_or(("", trimmed));
+            Name::new(leaf)?;
+            cursor.resolve(attempt, parent, Goal::Parent).await?;
+            String::from(leaf)
+        };
         cursor.authorize(attempt, directory_request(R::TRAVERSE, NONE)).await?;
         let (dir, held, slot) = match cursor.location.edge().node.as_ref() {
             Node::Backing { dir, .. } => (dir.clone(), cursor.current(), None),
@@ -54,32 +64,53 @@ impl NamespaceCap {
         Ok(Target { dir, held, slot, parent: cursor.location, name, directory_required: path.0.ends_with('/') })
     }
 
-    pub(super) async fn edit(&self, start: Start<'_>, path: Path<'_>, edit: PathOp, owner: UserID) -> Result<Option<Opened>> {
+    pub(super) async fn symlink(&self, start: Start<'_>, path: Path<'_>, link: Path<'_>, owner: UserID) -> Result<()> {
         for _ in 0..4 {
             let (target, at) = read_consistently!(attempt, {
-                let target = self.target(attempt, &start, path).await?;
+                let target = self.target(attempt, &start, path, false).await?;
                 let at = attempt.commit_at(&target.dir)?;
                 Ok((target, at))
             })?;
-            if target.directory_required && matches!(edit, PathOp::Unlink | PathOp::CreateFile) {
+            if target.slot.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            if target.directory_required {
                 return Err(Error::NotDirectory);
             }
-            if target.slot.is_some() && !matches!(edit, PathOp::CreateFile | PathOp::CreateDirectory) {
+            let result = target.dir.symlink(Name::new(&target.name)?, target.held, link.0, owner, at).await;
+            if result != Err(Error::StalePrecondition) {
+                return result;
+            }
+        }
+        Err(Error::WouldBlock)
+    }
+
+    pub(super) async fn edit(&self, start: Start<'_>, path: Path<'_>, edit: PathOp, owner: UserID) -> Result<Option<Opened>> {
+        for _ in 0..4 {
+            let (target, at) = read_consistently!(attempt, {
+                let target = self.target(attempt, &start, path, matches!(edit, PathOp::CreateTarget)).await?;
+                let at = attempt.commit_at(&target.dir)?;
+                Ok((target, at))
+            })?;
+            if target.directory_required && matches!(edit, PathOp::Unlink | PathOp::CreateFile | PathOp::CreateTarget) {
+                return Err(Error::NotDirectory);
+            }
+            if target.slot.is_some() && !matches!(edit, PathOp::CreateFile | PathOp::CreateTarget | PathOp::CreateDirectory) {
                 return Err(Error::AccessDenied);
             }
             let result = match edit {
-                PathOp::CreateFile | PathOp::CreateDirectory => {
+                PathOp::CreateFile | PathOp::CreateTarget | PathOp::CreateDirectory => {
                     let (kind, below) = match edit {
-                        PathOp::CreateFile => (CreateKind::File, R::READ | R::WRITE),
+                        PathOp::CreateFile | PathOp::CreateTarget => (CreateKind::File, R::READ | R::WRITE),
                         _ => (CreateKind::Directory, NONE),
                     };
                     target.held.below.err_if_no(below)?;
                     let parent = Authority::new(R::CREATE & target.held.here, below);
-                    target.dir.create(target.name, parent, kind, owner, at).await.map(Some)
+                    target.dir.create(Name::new(&target.name)?, parent, kind, owner, at).await.map(Some)
                 },
                 PathOp::Unlink | PathOp::RemoveDirectory => {
                     let kind = if matches!(edit, PathOp::Unlink) { RemoveKind::File } else { RemoveKind::Directory };
-                    target.dir.unlink(target.name, target.held, kind, at).await.map(|_| None)
+                    target.dir.unlink(Name::new(&target.name)?, target.held, kind, at).await.map(|_| None)
                 },
             };
             match result {
@@ -98,32 +129,44 @@ impl NamespaceCap {
         Err(Error::WouldBlock)
     }
 
-    pub(super) async fn rename(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>) -> Result<()> {
+    async fn pair(&self, start: &Start<'_>, from: Path<'_>, to: Path<'_>) -> Result<(Target, Target, CommitAt)> {
+        read_consistently!(attempt, {
+            let source = self.target(attempt, start, from, false).await?;
+            let dest = self.target(attempt, start, to, false).await?;
+            if source.slot.is_some() || dest.slot.is_some() {
+                return Err(Error::AccessDenied);
+            }
+            if !source.parent.same_binding(&dest.parent) {
+                return Err(Error::CrossDeviceLink);
+            }
+            let at = attempt.commit_at(&source.dir)?;
+            Ok((source, dest, at))
+        })
+    }
+
+    pub(super) async fn rename(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>, replace: bool) -> Result<()> {
         for _ in 0..4 {
-            let (source, dest, at) = read_consistently!(attempt, {
-                let source = self.target(attempt, &start, from).await?;
-                let dest = self.target(attempt, &start, to).await?;
-                if source.slot.is_some() || dest.slot.is_some() {
-                    return Err(Error::AccessDenied);
-                }
-                if !source.parent.same_binding(&dest.parent) {
-                    return Err(Error::CrossDeviceLink);
-                }
-                let at = attempt.commit_at(&source.dir)?;
-                Ok((source, dest, at))
-            })?;
+            let (source, dest, at) = self.pair(&start, from, to).await?;
+            let options = RenameOptions { directory_required: source.directory_required || dest.directory_required, replace };
             let result = source
                 .dir
-                .rename(
-                    source.name,
-                    source.held,
-                    dest.dir.as_ref(),
-                    dest.name,
-                    dest.held,
-                    source.directory_required || dest.directory_required,
-                    at,
-                )
+                .rename(Name::new(&source.name)?, source.held, dest.dir.as_ref(), Name::new(&dest.name)?, dest.held, options, at)
                 .await;
+            if result != Err(Error::StalePrecondition) {
+                return result;
+            }
+        }
+        Err(Error::WouldBlock)
+    }
+
+    pub(super) async fn link(&self, start: Start<'_>, from: Path<'_>, to: Path<'_>) -> Result<()> {
+        for _ in 0..4 {
+            let (source, dest, at) = self.pair(&start, from, to).await?;
+            if source.directory_required || dest.directory_required {
+                return Err(Error::NotDirectory);
+            }
+            let result =
+                source.dir.link(Name::new(&source.name)?, source.held, dest.dir.as_ref(), Name::new(&dest.name)?, dest.held, at).await;
             if result != Err(Error::StalePrecondition) {
                 return result;
             }

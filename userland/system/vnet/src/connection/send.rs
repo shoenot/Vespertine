@@ -1,6 +1,5 @@
-use alloc::sync::Arc;
-use alloc::vec;
-use core::sync::atomic::{
+use std::sync::Arc;
+use std::sync::atomic::{
     AtomicU32,
     Ordering,
 };
@@ -29,6 +28,7 @@ impl Transfer {
         let mut buf = vec![0; CHUNK];
         let mut head = 0u32;
         loop {
+            self.configure(tcp);
             // FIN is published after the final tail
             if matches!(self.control.sending.get(), Sending::Accepting) &&
                 self.region.atomic::<AtomicU32>(region::SEND_FINISHED).load(Ordering::Acquire) != 0

@@ -1,5 +1,3 @@
-use alloc::string::String;
-
 #[derive(Debug, Clone)]
 pub enum ConfigError {
     Invalid(String),

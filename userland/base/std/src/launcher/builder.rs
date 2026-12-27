@@ -1,11 +1,12 @@
+use std::os::vespertine::io::AsRawHandle;
+
 use vespertine_abi::{
     CapabilityID,
-    ProcInfo,
     ProcSignalSet,
 };
 
 use super::*;
-use crate::fs::File;
+use crate::Handle;
 use crate::vreg::LaunchTarget;
 
 pub trait AsHandle {
@@ -24,11 +25,23 @@ macro_rules! impl_as_handle {
     };
 }
 
-impl_as_handle!(File, Dir, Socket, Process, TaskGroup,);
+impl_as_handle!(Socket, Process, TaskGroup,);
+
+impl AsHandle for Handle {
+    fn as_handle(&self) -> HandleID { self.id() }
+}
+
+impl AsHandle for std::fs::File {
+    fn as_handle(&self) -> HandleID { HandleID(self.as_raw_handle()) }
+}
+
+impl AsHandle for std::fs::Dir {
+    fn as_handle(&self) -> HandleID { HandleID(self.as_raw_handle()) }
+}
 
 pub enum Program<'a> {
     Application(LaunchTarget),
-    File { name: &'a str, file: &'a File },
+    File { name: &'a str, file: &'a dyn AsHandle },
 }
 
 impl<'a> From<LaunchTarget> for Program<'a> {
@@ -91,7 +104,7 @@ impl<'a> Exec<'a> {
         }
     }
 
-    pub fn file(file: &'a File, name: &'a str) -> Self { Self::new(Program::File { name, file }) }
+    pub fn file(file: &'a dyn AsHandle, name: &'a str) -> Self { Self::new(Program::File { name, file }) }
 
     pub fn arg(mut self, argument: impl Into<String>) -> Self {
         self.arguments.push(argument.into());
@@ -192,40 +205,6 @@ impl<'a> Exec<'a> {
     pub fn spawn_suspended(self) -> Result<SuspendedProcess, Error> { Launcher::connect()?.spawn_suspended(self) }
 }
 
-#[must_use = "dropping a suspended process requests its termination"]
-pub struct SuspendedProcess {
-    process: Option<Process>,
-}
-
-impl SuspendedProcess {
-    fn new(process: Process) -> Self { Self { process: Some(process) } }
-
-    pub fn info(&self) -> Result<ProcInfo, Error> { self.process.as_ref().unwrap().info() }
-
-    fn start(mut self, resume: fn(&Process) -> Result<(), Error>) -> Result<Process, Error> {
-        resume(self.process.as_ref().unwrap())?;
-        Ok(self.process.take().unwrap())
-    }
-
-    pub fn resume(self) -> Result<Process, Error> { self.start(Process::resume) }
-
-    pub fn resume_as_child(self) -> Result<Process, Error> { self.start(Process::resume_as_child) }
-
-    pub fn terminate(mut self) -> Result<(), Error> {
-        self.process.as_ref().unwrap().terminate()?;
-        drop(self.process.take());
-        Ok(())
-    }
-}
-
-impl Drop for SuspendedProcess {
-    fn drop(&mut self) {
-        if let Some(process) = &self.process {
-            let _ = process.terminate();
-        }
-    }
-}
-
 struct ProgramOffer {
     name: String,
     entrypoint: Option<String>,
@@ -240,58 +219,24 @@ impl Program<'_> {
                 Ok(ProgramOffer { name, entrypoint: Some(entrypoint), executable: None })
             },
             Self::File { name, file } => {
-                let executable = offers.offer(file.handle(), AccessRights::READ | AccessRights::EXECUTE)?;
+                let executable = offers.0.offer(file.as_handle(), AccessRights::READ | AccessRights::EXECUTE)?;
                 Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: Some(executable) })
             },
         }
     }
 }
 
-struct PendingOffers<'a> {
-    launcher: &'a mut Launcher,
-    pending: Vec<PortalOfferId>,
-}
+struct PendingOffers<'a>(launcher::PendingOffers<'a>);
 
-impl Drop for PendingOffers<'_> {
-    fn drop(&mut self) {
-        // dawn consumes accepted offers, anything else is revoked
-        for &id in &self.pending {
-            let _ = self.launcher.revoke(id);
-        }
-    }
-}
-
-impl<'a> PendingOffers<'a> {
-    fn new(launcher: &'a mut Launcher) -> Self { Self { launcher, pending: Vec::new() } }
-
-    fn offer(&mut self, handle: HandleID, rights: AccessRights) -> Result<PortalOfferId, Error> {
-        let id = self.launcher.offer(handle, rights)?;
-        self.pending.push(id);
-        Ok(id)
-    }
-
-    fn inherit(&mut self, handle: HandleID, rights: AccessRights) -> Result<Option<PortalOfferId>, Error> {
-        let session = self.launcher.session.session_handle()?;
-        let offer = portal::offer_inherited(session, handle, rights)?;
-        if let Some(id) = offer {
-            self.pending.push(id);
-        }
-        Ok(offer)
-    }
-
-    fn place(&mut self, place: Place) -> Result<PlaceOffer, Error> {
-        let session = self.launcher.session.session_handle()?;
-        let offer = offer_handle_with_descendants(session, place.handle, place.rights, place.below)?;
-        self.pending.push(offer);
-        Ok(PlaceOffer { offer, rights: place.rights, below: place.below })
-    }
+impl PendingOffers<'_> {
+    fn place(&mut self, place: Place) -> Result<PlaceOffer, Error> { Ok(self.0.place(place.handle, place.rights, place.below)?) }
 
     fn channel(&mut self, channel: Channel<'_>, rights: AccessRights) -> Result<Option<PortalOfferId>, Error> {
         match channel {
             Channel::Closed => Ok(None),
             Channel::Inherit(handle) if handle == HandleID::NONE => Ok(None),
-            Channel::Inherit(handle) => self.inherit(handle, rights),
-            Channel::Object(object) => self.offer(object.as_handle(), rights).map(Some),
+            Channel::Inherit(handle) => Ok(self.0.inherit(handle, rights)?),
+            Channel::Object(object) => Ok(Some(self.0.offer(object.as_handle(), rights)?)),
         }
     }
 
@@ -314,7 +259,7 @@ impl<'a> PendingOffers<'a> {
             Group::Inherit => env::task_group(),
             Group::Explicit(group) => group.handle(),
         };
-        self.offer(handle, AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE).map(Some)
+        Ok(Some(self.0.offer(handle, AccessRights::READ | AccessRights::WRITE | AccessRights::MUTATE)?))
     }
 
     fn capability(&mut self, offer: Offer<'_>) -> Result<Option<CapabilityOffer>, Error> {
@@ -327,9 +272,9 @@ impl<'a> PendingOffers<'a> {
         }
 
         let (offer_id, rights) = match offer {
-            Offer::Explicit { object, rights, .. } => (self.offer(object.as_handle(), rights)?, rights),
+            Offer::Explicit { object, rights, .. } => (self.0.offer(object.as_handle(), rights)?, rights),
             Offer::Inherit(grant) => {
-                let Some(id) = self.inherit(grant.id, grant.rights)? else {
+                let Some(id) = self.0.inherit(grant.id, grant.rights)? else {
                     return Ok(None);
                 };
                 (id, grant.rights)
@@ -394,15 +339,16 @@ fn launch_error(status: u32, message: String) -> Error {
 }
 
 impl Launcher {
-    pub fn launch(&mut self, exec: Exec<'_>) -> Result<Process, Error> { self.spawn_suspended(exec)?.resume() }
+    pub fn launch(&mut self, exec: Exec<'_>) -> Result<Process, Error> { Ok(self.spawn_suspended(exec)?.resume()?) }
 
-    pub fn spawn(&mut self, exec: Exec<'_>) -> Result<Process, Error> { self.spawn_suspended(exec)?.resume_as_child() }
+    pub fn spawn(&mut self, exec: Exec<'_>) -> Result<Process, Error> { Ok(self.spawn_suspended(exec)?.resume_as_child()?) }
 
     pub fn spawn_suspended(&mut self, exec: Exec<'_>) -> Result<SuspendedProcess, Error> {
-        let mut offers = PendingOffers::new(self);
-        let request = exec.into_request(&mut offers)?;
-        let response = offers.launcher.execute(request)?;
-        drop(offers);
+        let response = {
+            let mut offers = PendingOffers(launcher::PendingOffers::new(&mut self.0));
+            let request = exec.into_request(&mut offers)?;
+            offers.0.execute(request).map_err(session_error)?
+        };
         self.accept_process(response)
     }
 
@@ -413,8 +359,6 @@ impl Launcher {
 
         let offer = response.process_offer.ok_or_else(|| Error::invalid_encoding("launcher omitted the process capability".into()))?;
 
-        let handle = self.accept(offer, AccessRights::READ | AccessRights::WRITE)?;
-
-        Ok(SuspendedProcess::new(Process::from_handle(handle)))
+        Ok(self.0.accept_process(offer)?)
     }
 }

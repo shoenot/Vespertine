@@ -29,6 +29,7 @@ use crate::object::invoke::InvocationError;
 use crate::storage::blockdev::{
     AsyncBlockDevice,
     BlockCache,
+    BlockFlushError,
 };
 use crate::storage::fs::backing::CommitAt;
 use crate::storage::fs::ext2::obj::{
@@ -647,6 +648,17 @@ impl Ext2FileSystem {
             filesystem_kind: FilesystemKind::Ext2,
             flags: FilesystemFlags::new(),
         }
+    }
+
+    /// writes the block cache out and waits for the disk to store it
+    pub(super) async fn flush_to_disk(&self) -> Result<(), InvocationError> {
+        self.cache.flush().await.map_err(|_| InvocationError::Io)?;
+
+        let flush = self.partition.flush().map_err(|error| match error {
+            BlockFlushError::Unsupported => InvocationError::UnsupportedOperation,
+            BlockFlushError::Io => InvocationError::Io,
+        })?;
+        flush.await.map_err(|_| InvocationError::Io)
     }
 
     pub async fn namespace_epoch(&self) -> u64 { *self.namespace_lock.lock().await }

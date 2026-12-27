@@ -1,6 +1,5 @@
 #![no_std]
 mod memory;
-pub mod mutex;
 pub mod once;
 pub mod sink;
 pub mod source;
@@ -24,8 +23,8 @@ use vespertine_common::slab::SlabAllocator;
 use vsys::sys_invoke;
 
 use crate::memory::UserPageProvider;
-use crate::mutex::RawMutex;
 use crate::once::OnceCell;
+use vespertine_base::RawMutex;
 
 pub struct GlobalUserAlloc {
     inner: OnceCell<SlabAllocator<UserPageProvider, RawMutex>>,

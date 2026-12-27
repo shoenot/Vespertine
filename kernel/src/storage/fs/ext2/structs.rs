@@ -19,6 +19,10 @@ pub union FileData {
     pub symlink_embedded: [u8; 60],
 }
 
+impl DiskInode {
+    pub(super) fn is_symlink(&self) -> bool { self.mode & 0xf000 == 0xa000 }
+}
+
 impl Debug for FileData {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { write!(f, "File Data Union") }
 }

@@ -43,9 +43,7 @@ use crate::object::{
 use crate::process::current_process;
 use crate::read_consistently;
 use crate::storage::fs::backing::{
-    CommitAt,
-    RemoveKind,
-    RootIssuer,
+    CommitAt, ListedEntry, RemoveKind, RenameOptions, RootIssuer,
 };
 
 #[derive(Debug)]
@@ -102,7 +100,7 @@ pub(crate) struct CheckedBinding(Binding);
 impl CheckedBinding {
     pub(crate) fn object(path: &str, entry: &HandleEntry, ceiling: R) -> InvocationResult<Self> {
         let entry = entry.attenuated(ceiling, NONE)?;
-        if entry.object.object_type() == ObjectType::Directory ||
+        if matches!(entry.object.object_type(), ObjectType::Directory | ObjectType::Symlink) ||
             entry.object.as_any().is::<BackingGrant>() ||
             entry.object.as_any().is::<ProcessNamespace>()
         {
@@ -264,6 +262,31 @@ impl KernelObject for ProcessNamespace {
             Ok(Some(DirectoryLocation::checked(table.resolve_entry(handle, R::TRAVERSE)?)?))
         };
         let (start, ptr, len, request) = match op {
+            Invocation::Directory(DirectoryOp::Symlink { start, target_ptr, target_len, path_ptr, path_len }) => {
+                let raw = copy_path(path_ptr, path_len, ctx)?;
+                let target = copy_path(target_ptr, target_len, ctx)?;
+                let cwd = checked_cwd(start, !raw.starts_with('/'))?;
+                let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
+                checked.symlink(start, Path::new(&raw)?, Path::new(&target)?, process.credentials.user()).await?;
+                return Ok(0);
+            },
+            Invocation::Directory(DirectoryOp::Canonicalize { start, path_ptr, path_len, buffer_ptr, buffer_len }) => {
+                let raw = copy_path(path_ptr, path_len, ctx)?;
+                let cwd = checked_cwd(start, !raw.starts_with('/'))?;
+                let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
+                let mut request = OpenRequest::exact(None, Authority::new(NONE, NONE));
+                request.links = LinkPolicy::Follow;
+                let opened = checked.open(start, Path::new(&raw)?, request).await?;
+                let path = match opened {
+                    Opened::Directory(dir) => dir.location.path(),
+                    Opened::Object { location, .. } => location.path(),
+                };
+                if path.0.len() > buffer_len {
+                    return Err(Error::BufferFull);
+                }
+                unsafe { ctx.write_buffer(buffer_ptr, path.0.as_bytes())? };
+                return Ok(path.0.len());
+            },
             Invocation::Directory(DirectoryOp::EditPath { start, path_ptr, path_len, edit }) => {
                 let raw = copy_path(path_ptr, path_len, ctx)?;
                 let cwd = checked_cwd(start, !raw.starts_with('/'))?;
@@ -273,12 +296,21 @@ impl KernelObject for ProcessNamespace {
                     None => Ok(0),
                 };
             },
-            Invocation::Directory(DirectoryOp::RenamePath { start, from_ptr, from_len, to_ptr, to_len }) => {
+            Invocation::Directory(
+                DirectoryOp::RenamePath { start, from_ptr, from_len, to_ptr, to_len } |
+                DirectoryOp::RenamePathNew { start, from_ptr, from_len, to_ptr, to_len } |
+                DirectoryOp::LinkPath { start, from_ptr, from_len, to_ptr, to_len },
+            ) => {
                 let from = copy_path(from_ptr, from_len, ctx)?;
                 let to = copy_path(to_ptr, to_len, ctx)?;
                 let cwd = checked_cwd(start, !from.starts_with('/') || !to.starts_with('/'))?;
                 let start = cwd.as_ref().map_or(Start::Root, Start::Cwd);
-                checked.rename(start, Path::new(&from)?, Path::new(&to)?).await?;
+                let (from, to) = (Path::new(&from)?, Path::new(&to)?);
+                match op {
+                    Invocation::Directory(DirectoryOp::LinkPath { .. }) => checked.link(start, from, to).await?,
+                    Invocation::Directory(DirectoryOp::RenamePathNew { .. }) => checked.rename(start, from, to, false).await?,
+                    _ => checked.rename(start, from, to, true).await?,
+                }
                 return Ok(0);
             },
             Invocation::Directory(DirectoryOp::OpenAny {
@@ -290,9 +322,11 @@ impl KernelObject for ProcessNamespace {
                 optional,
                 directory_rights,
                 directory_descendants,
+                links,
             }) => {
                 let request = OpenRequest {
                     accept,
+                    links,
                     object: Authority::new(rights, NONE),
                     optional,
                     directory: Authority::new(directory_rights, directory_descendants),
@@ -366,14 +400,15 @@ impl KernelObject for DirectoryLocation {
                 let entries = match node {
                     Node::Synthetic { children, .. } => children
                         .iter()
+                        .enumerate()
                         .skip(offset)
-                        .map(|(name, edge)| {
+                        .map(|(index, (name, edge))| {
                             let kind = match edge.node.object_type() {
                                 ObjectType::Directory => DirEntryType::Directory,
                                 ObjectType::File => DirEntryType::File,
                                 _ => DirEntryType::Object,
                             };
-                            (name.clone(), kind)
+                            ListedEntry { name: name.clone(), kind, next: index + 1 }
                         })
                         .collect(),
                     Node::Backing { dir, .. } => {
@@ -431,7 +466,7 @@ impl KernelObject for DirectoryLocation {
                     destination.as_ref(),
                     Name::new(&name.name)?,
                     target_rights,
-                    false,
+                    RenameOptions { directory_required: false, replace: true },
                     CommitAt::HeldDirectory,
                 )
                 .await?;
@@ -454,6 +489,10 @@ impl KernelObject for DirectoryLocation {
                     modified: TimeSet::from_wire(modified_time_s, modified_time_ns)?,
                 };
                 dir.change_metadata(held, change).await?;
+                Ok(0)
+            },
+            Invocation::File(FileOp::Sync) => {
+                backing.ok_or(InvocationError::UnsupportedOperation)?.sync().await?;
                 Ok(0)
             },
             _ => Err(InvocationError::UnsupportedOperation),

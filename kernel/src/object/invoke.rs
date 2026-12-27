@@ -153,12 +153,14 @@ pub enum InvocationError {
     DirectoryNotEmpty,
     NotDirectory,
     CrossDeviceLink,
+    SymlinkLoop,
     TypeMismatch,
     StalePrecondition,
     TextBusy,
     NotExecutable,
     ResourceBusy,
     TimedOut,
+    AlreadyExists,
 }
 
 impl fmt::Display for InvocationError {
@@ -186,6 +188,7 @@ impl fmt::Display for InvocationError {
             Self::IsDirectory => write!(f, "INVOCATION ERROR: Object is a directory."),
             Self::DirectoryNotEmpty => write!(f, "INVOCATION ERROR: Directory is not empty."),
             Self::NotDirectory => write!(f, "INVOCATION ERROR: Object is not a directory."),
+            Self::SymlinkLoop => write!(f, "INVOCATION ERROR: Symbolic link refused or too many links."),
             Self::CrossDeviceLink => write!(f, "INVOCATION ERROR: Operation crosses filesystem boundaries."),
             Self::TypeMismatch => write!(f, "INVOCATION ERROR: Type mismatch."),
             Self::StalePrecondition => write!(f, "INVOCATION ERROR: Filesystem mutation precondition changed."),
@@ -193,6 +196,7 @@ impl fmt::Display for InvocationError {
             Self::NotExecutable => write!(f, "INVOCATION ERROR: File cannot be executed."),
             Self::ResourceBusy => write!(f, "INVOCATION ERROR: Resource is busy."),
             Self::TimedOut => write!(f, "INVOCATION ERROR: Timed out."),
+            Self::AlreadyExists => write!(f, "INVOCATION ERROR: Already exists.")
         }
     }
 }

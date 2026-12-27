@@ -1,5 +1,3 @@
-use alloc::format;
-
 use vespertine_abi::{
     Invocation,
     PortEvent,
@@ -12,6 +10,7 @@ use vstd::{
     Error,
     Read,
     Write,
+    env,
 };
 
 /// a deadline already past: one delivery pass, never blocks
@@ -43,7 +42,7 @@ fn poll(port: &Port) -> Result<Option<PortEvent>, Error> {
 
 /// level-triggered: delivered on every wait while the data sits unread, gone once drained
 fn level_refires() -> Result<(), Error> {
-    let port = Port::new(4)?;
+    let port = Port::new(env::memory_pool(), 4)?;
     let (a, b) = Socket::new_pair()?;
     let _sub = port.subscribe(b.handle(), Signal::READABLE, 7)?;
     if poll(&port)?.is_some() {
@@ -68,7 +67,7 @@ fn level_refires() -> Result<(), Error> {
 
 /// closing a subscription stops its events and gives its capacity slot back
 fn closing_subscription_stops_it() -> Result<(), Error> {
-    let port = Port::new(2)?;
+    let port = Port::new(env::memory_pool(), 2)?;
     let (a, b) = Socket::new_pair()?;
     let first = port.subscribe(b.handle(), Signal::READABLE, 1)?;
     let _second = port.subscribe(b.handle(), Signal::READABLE, 2)?;
@@ -93,10 +92,10 @@ fn closing_subscription_stops_it() -> Result<(), Error> {
 
 /// the peer stays open, so only the endpoint's own close can retire the subscription
 fn closed_source_retires() -> Result<(), Error> {
-    let port = Port::new(2)?;
+    let port = Port::new(env::memory_pool(), 2)?;
     let (_a, b) = Socket::new_pair()?;
     let _sub = port.subscribe(b.handle(), Signal::READABLE, 9)?;
-    b.close();
+    drop(b);
 
     let event = poll(&port)?.ok_or_else(|| failed("closed source not retired"))?;
     if event.cookie != 9 || event.kind != PortEventKind::Retired {
@@ -110,7 +109,7 @@ fn closed_source_retires() -> Result<(), Error> {
 
 /// a wait whose output copy faults must leave the event queued for the next wait
 fn copy_fault_keeps_events() -> Result<(), Error> {
-    let port = Port::new(2)?;
+    let port = Port::new(env::memory_pool(), 2)?;
     let (a, b) = Socket::new_pair()?;
     let _sub = port.subscribe(b.handle(), Signal::READABLE, 5)?;
     a.write_all(b"x")?;

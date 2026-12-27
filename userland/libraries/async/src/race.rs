@@ -1,9 +1,9 @@
-use core::future::{
+use std::future::{
     Future,
     poll_fn,
 };
-use core::pin::pin;
-use core::task::Poll;
+use std::pin::pin;
+use std::task::Poll;
 
 /// whichever of 'a' and 'b' finishes first, the other is dropped. 'a' wins a tie
 pub async fn race<T>(a: impl Future<Output = T>, b: impl Future<Output = T>) -> T {

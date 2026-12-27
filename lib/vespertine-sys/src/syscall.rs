@@ -49,6 +49,13 @@ pub fn sys_close(handle: HandleID) -> SyscallResult<()> {
 
 /// Duplicates a handle with exact direct and descendant rights.
 pub fn sys_duplicate(handle: HandleID, rights: AccessRights, descendant_rights: AccessRights) -> SyscallResult<HandleID> {
+    duplicate(handle, usize::from(rights.bits()), usize::from(descendant_rights.bits()))
+}
+
+/// Duplicates a handle with the rights it already has.
+pub fn sys_duplicate_same(handle: HandleID) -> SyscallResult<HandleID> { duplicate(handle, DUPLICATE_SAME, 0) }
+
+fn duplicate(handle: HandleID, rights: usize, descendant_rights: usize) -> SyscallResult<HandleID> {
     let status: usize;
     let duplicate: usize;
 
@@ -57,8 +64,8 @@ pub fn sys_duplicate(handle: HandleID, rights: AccessRights, descendant_rights: 
             "syscall",
             inlateout("rax") 6usize => status,
             in("rdi") handle.0,
-            in("rsi") usize::from(rights.bits()),
-            inlateout("rdx") usize::from(descendant_rights.bits()) => duplicate,
+            in("rsi") rights,
+            inlateout("rdx") descendant_rights => duplicate,
             out("rcx") _,
             out("r11") _,
         );
@@ -182,6 +189,10 @@ pub fn sys_get_thread_id() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL,
 pub fn sys_set_thread_name(name: &str) -> SyscallResult<()> {
     let op = LocalOp::SetThreadName { name_ptr: name.as_ptr() as usize, name_len: name.len() };
     sys_invoke(HandleID::LOCAL, &Invocation::Local(op)).map(|_| ())
+}
+
+pub fn sys_replace_handle(target: HandleID, source: HandleID) -> SyscallResult<()> {
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::ReplaceHandle { target, source })).map(drop)
 }
 
 //----------------------------------------------------------//
@@ -354,10 +365,31 @@ pub fn sys_seek(handle: HandleID, offset: i64, whence: u8) -> SyscallResult<usiz
 
 pub fn sys_file_sync(handle: HandleID) -> SyscallResult<()> { sys_invoke(handle, &Invocation::File(FileOp::Sync)).map(|_| ()) }
 
+pub fn sys_set_append(file: HandleID, enabled: bool) -> SyscallResult<()> {
+    sys_invoke(file, &Invocation::File(FileOp::SetAppend { enabled: enabled as u8 })).map(|_| ())
+}
+
+pub fn sys_set_times(handle: HandleID, accessed: (i64, i64), modified: (i64, i64)) -> SyscallResult<()> {
+    let op = FileOp::SetTimes {
+        accessed_time_s: accessed.0,
+        accessed_time_ns: accessed.1,
+        modified_time_s: modified.0,
+        modified_time_ns: modified.1,
+    };
+    sys_invoke(handle, &Invocation::File(op)).map(|_| ())
+}
+
 pub fn sys_view_path(dir: HandleID, buffer: &mut [u8]) -> SyscallResult<usize> {
     let op = DirectoryOp::ViewPath { buffer_ptr: buffer.as_mut_ptr() as usize, buffer_len: buffer.len() };
     sys_invoke(dir, &Invocation::Directory(op))
 }
+
+/// fails with WouldBlock if file is already locked
+pub fn sys_file_lock(file: HandleID, exclusive: bool, wait: bool) -> SyscallResult<()> {
+    sys_invoke(file, &Invocation::File(FileOp::Lock { exclusive, wait })).map(drop)
+}
+
+pub fn sys_file_unlock(file: HandleID) -> SyscallResult<()> { sys_invoke(file, &Invocation::File(FileOp::Unlock)).map(drop) }
 
 //----------------------------------------------------------//
 //----------------------- VMO HELPERS ----------------------//

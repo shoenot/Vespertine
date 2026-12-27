@@ -1,11 +1,10 @@
 pub mod ast;
 
-use alloc::vec::IntoIter;
-use core::iter::Peekable;
+use std::iter::Peekable;
+use std::vec::IntoIter;
 
 use ast::*;
 use vstd::launcher::Access;
-use vstd::prelude::*;
 
 use crate::error::ShellError;
 use crate::lexer::Token;
@@ -52,12 +51,12 @@ impl Parser {
                     CommandNode::Run { exec, args: self.collect_args()?, grants }
                 },
                 "cd" => match self.advance() {
-                    None => CommandNode::ChangeDir { path: PathBuf::root() },
+                    None => CommandNode::ChangeDir { path: "/".into() },
                     Some(Token::Word(path)) => {
                         if self.peek().is_some() {
                             return Err(ShellError::InvalidToken);
                         }
-                        CommandNode::ChangeDir { path: PathBuf::from(path) }
+                        CommandNode::ChangeDir { path }
                     },
                     _ => return Err(ShellError::InvalidToken),
                 },

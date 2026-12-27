@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vespertine_abi::tag::CAP_PROCMAN;
 use vespertine_abi::{
     AccessRights,
@@ -16,11 +13,8 @@ use vespertine_abi::{
     PROC_NAME_LEN_MAX,
     ProcInfo,
     ProcManOp,
-    ProcOp,
-    ProcSignal,
     ProcState,
     ProcTermReason,
-    Signal,
     UserID,
 };
 use vpacket::packet::record::{
@@ -30,11 +24,10 @@ use vpacket::packet::record::{
 use vsys::{
     SysError,
     sys_close,
-    sys_describe,
     sys_invoke,
-    sys_kill,
-    sys_send_signal,
 };
+
+pub use vespertine_base::process::Process;
 
 pub use crate::launcher::{
     AsHandle,
@@ -65,7 +58,7 @@ impl ProcManager {
 
         let op = ProcManOp::List { request_id, offset, sink: write_end.handle() };
         sys_invoke(self.handle, &Invocation::ProcessManager(op)).map_err(Error::from)?;
-        write_end.close();
+        drop(write_end);
 
         Ok(ReadProcesses { replies: ReplyReader::new(read_end, request_id), finished: false })
     }
@@ -85,50 +78,6 @@ fn process_manager(required: AccessRights) -> Result<ProcManager, Error> {
     }
 
     Ok(ProcManager { handle: grant.id })
-}
-
-#[allow(dead_code)]
-pub struct Process {
-    handle: HandleID,
-}
-
-impl Process {
-    pub fn from_handle(handle: HandleID) -> Self { Self { handle } }
-
-    pub fn handle(&self) -> HandleID { self.handle }
-
-    pub fn terminate(&self) -> Result<(), Error> { sys_kill(self.handle, 0).map_err(Error::from) }
-
-    pub fn info(&self) -> Result<ProcInfo, Error> { Self::info_from_handle(self.handle) }
-
-    pub fn info_from_handle(handle: HandleID) -> Result<ProcInfo, Error> { sys_describe::<ProcInfo>(handle).map_err(Error::from) }
-
-    pub fn wait(&self) -> Result<ProcInfo, Error> {
-        sys_invoke(self.handle, &Invocation::Wait(Signal::TERMINATED))
-            .map_err(|error| Error::from(error).context("waiting for termination"))?;
-        self.info().map_err(|error| error.context("reading exit status"))
-    }
-
-    pub fn resume(&self) -> Result<(), Error> {
-        sys_invoke(self.handle, &Invocation::Proc(ProcOp::Resume)).map(|_| ()).map_err(Error::from)
-    }
-
-    /// Register this process as the ChildExited recipient before the child can run.
-    pub fn resume_as_child(&self) -> Result<(), Error> {
-        sys_invoke(self.handle, &Invocation::Proc(ProcOp::ResumeAsChild)).map(|_| ()).map_err(Error::from)
-    }
-
-    pub fn send_signal(&self, signal: ProcSignal) -> Result<(), Error> { sys_send_signal(self.handle, signal).map_err(Error::from) }
-
-    pub fn send_kill(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Kill) }
-
-    pub fn send_interrupt(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Interrupt) }
-
-    pub fn send_terminate(&self) -> Result<(), Error> { self.send_signal(ProcSignal::Terminate) }
-}
-
-impl Drop for Process {
-    fn drop(&mut self) { let _ = sys_close(self.handle); }
 }
 
 pub struct ReadProcesses {

@@ -12,10 +12,7 @@ use crate::storage::fs::backing::{
 mod backing;
 use alloc::boxed::Box;
 use alloc::collections::btree_map::BTreeMap;
-use alloc::string::{
-    String,
-    ToString,
-};
+use alloc::string::ToString;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
@@ -75,8 +72,12 @@ use crate::storage::fs::backing::{
 };
 use crate::sync::RwLock;
 
-const DIR_ENTRY: RecordDescriptor =
-    RecordDescriptor { id: TYPE_FIRST_RECORD, name: "vespertine.os.DirEntry", version: 1, fields: &[("name", TEXT), ("kind", NUMBER)] };
+const DIR_ENTRY: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.os.DirEntry",
+    version: 1,
+    fields: &[("name", TEXT), ("kind", NUMBER), ("next", NUMBER)],
+};
 
 #[derive(Debug, Clone)]
 struct Published {
@@ -132,7 +133,7 @@ impl KernelObject for Directory {
                 let published = {
                     let source = ctx.handle(handle_id)?;
                     let entry = source.transferred(source.authority.rights, AccessRights::new())?;
-                    if entry.object.object_type() == ObjectType::Directory {
+                    if matches!(entry.object.object_type(), ObjectType::Directory | ObjectType::Symlink) {
                         return Err(InvocationError::UnsupportedOperation);
                     }
                     Published {
@@ -241,39 +242,39 @@ impl Directory {
         start_directory_list(endpoint, request_id, self.list_entries(offset))
     }
 
-    pub(crate) fn list_entries(&self, offset: usize) -> Vec<(String, DirEntryType)> {
+    pub(crate) fn list_entries(&self, offset: usize) -> Vec<ListedEntry> {
         self.tree
             .read()
             .iter()
+            .enumerate()
             .skip(offset)
-            .map(|(name, object)| {
+            .map(|(index, (name, object))| {
                 let kind = match object.object.object_type() {
                     ObjectType::Directory => DirEntryType::Directory,
                     ObjectType::File => DirEntryType::File,
                     _ => DirEntryType::Object,
                 };
-                (name.name.to_string(), kind)
+                ListedEntry { name: name.name.to_string(), kind, next: index + 1 }
             })
             .collect()
     }
 }
 
-pub fn start_directory_list(
-    endpoint: crate::object::KObj, request_id: u32, entries: Vec<(String, DirEntryType)>,
-) -> Result<usize, InvocationError> {
+pub fn start_directory_list(endpoint: crate::object::KObj, request_id: u32, entries: Vec<ListedEntry>) -> Result<usize, InvocationError> {
     stream_directory_list(endpoint, request_id, entries, None)
 }
 
 pub(crate) async fn start_backing_list(
     endpoint: crate::object::KObj, request_id: u32, dir: DirRef, held: Rights, offset: usize,
 ) -> InvocationResult<usize> {
-    let mut reader = DirectoryPages { epoch: dir.clock().epoch().await?, dir, held };
-    let page = reader.page(offset).await?;
-    stream_directory_list(endpoint, request_id, page.entries, page.next.map(|next| (reader, next)))
+    let mut reader = DirectoryPages { dir, held, offset };
+    let page = reader.page().await?;
+    stream_directory_list(endpoint, request_id, page.entries, page.more.then_some(reader))
 }
 
 use crate::storage::fs::backing::{
     DirRef,
+    ListedEntry,
     Page,
     Rights,
 };
@@ -282,24 +283,23 @@ const LIST_PAGE: core::num::NonZeroUsize = core::num::NonZeroUsize::new(64).unwr
 struct DirectoryPages {
     dir: DirRef,
     held: Rights,
-    epoch: u64,
+    offset: usize,
 }
 
 impl DirectoryPages {
-    async fn page(&mut self, offset: usize) -> InvocationResult<Page> {
-        let page = self.dir.list(self.held, offset, LIST_PAGE).await?;
-        if self.dir.clock().epoch().await? != self.epoch {
-            return Err(InvocationError::WouldBlock);
-        }
-        if page.next.is_some_and(|next| next <= offset) {
+    async fn page(&mut self) -> InvocationResult<Page> {
+        let page = self.dir.list(self.held, self.offset, LIST_PAGE).await?;
+        let next = page.entries.last().map_or(self.offset, |entry| entry.next);
+        if page.more && next <= self.offset {
             return Err(InvocationError::Io);
         }
+        self.offset = next;
         Ok(page)
     }
 }
 
 fn stream_directory_list(
-    endpoint: crate::object::KObj, request_id: u32, mut entries: Vec<(String, DirEntryType)>, mut rest: Option<(DirectoryPages, usize)>,
+    endpoint: crate::object::KObj, request_id: u32, mut entries: Vec<ListedEntry>, mut rest: Option<DirectoryPages>,
 ) -> InvocationResult<usize> {
     let description = encode_description(DIR_ENTRY.id, DIR_ENTRY.name, DIR_ENTRY.version, DIR_ENTRY.fields)
         .map_err(|_| InvocationError::InvalidArgument)?;
@@ -311,8 +311,8 @@ fn stream_directory_list(
         }
 
         loop {
-            for (name, kind) in entries {
-                let fields = [Field::Text(&name), Field::Number(kind as u64)];
+            for ListedEntry { name, kind, next } in entries {
+                let fields = [Field::Text(&name), Field::Number(kind as u64), Field::Number(next as u64)];
                 let item = encode_record(DIR_ENTRY, &fields).and_then(|record| encode_item(request_id, &record));
 
                 let payload = match item {
@@ -332,11 +332,11 @@ fn stream_directory_list(
                 }
             }
 
-            let Some((mut reader, offset)) = rest.take() else { break };
-            match reader.page(offset).await {
+            let Some(mut reader) = rest.take() else { break };
+            match reader.page().await {
                 Ok(page) => {
                     entries = page.entries;
-                    rest = page.next.map(|next| (reader, next));
+                    rest = page.more.then_some(reader);
                 },
                 Err(InvocationError::Terminating) => return,
                 Err(error) => {

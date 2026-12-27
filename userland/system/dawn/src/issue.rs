@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-
 use vespertine_abi::{
     AccessRights as R,
     HandleID,

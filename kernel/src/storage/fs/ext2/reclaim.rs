@@ -227,6 +227,9 @@ impl Ext2FileSystem {
 
     async fn reap(&self, job: &mut ReclaimJob) -> Result<(), Ext2Error> {
         if let ReclaimJob::Orphan { inode_num, inode } = job {
+            if inode.is_symlink() && inode.blocks == 0 {
+                inode.data.symlink_embedded = [0; 60];
+            }
             let mut plan = self.plan_shrink(*inode, 0).await?;
             plan.inode.dtime = get_realtime().0 as u32;
             self.write_inode_and_tables(*inode_num, &plan.inode, &plan.edits).await?;

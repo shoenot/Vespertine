@@ -1,12 +1,11 @@
-use alloc::format;
-use core::marker::PhantomData;
-use core::ops::{
+use std::marker::PhantomData;
+use std::ops::{
     BitAnd,
     BitOr,
     BitXor,
     Not,
 };
-use core::sync::atomic::{
+use std::sync::atomic::{
     Ordering,
     compiler_fence,
 };
@@ -14,10 +13,7 @@ use core::sync::atomic::{
 use vasync::Handle;
 use vespertine_abi::DeviceCache;
 use vstd::device::Device;
-use vstd::time::{
-    Time,
-    get_monotonic_time,
-};
+use vstd::time::get_monotonic_time;
 use vstd::vmo::MappedVmo;
 use vstd::{
     Error,

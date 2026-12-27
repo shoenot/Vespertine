@@ -1,12 +1,12 @@
-use alloc::sync::Arc;
-use alloc::vec::Vec;
-use core::sync::atomic::{
+use std::time::Duration;
+use std::thread;
+use std::sync::Arc;
+use std::sync::atomic::{
     AtomicU32,
     Ordering,
 };
 
 use vespertine_abi::Signal;
-use vstd::Error;
 use vstd::event::Event;
 use vstd::net::protocol::{
     BELL,
@@ -45,7 +45,6 @@ use vstd::portal::{
 use vstd::proc::wait_until;
 use vstd::socket::Socket;
 use vstd::time::{
-    Time,
     get_monotonic_time,
 };
 use vstd::vmo::{
@@ -53,6 +52,12 @@ use vstd::vmo::{
     SharedVmo,
     Vmo,
 };
+use vstd::{
+    Error,
+    env,
+};
+use std::io::{self, Read as _, Write as _};
+use std::net::{Shutdown, SocketAddr, TcpStream as StdTcpStream, ToSocketAddrs};
 
 /// the host, through QEMU's user networking
 const HOST: &str = "10.0.2.2";
@@ -81,7 +86,7 @@ impl Session {
     fn connect() -> Result<Self, Error> {
         let mut client = ServiceClient::connect(NETWORK_SERVICE)?;
         let session = client.session_handle()?;
-        let pool = MemoryPool::create(region::LEN)?;
+        let pool = MemoryPool::create(env::memory_pool(), region::LEN)?;
         let bell = Event::create()?;
         let hello = Hello {
             version: VERSION,
@@ -106,7 +111,7 @@ impl Session {
             if get_monotonic_time()? >= deadline {
                 return Err(Error::application("connection region still charged".into()));
             }
-            Time::sleep_ms(5)?;
+            thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -117,7 +122,7 @@ impl Session {
         let request = Open { host: host.into(), port, event: offer }.encode()?;
         let opened = Opened::decode(self.client.call(OP_OPEN, Some(&request))?.bytes())?;
         let vmo = accept_handle(session, opened.region, REGION_RIGHTS)?;
-        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, region::LEN))?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, region::LEN), env::self_handle())?);
         Ok(Connection { id: opened.id, region, event })
     }
 }
@@ -270,7 +275,7 @@ pub fn network_stall_test() -> Result<(), Error> {
 pub fn network_cancel_test() -> Result<(), Error> {
     let mut session = Session::connect()?;
     let connection = session.open("10.0.2.254", ECHO_PORT)?;
-    Time::sleep_ms(50)?;
+    thread::sleep(Duration::from_millis(50));
     assert_eq!(connection.state(), ConnectionState::Connecting);
     session.close(connection.id)?;
     drop(connection);
@@ -380,7 +385,7 @@ pub fn network_client_test() -> Result<(), Error> {
 
     assert!(matches!(
         stream.try_read(&mut [0; 1]),
-        Err(e) if e.kind == vstd::ErrorKind::WouldBlock
+        Err(e) if e.is_would_block()
     ));
 
     writer.write_all(b"hello from Vespertine")?;
@@ -396,5 +401,44 @@ pub fn network_client_test() -> Result<(), Error> {
 
     assert_eq!(stream.read(&mut [0; 1])?, 0,);
 
+    Ok(())
+}
+
+pub fn network_std_test() -> Result<(), Error> {
+    let unknown = ("vespertine.invalid", ECHO_PORT).to_socket_addrs().unwrap_err();
+    assert_eq!(unknown.kind(), io::ErrorKind::NotFound);
+    let refused = StdTcpStream::connect((HOST, CLOSED_PORT)).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
+
+    let peer: SocketAddr = format!("{HOST}:{ECHO_PORT}").parse().unwrap();
+    let mut stream = StdTcpStream::connect_timeout(&peer, Duration::from_secs(10))?;
+    assert_eq!(stream.peer_addr()?, peer);
+    let local = stream.local_addr()?;
+    assert!(!local.ip().is_unspecified() && local.port() != 0);
+
+    stream.set_nodelay(true)?;
+    assert!(stream.nodelay()?);
+
+    let mut byte = [0];
+    stream.set_nonblocking(true)?;
+    assert_eq!(stream.read(&mut byte).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+    assert_eq!(stream.read(&mut byte).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+
+    let sent: Vec<u8> = (0..ECHO_LEN).map(|i| (i % 251) as u8).collect();
+    let mut received = Vec::new();
+    let mut writer = stream.try_clone()?;
+    thread::scope(|scope| {
+        let writing = scope.spawn(|| {
+            writer.write_all(&sent)?;
+            writer.shutdown(Shutdown::Write)
+        });
+        stream.read_to_end(&mut received)?;
+        writing.join().unwrap()
+    })?;
+    assert!(received == sent);
+    assert_eq!(stream.write(&[0]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     Ok(())
 }

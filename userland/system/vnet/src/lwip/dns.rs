@@ -1,14 +1,14 @@
-use alloc::ffi::CString;
-use alloc::rc::Rc;
-use core::cell::RefCell;
-use core::ffi::{
+use std::ffi::CString;
+use std::rc::Rc;
+use std::cell::RefCell;
+use std::ffi::{
     c_char,
     c_void,
 };
-use core::future::Future;
-use core::net::Ipv4Addr;
-use core::pin::Pin;
-use core::task::{
+use std::future::Future;
+use std::net::Ipv4Addr;
+use std::pin::Pin;
+use std::task::{
     Context,
     Poll,
     Waker,

@@ -1,6 +1,6 @@
-use alloc::string::String;
-use alloc::vec;
-use alloc::vec::Vec;
+use std::string::String;
+use std::vec;
+use std::vec::Vec;
 
 use vespertine_abi::AccessRights;
 use vespertine_abi::tag::{
@@ -10,11 +10,7 @@ use vespertine_abi::tag::{
     is_attachment,
 };
 use std::thread::{self, JoinHandle};
-use vstd::fs::{
-    File,
-    Path,
-    resolve_from,
-};
+use vstd::fs::resolve_from;
 use vstd::launcher::{
     Designated,
     Launcher,
@@ -33,6 +29,7 @@ use vstd::{
     Error,
     ErrorKind,
     Exec,
+    Handle,
     Process,
     Read,
     SuspendedProcess,
@@ -122,7 +119,7 @@ fn collect_stages(node: BaseNode, stages: &mut Vec<Stage>) -> Result<(), Error> 
 fn run(stages: Vec<Stage>, context: &ShellContext) -> ShellResult {
     let group = match TaskGroup::create() {
         Ok(group) => group,
-        Err(e) => return pipeline_launch_error(e),
+        Err(e) => return pipeline_launch_error(e.into()),
     };
     let (input, session) = match open_job_input(&group) {
         Ok(pair) => pair,
@@ -182,8 +179,8 @@ fn spawn_stages(
         .collect();
 
     for Stage { name, args, grants } in stages {
-        let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
-        let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e))?;
+        let (next_input, child_output) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e.into()))?;
+        let (report_input, child_report) = Socket::new_packet_pipe().map_err(|e| launch_error(&name, e.into()))?;
 
         let file;
         let exec = if name.contains('/') {
@@ -218,12 +215,12 @@ fn stage_error(name: &str, e: Error) -> ShellResult {
     if e.kind == ErrorKind::NotFound { ShellResult::NotFound(name.into()) } else { launch_error(name, e) }
 }
 
-fn open_executable(path: &str, context: &ShellContext) -> Result<File, ShellResult> {
+fn open_executable(path: &str, context: &ShellContext) -> Result<Handle, ShellResult> {
     if file_name(path).is_empty() {
         return Err(ShellResult::NotFound(path.into()));
     }
-    resolve_from(&Path::new(path), env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
-        .map(File::from_handle)
+    resolve_from(path, env::root(), context.cwd_handle(), AccessRights::READ | AccessRights::EXECUTE)
+        .map(Handle::from_id)
         .map_err(|e| stage_error(path, e))
 }
 
@@ -246,7 +243,7 @@ fn run_foreground(pending: Vec<Pending>, final_input: Socket, group: &TaskGroup)
             Err(e) => {
                 drop(final_input);
                 stop_children(&children, group);
-                return launch_error(&name, e);
+                return launch_error(&name, e.into());
             },
         }
     }
@@ -265,7 +262,7 @@ fn run_foreground(pending: Vec<Pending>, final_input: Socket, group: &TaskGroup)
             Ok(info) => result = ShellResult::Launched(info),
             Err(e) => {
                 stop_children(&children, group);
-                return ShellResult::FailedToWait(name.clone(), e);
+                return ShellResult::FailedToWait(name.clone(), e.into());
             },
         }
     }

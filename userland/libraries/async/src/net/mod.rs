@@ -32,10 +32,10 @@ impl AsyncTcpStream {
 
     pub fn into_inner(self) -> TcpStream { self.stream }
 
-    pub fn finish(&self) -> StdResult<()> { self.stream.finish() }
+    pub fn finish(&self) -> StdResult<()> { Ok(self.stream.finish()?) }
 
-    async fn io(&self, signal: Signal, mut attempt: impl FnMut() -> StdResult<usize> + Unpin) -> StdResult<usize> {
-        let progress = Readiness::new(&self.handle, self.stream.event().handle(), signal, || would_block(attempt()));
+    async fn io(&self, signal: Signal, mut attempt: impl FnMut() -> Result<usize, vstd::net::Error> + Unpin) -> StdResult<usize> {
+        let progress = Readiness::new(&self.handle, self.stream.event().handle(), signal, || would_block(attempt().map_err(Error::from)));
 
         let disconnected = async {
             let [(a, sa), (b, sb)] = self.stream.session_failure_sources();

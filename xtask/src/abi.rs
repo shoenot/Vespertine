@@ -16,6 +16,7 @@ macro_rules! abi_types {
 abi_types!(
     Invocation,
     PathOp,
+    LinkPolicy,
     WaitItem,
     View,
     ImageRequest,

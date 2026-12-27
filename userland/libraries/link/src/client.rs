@@ -1,6 +1,3 @@
-use alloc::format;
-use alloc::vec::Vec;
-
 use vasync::socket::AsyncSocket;
 use vasync::{
     AsyncRead,
@@ -14,10 +11,7 @@ use vespertine_abi::packet::{
 };
 use vespertine_abi::tag::CAP_LINK_CONNECT;
 use vstd::event::Event;
-use vstd::fs::{
-    Path,
-    resolve_from,
-};
+use vstd::fs::resolve_from;
 use vstd::packet::{
     Packet,
     PacketRef,
@@ -106,7 +100,7 @@ pub fn item_of(packet: &Packet, id: u32) -> StdResult<Vec<u8>> {
 
 impl Session {
     pub async fn connect(handle: &Handle, path: &str) -> StdResult<Self> {
-        let portal = resolve_from(&Path::new(path), env::root(), env::cwd(), R::READ)?;
+        let portal = resolve_from(path, env::root(), env::cwd(), R::READ)?;
         let session = connect(portal, CAP_LINK_CONNECT, R::READ | R::WRITE);
         let _ = sys_close(portal);
         let session = session?;

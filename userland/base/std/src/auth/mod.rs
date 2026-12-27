@@ -1,7 +1,3 @@
-use alloc::format;
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use vespertine_abi::app::auth::*;
 use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::tag::CAP_AUTH_CONNECT;
@@ -171,7 +167,7 @@ impl AuthClient {
 
 fn call_error(error: CallError) -> Error {
     match error {
-        CallError::Io(error) => error,
+        CallError::Io(error) => error.into(),
         CallError::Protocol(error) => error.into(),
         CallError::Closed => Error::end_of_stream("Auth session is closed".into()),
         CallError::Remote { code, message } => {

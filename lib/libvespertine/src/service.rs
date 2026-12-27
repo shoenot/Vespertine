@@ -63,6 +63,7 @@ pub fn resolve_path(package: &ProcessInitPackage, path: &str, rights: AccessRigh
         path_ptr: path.as_ptr() as usize,
         path_len: path.len(),
         accept: ACCEPT_ANY,
+        links: vespertine_abi::LinkPolicy::Reject,
         rights,
         optional: AccessRights::new(),
         directory_rights: rights,

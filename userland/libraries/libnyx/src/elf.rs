@@ -1,6 +1,3 @@
-use alloc::string::String;
-use alloc::vec::Vec;
-
 const PT_LOAD: u32 = 1;
 const PT_DYNAMIC: u32 = 2;
 

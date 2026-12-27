@@ -1,7 +1,6 @@
-use alloc::collections::BTreeMap;
-use alloc::rc::Rc;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use vasync::socket::AsyncSocket;
 use vasync::{
@@ -14,23 +13,6 @@ use vespertine_abi::packet::{
 };
 use vstd::event::Event;
 use vstd::log::SystemLog;
-use vstd::net::protocol::{
-    BELL,
-    BELL_RIGHTS,
-    EVENT_RIGHTS,
-    Failure,
-    Hello,
-    OP_CLOSE,
-    OP_HELLO,
-    OP_OPEN,
-    OPENED_RECORD,
-    Open,
-    Opened,
-    POOL_RIGHTS,
-    REGION_RIGHTS,
-    VERSION,
-    region,
-};
 use vstd::packet::record::encode_description;
 use vstd::packet::{
     Packet,
@@ -54,9 +36,35 @@ use vstd::vmo::{
 use vstd::{
     Error,
     StdResult,
+    env,
 };
 
-use crate::connection::Connection;
+use std::net::IpAddr;
+use crate::connection::{
+    Connection,
+    failure,
+};
+use crate::lwip::dns;
+use vstd::net::protocol::{
+    BELL,
+    BELL_RIGHTS,
+    EVENT_RIGHTS,
+    Failure,
+    Hello,
+    OP_CLOSE,
+    OP_HELLO,
+    OP_OPEN,
+    OP_RESOLVE,
+    Open,
+    Opened,
+    POOL_RIGHTS,
+    REGION_RIGHTS,
+    REPLY_RECORDS,
+    Resolve,
+    Resolved,
+    VERSION,
+    region,
+};
 use crate::limits::SessionBudget;
 use crate::stack::Stack;
 
@@ -80,6 +88,7 @@ pub struct Session {
     stack: Stack,
     budget: SessionBudget,
     log: Rc<SystemLog>,
+    described: bool,
     next_id: u32,
 }
 
@@ -94,6 +103,7 @@ impl Session {
             stack,
             budget,
             log,
+            described: false,
             next_id: 1,
         }
     }
@@ -131,13 +141,16 @@ impl Session {
             OP_HELLO => self.hello(request.arguments),
             OP_OPEN => self.open(request.arguments),
             OP_CLOSE => self.close(request.arguments),
+            OP_RESOLVE => self.resolve(request.arguments).await,
             _ => Err(Failure::InvalidRequest),
         };
 
-        if request.operation == OP_HELLO && result.is_ok() {
-            let record = OPENED_RECORD;
-            let description = encode_description(record.id, record.name, record.version, record.fields)?;
-            self.control.write_packet(PacketRef::new(KIND_TYPE_DESCRIPTION, &description)).await?;
+        if !self.described && result.is_ok() {
+            for record in REPLY_RECORDS {
+                let description = encode_description(record.id, record.name, record.version, record.fields)?;
+                self.control.write_packet(PacketRef::new(KIND_TYPE_DESCRIPTION, &description)).await?;
+            }
+            self.described = true;
         }
         let message = result.as_ref().err().map(|&failure| Error::from(failure).message).unwrap_or_default();
         let body = match &result {
@@ -174,13 +187,22 @@ impl Session {
         let event = accept_handle(session, open.event, EVENT_RIGHTS).map_err(|_| Failure::InvalidRequest)?;
         let event = Event::from_handle(event);
         let vmo = client.pool.allocate(region::LEN).map_err(|_| Failure::TooManyConnections)?;
-        let region = Arc::new(SharedVmo::from_vmo(vmo).map_err(|_| Failure::Internal)?);
+        let region = Arc::new(SharedVmo::from_vmo(vmo, env::self_handle()).map_err(|_| Failure::Internal)?);
         let offer = offer_handle(session, region.vmo().handle(), REGION_RIGHTS).map_err(|_| Failure::Internal)?;
 
         let opened = Opened { id, region: offer }.encode().map_err(|_| Failure::Internal)?;
         let connection = Connection::start(self.stack.clone(), open, region, event, record, active, Rc::clone(&self.log));
         self.connections.insert(id, connection);
         Ok(opened)
+    }
+
+    async fn resolve(&self, arguments: &[u8]) -> Result<Vec<u8>, Failure> {
+        if self.client.is_some() {
+            return Err(Failure::InvalidRequest);
+        }
+        let resolve = Resolve::decode(arguments).map_err(|_| Failure::InvalidRequest)?;
+        let address = dns::resolve_ipv4(&resolve.host, &self.stack).map_err(failure)?.await.map_err(failure)?;
+        Resolved { addresses: vec![IpAddr::V4(address)] }.encode().map_err(|_| Failure::Internal)
     }
 
     fn close(&mut self, arguments: &[u8]) -> Result<Vec<u8>, Failure> {

@@ -40,6 +40,7 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::time::uptime_deadline_ticks;
+use crate::object::file_lock::FileLocks;
 
 pub type KObj = Arc<dyn KernelObject>;
 
@@ -79,6 +80,8 @@ pub trait KernelFile: KernelObject {
     async fn set_times(&self, _atime_s: i64, _atime_ns: i64, _mtime_s: i64, _mtime_ns: i64) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }
+
+    fn locks(&self) -> Option<&FileLocks> { None }
 }
 
 #[async_trait]

@@ -1,5 +1,4 @@
-use alloc::format;
-use alloc::sync::Arc;
+use std::sync::Arc;
 
 use vespertine_abi::Signal;
 use vstd::event::Event;
@@ -159,7 +158,7 @@ impl Bells {
 
     pub(crate) fn outgoing(&self) -> &Event { &self.outgoing }
 
-    pub(crate) fn clear(&self) -> StdResult<()> { self.incoming.clear() }
+    pub(crate) fn clear(&self) -> StdResult<()> { Ok(self.incoming.clear()?) }
 
     /// rings the peer if 'published' entries went out
     pub(crate) fn ring(&self, published: u32) -> StdResult<()> {

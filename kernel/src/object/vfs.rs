@@ -2,7 +2,6 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::sync::atomic::{
     AtomicBool,
-    AtomicUsize,
     Ordering,
 };
 
@@ -18,6 +17,7 @@ use vespertine_abi::{
     View,
 };
 
+use crate::executor::async_mutex::AsyncMutex;
 use crate::memory::vmo::{
     AnonymousVmo,
     FileVmo,
@@ -50,6 +50,7 @@ use crate::{
     klogln,
     klogln_serial,
 };
+use crate::object::file_lock::LockKind;
 
 pub fn kernel_register_obj(obj: KObj, init_rights: AccessRights) -> HandleID {
     current_process().expect("No active process").handles.write().insert(obj, init_rights)
@@ -135,6 +136,7 @@ pub async fn kernel_walk(path: &str, start: HandleID, rights: AccessRights, ctx:
             path_ptr: path.as_ptr() as usize,
             path_len: path.len(),
             accept: ACCEPT_ANY,
+            links: vespertine_abi::LinkPolicy::Reject,
             rights,
             optional: AccessRights::new(),
             directory_rights: rights,
@@ -155,12 +157,12 @@ pub const WRITE_AT_END: usize = usize::MAX - 1;
 #[derive(Debug)]
 pub struct FileDescription {
     inner: Arc<dyn KernelFile>, // the globally shared file
-    cursor: AtomicUsize,        // shared by every handle to this description
+    cursor: AsyncMutex<usize>,  // shared by every handle to this description
     append: AtomicBool,         // O_APPEND
 }
 
 impl FileDescription {
-    pub fn new(inner: Arc<dyn KernelFile>) -> Self { Self { inner, cursor: AtomicUsize::new(0), append: AtomicBool::new(false) } }
+    pub fn new(inner: Arc<dyn KernelFile>) -> Self { Self { inner, cursor: AsyncMutex::new(0), append: AtomicBool::new(false) } }
 
     pub(crate) fn file(&self) -> &Arc<dyn KernelFile> { &self.inner }
 
@@ -172,6 +174,8 @@ impl FileDescription {
         self.inner.change_metadata(change).await?;
         Ok(0)
     }
+
+    fn lock_owner(&self) -> usize { core::ptr::from_ref(self).addr() }
 }
 
 #[async_trait]
@@ -180,35 +184,22 @@ impl KernelObject for FileDescription {
 
     async fn invoke(&self, mut invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match &mut invocation {
-            Invocation::Read { offset, .. } => {
-                let use_cursor = *offset == usize::MAX; // (uintptr_t)-1 from mlibc
-                if use_cursor {
-                    *offset = self.cursor.load(Ordering::SeqCst);
-                }
-
+            // usize::MAX means at the cursor, which stays locked until it has moved so that
+            // handles sharing it take turns. positioned access doesn't touch it
+            Invocation::Read { offset, .. } if *offset == usize::MAX => {
+                let mut cursor = self.cursor.lock().await;
+                *offset = *cursor;
                 let bytes = self.inner.invoke(invocation, authority, ctx).await?;
-
-                if use_cursor {
-                    self.cursor.fetch_add(bytes, Ordering::SeqCst);
-                }
+                *cursor += bytes;
                 Ok(bytes)
             },
-            Invocation::Write { offset, .. } => {
-                let use_cursor = *offset == usize::MAX;
-                let append = use_cursor && self.append.load(Ordering::SeqCst);
-                if append {
-                    *offset = WRITE_AT_END;
-                } else if use_cursor {
-                    *offset = self.cursor.load(Ordering::SeqCst);
-                }
+            Invocation::Write { offset, .. } if *offset == usize::MAX => {
+                let mut cursor = self.cursor.lock().await;
+                let append = self.append.load(Ordering::SeqCst);
+                *offset = if append { WRITE_AT_END } else { *cursor };
 
                 let bytes = self.inner.invoke(invocation, authority, ctx).await?;
-
-                if append {
-                    self.cursor.store(self.file_size(authority, ctx).await?, Ordering::SeqCst);
-                } else if use_cursor {
-                    self.cursor.fetch_add(bytes, Ordering::SeqCst);
-                }
+                *cursor = if append { self.file_size(authority, ctx).await? } else { *cursor + bytes };
                 Ok(bytes)
             },
             Invocation::File(FileOp::SetAppend { enabled }) => {
@@ -216,22 +207,17 @@ impl KernelObject for FileDescription {
                 Ok(0)
             },
             Invocation::File(FileOp::Seek { offset, whence }) => {
-                let current = self.cursor.load(Ordering::SeqCst) as i64;
-                let file_size = if *whence == 2 { stat_of(self.inner.as_ref(), authority, ctx).await?.size as i64 } else { 0 };
-
-                let new_cursor = match *whence {
-                    0 => *offset,             // SEEK_SET
-                    1 => current + *offset,   // SEEK_CUR
-                    2 => file_size + *offset, // SEEK_END
+                let mut cursor = self.cursor.lock().await;
+                let base = match *whence {
+                    0 => 0,                                           // SEEK_SET
+                    1 => *cursor as i64,                              // SEEK_CUR
+                    2 => self.file_size(authority, ctx).await? as i64, // SEEK_END
                     _ => return Err(InvocationError::InvalidArgument),
                 };
 
-                if new_cursor < 0 {
-                    return Err(InvocationError::InvalidArgument);
-                }
-
-                self.cursor.store(new_cursor as usize, Ordering::SeqCst);
-                Ok(new_cursor as usize)
+                let target = base.checked_add(*offset).filter(|target| *target >= 0).ok_or(InvocationError::InvalidArgument)?;
+                *cursor = target as usize;
+                Ok(target as usize)
             },
             Invocation::File(FileOp::ChangePermissions { new }) => self.change_metadata(FileMetadataChange::Permissions(*new)).await,
             Invocation::File(FileOp::ChangeOwner { new }) => self.change_metadata(FileMetadataChange::Owner(*new)).await,
@@ -246,6 +232,25 @@ impl KernelObject for FileDescription {
                 };
                 self.change_metadata(change).await
             },
+            Invocation::File(FileOp::Lock { exclusive, wait }) => {
+                if (authority.rights & (AccessRights::READ | AccessRights::WRITE)).is_empty() {
+                    return Err(InvocationError::AccessDenied);
+                }
+                let locks = self.inner.locks().ok_or(InvocationError::UnsupportedOperation)?;
+                let kind = if *exclusive { LockKind::Exclusive } else { LockKind::Shared };
+                if locks.try_acquire(self.lock_owner(), kind) {
+                    return Ok(0);
+                }
+                if !*wait {
+                    return Err(InvocationError::WouldBlock);
+                }
+                ctx.wait(async { Ok(locks.acquire(self.lock_owner(), kind).await) }).await?;
+                Ok(0)
+            },
+            Invocation::File(FileOp::Unlock) => {
+                self.inner.locks().ok_or(InvocationError::UnsupportedOperation)?.release(self.lock_owner());
+                Ok(0)
+            },
             _ => self.inner.invoke(invocation, authority, ctx).await,
         }
     }
@@ -258,5 +263,13 @@ impl KernelObject for FileDescription {
 
     async fn copy_file_into_vmo(&self, offset: usize, bytes: usize, backing: &AnonymousVmo) -> InvocationResult<()> {
         self.inner.copy_file_into_vmo(offset, bytes, backing).await
+    }
+}
+
+impl Drop for FileDescription {
+    fn drop(&mut self) {
+        if let Some(locks) = self.inner.locks() {
+            locks.release(self.lock_owner());
+        }
     }
 }

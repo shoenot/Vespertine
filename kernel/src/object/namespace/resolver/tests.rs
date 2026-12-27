@@ -30,12 +30,7 @@ use crate::object::{
     KernelObject,
 };
 use crate::storage::fs::backing::{
-    AncestryClock,
-    BackingDirectory,
-    CommitAt,
-    CreateKind,
-    Page,
-    RemoveKind,
+    AncestryClock, BackingDirectory, CommitAt, CreateKind, Page, RemoveKind, RenameOptions,
 };
 use crate::sync::RwLock;
 
@@ -150,7 +145,7 @@ impl BackingDirectory for MemDir {
             return Err(Error::UnsupportedOperation);
         }
         if self.0.has(name.as_str()) {
-            return Err(Error::InvalidArgument);
+            return Err(Error::AlreadyExists);
         }
         self.0.put(name.as_str());
         self.opened(name.as_str(), parent, OpenRequest::exact(None, Authority::new(parent.below & RW, NONE)))
@@ -165,7 +160,7 @@ impl BackingDirectory for MemDir {
 
     // a slot must refuse before ever reaching the backing, so this answer would show it didn't
     async fn rename(
-        &self, _: Name<'_>, _: Authority, _: &dyn BackingDirectory, _: Name<'_>, _: Authority, _: bool, _: CommitAt,
+        &self, _: Name<'_>, _: Authority, _: &dyn BackingDirectory, _: Name<'_>, _: Authority, _: RenameOptions, _: CommitAt,
     ) -> Result<()> {
         Err(Error::UnsupportedOperation)
     }
@@ -224,7 +219,7 @@ async fn test_slot_creates_one_name() {
 
     // once created, the slot is that file
     assert_eq!(object_rights(&open_file(&ns, "/home/out.txt").await), Some(RW));
-    assert_eq!(edit(&ns, "/home/out.txt", PathOp::CreateFile).await.err(), Some(Error::InvalidArgument));
+    assert_eq!(edit(&ns, "/home/out.txt", PathOp::CreateFile).await.err(), Some(Error::AlreadyExists));
 
     // the slot's directory is not reachable through it
     assert_eq!(open_file(&ns, "/home/secret").await.err(), Some(Error::PathNotFound));
@@ -246,7 +241,7 @@ async fn test_slot_cannot_remove_or_rename() {
     assert_eq!(edit(&ns, "/home/a", PathOp::Unlink).await.err(), Some(Error::AccessDenied));
     let from = Path::new("/home/a").unwrap();
     let to = Path::new("/home/b").unwrap();
-    assert_eq!(ns.rename(Start::Root, from, to).await, Err(Error::AccessDenied));
+    assert_eq!(ns.rename(Start::Root, from, to, true).await, Err(Error::AccessDenied));
     assert!(state.has("a") && !state.has("b"));
 }
 

@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::sync::{
     Arc,
     Weak,
@@ -35,6 +36,7 @@ use crate::memory::{
     self,
     DIRECT_MAP_OFFSET,
     Frame4K,
+    PhysBuffer,
     PAGE_SIZE_4K,
     PageSize,
 };
@@ -60,10 +62,10 @@ use crate::object::vmo::{
 };
 use crate::object::{
     HandleAuthority,
+    TimeSet,
     reply,
 };
 use crate::process::current_process;
-use crate::storage::blockdev::BlockFlushError;
 use crate::storage::fs::ext2::structs::DiskInode;
 use crate::storage::fs::ext2::{
     Allocation,
@@ -80,6 +82,7 @@ use crate::sync::{
     RwLock,
 };
 use crate::time::get_realtime;
+use crate::object::file_lock::FileLocks;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
 
@@ -91,6 +94,7 @@ pub struct Ext2File {
     pub file_vmo: Arc<FileVmo>,
     reservations: Mutex<BTreeMap<usize, u32>>,
     self_ref: Weak<Self>,
+    locks: FileLocks
 }
 
 const MAX_PAGE_BLOCKS: usize = PAGE_SIZE_4K / 1024;
@@ -119,6 +123,69 @@ fn prepare_io(
     Ok((slot, range))
 }
 
+#[derive(Debug)]
+pub(super) struct Symlink(pub(super) Arc<Ext2File>);
+
+#[async_trait]
+impl KernelObject for Symlink {
+    fn type_name(&self) -> &'static str { "Symlink" }
+
+    fn object_type(&self) -> ObjectType { ObjectType::Symlink }
+
+    async fn invoke(&self, op: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
+        match op {
+            Invocation::Describe { view: View::Stat, .. } => self.0.invoke(op, authority, ctx).await,
+            Invocation::File(op) => {
+                let change = match op {
+                    FileOp::ChangePermissions { new } => FileMetadataChange::Permissions(new),
+                    FileOp::ChangeOwner { new } => FileMetadataChange::Owner(new),
+                    FileOp::SetTimes { accessed_time_s, accessed_time_ns, modified_time_s, modified_time_ns } => FileMetadataChange::Times {
+                        accessed: TimeSet::from_wire(accessed_time_s, accessed_time_ns)?,
+                        modified: TimeSet::from_wire(modified_time_s, modified_time_ns)?,
+                    },
+                    _ => return Err(InvocationError::UnsupportedOperation),
+                };
+                self.0.change_metadata(change).await?;
+                Ok(0)
+            },
+            Invocation::Read { offset, buffer_ptr, len } => {
+                let target = self.0.link_target().await?;
+                let bytes = target.as_bytes().get(offset..).unwrap_or_default();
+                let count = len.min(bytes.len());
+                unsafe { ctx.write_buffer(buffer_ptr, &bytes[..count])? };
+                Ok(count)
+            },
+            _ => Err(InvocationError::UnsupportedOperation),
+        }
+    }
+}
+
+impl Ext2File {
+    pub(super) async fn link_target(&self) -> Result<String, InvocationError> {
+        let inode = *self.inode_data.read();
+        if !inode.is_symlink() {
+            return Err(InvocationError::InvalidArgument);
+        }
+        let len = inode.size as usize;
+        let buffer;
+        let bytes = if inode.blocks == 0 {
+            unsafe { inode.data.symlink_embedded.get(..len) }.ok_or(Ext2Error::InvalidMetadata)?
+        } else {
+            let block = unsafe { inode.data.blocks.direct[0] };
+            if block == 0 || len >= self.fs.metadata_block_size()? as usize || inode.blocks != self.fs.sectors_per_block || inode.file_acl != 0 {
+                return Err(Ext2Error::InvalidMetadata.into());
+            }
+            buffer = PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?;
+            self.fs.read_metadata_block(block, &buffer).await?;
+            unsafe { core::slice::from_raw_parts(buffer.virt() as *const u8, len) }
+        };
+        if bytes.is_empty() || bytes.contains(&0) {
+            return Err(Ext2Error::InvalidMetadata.into());
+        }
+        Ok(String::from(core::str::from_utf8(bytes).map_err(|_| InvocationError::InvalidEncoding)?))
+    }
+}
+
 #[async_trait]
 impl KernelObject for Ext2File {
     fn type_name(&self) -> &'static str { "File" }
@@ -135,7 +202,7 @@ impl KernelObject for Ext2File {
                 let inode = *self.inode_data.read();
 
                 let stat = FileStat {
-                    object_type: ObjectType::File as u32,
+                    object_type: if inode.is_symlink() { ObjectType::Symlink } else { ObjectType::File } as u32,
                     mode: inode.mode as u32,
                     user: inode.uid,
                     _group: 0,
@@ -223,6 +290,7 @@ impl Ext2File {
                 file_vmo: FileVmo::new(node),
                 reservations: Mutex::new(BTreeMap::new()),
                 self_ref: me.clone(),
+                locks: FileLocks::new(),
             }
         });
         active.insert(inode_num, Arc::downgrade(&file));
@@ -538,19 +606,16 @@ impl Ext2File {
         let _guard = self.file_vmo.io_lock.lock().await;
         let inode = *self.inode_data.read();
 
-        if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 {
+        // no name leads to it any more, so there's nothing to keep
+        if inode.links_count == 0 {
+            return Ok(());
+        }
+        if !inode.is_symlink() && inode.mode & 0xf000 != 0x8000 {
             return Err(InvocationError::UnsupportedOperation);
         }
 
         self.flush_dirty_pages_locked().await?;
-        self.fs.cache.flush().await.map_err(|_| InvocationError::Io)?;
-
-        let flush = self.fs.partition.flush().map_err(|error| match error {
-            BlockFlushError::Unsupported => InvocationError::UnsupportedOperation,
-            BlockFlushError::Io => InvocationError::Io,
-        })?;
-
-        flush.await.map_err(|_| InvocationError::Io)
+        self.fs.flush_to_disk().await
     }
 
     async fn flush_dirty_pages_locked(&self) -> Result<(), Ext2Error> {
@@ -678,7 +743,7 @@ impl KernelFile for Ext2File {
         let _guard = self.file_vmo.io_lock.lock().await;
         let mut inode = *self.inode_data.read();
 
-        if inode.mode & 0xf000 != 0x8000 || inode.links_count == 0 {
+        if (!inode.is_symlink() && inode.mode & 0xf000 != 0x8000) || inode.links_count == 0 {
             return Err(InvocationError::UnsupportedOperation);
         };
         match change {
@@ -710,6 +775,8 @@ impl KernelFile for Ext2File {
     }
 
     async fn fs_stats(&self) -> Result<FsStats, InvocationError> { Ok(self.fs.stats()) }
+
+    fn locks(&self) -> Option<&FileLocks> { Some(&self.locks) }
 }
 
 #[async_trait]

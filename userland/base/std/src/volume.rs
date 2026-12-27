@@ -12,7 +12,6 @@ use vsys::{
     sys_mount_volume,
 };
 
-use crate::fs::Path;
 use crate::{
     Error,
     Namespace,
@@ -31,9 +30,8 @@ impl Volume {
         Ok(SubtreeGrant(handle))
     }
 
-    pub fn export_subtree(&self, namespace: &Namespace, path: &Path<'_>, ceiling: AccessRights) -> Result<SubtreeGrant, Error> {
-        let path_bytes = path.as_str().as_bytes();
-        let handle = sys_export_subtree(self.handle, namespace.handle(), path_bytes.as_ptr(), path_bytes.len(), ceiling)?;
+    pub fn export_subtree(&self, namespace: &Namespace, path: &str, ceiling: AccessRights) -> Result<SubtreeGrant, Error> {
+        let handle = sys_export_subtree(self.handle, namespace.handle(), path.as_ptr(), path.len(), ceiling)?;
         Ok(SubtreeGrant(handle))
     }
 

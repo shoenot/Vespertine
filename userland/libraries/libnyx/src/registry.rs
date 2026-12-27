@@ -1,10 +1,4 @@
-use alloc::collections::BTreeMap;
-use alloc::format;
-use alloc::string::{
-    String,
-    ToString,
-};
-use alloc::vec::Vec;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use toml::value::Datetime;
@@ -74,7 +68,7 @@ pub fn render_entry(bundle: &str, manifest: &AppManifest, record: &PackageRecord
             .keys()
             .next()
             .map(String::as_str)
-            .ok_or_else(|| ConfigError::invalid(alloc::format!("{} declares no entrypoints", manifest.application.id)))?,
+            .ok_or_else(|| ConfigError::invalid(format!("{} declares no entrypoints", manifest.application.id)))?,
     };
     render(&Entry {
         version: 1,

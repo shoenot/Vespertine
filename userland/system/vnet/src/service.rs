@@ -1,5 +1,4 @@
-use alloc::format;
-use alloc::rc::Rc;
+use std::rc::Rc;
 
 use vasync::socket::AsyncSocket;
 use vasync::{

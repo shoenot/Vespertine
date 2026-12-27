@@ -1,10 +1,5 @@
-use alloc::collections::VecDeque;
-use alloc::sync::Arc;
-use alloc::vec::Vec;
-use alloc::{
-    format,
-    vec,
-};
+use std::collections::VecDeque;
+use std::sync::Arc;
 
 use vespertine_abi::HandleID;
 use vstd::event::Event;
@@ -15,6 +10,7 @@ use vstd::vmo::{
 use vstd::{
     Error,
     StdResult,
+    env,
 };
 
 use crate::ring::{
@@ -66,7 +62,7 @@ fn transfer(owners: &mut [Owner], buffer: Buffer, from: Owner, to: Owner) -> boo
 impl StackEnd {
     pub fn adopt(buffers: u32, vmo: HandleID, driver_bell: Event, stack_bell: Event) -> StdResult<Self> {
         let layout = LinkLayout::new(buffers)?;
-        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, layout.len))?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, layout.len), env::self_handle())?);
         Ok(Self {
             rx_free: Producer::new(Arc::clone(&region), layout.rx_free)?,
             rx_done: Consumer::new(Arc::clone(&region), layout.rx_done)?,

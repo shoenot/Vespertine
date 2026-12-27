@@ -1,12 +1,24 @@
 extern crate alloc;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IoError {
     InvalidUtf8 { valid_up_to: usize },
     UnexpectedEof { expected: usize, received: usize },
     WriteZero { expected: usize, written: usize },
+}
+
+impl fmt::Display for IoError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUtf8 { valid_up_to } => write!(f, "invalid UTF-8 at byte {valid_up_to}"),
+            Self::UnexpectedEof { expected, received } => write!(f, "truncated read: received {received} of {expected} bytes"),
+            Self::WriteZero { expected, written } => write!(f, "write stopped after {written} of {expected} bytes"),
+        }
+    }
 }
 
 pub trait Read {
@@ -90,4 +102,16 @@ pub trait Write {
         let bytes = s.as_bytes();
         self.write_all(bytes)
     }
+}
+
+impl<T: Read + ?Sized> Read for Arc<T> {
+    type Error = T::Error;
+
+    fn read(&self, buf: &mut [u8]) -> Result<usize, T::Error> { T::read(self, buf) }
+}
+
+impl<T: Write + ?Sized> Write for Arc<T> {
+    type Error = T::Error;
+
+    fn write(&self, buf: &[u8]) -> Result<usize, T::Error> { T::write(self, buf) }
 }

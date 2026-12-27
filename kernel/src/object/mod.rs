@@ -1,6 +1,7 @@
 pub mod device;
 pub mod dma;
 pub mod event;
+pub mod file_lock;
 pub mod framebuffer;
 pub mod fs;
 pub mod handle;

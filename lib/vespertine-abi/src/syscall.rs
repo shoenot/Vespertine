@@ -37,6 +37,7 @@ pub enum SysError {
     Interrupted = 44,
     TimedOut = 45,
     AlreadyExists = 46,
+    SymlinkLoop = 47,
 
     ThreadSpawnFail = 50,
 }
@@ -67,6 +68,7 @@ impl Display for SysError {
             SysError::IsDirectory => write!(f, "SYSCALL ERROR: Object is a directory"),
             SysError::DirectoryNotEmpty => write!(f, "SYSCALL ERROR: Directory is not empty"),
             SysError::NotDirectory => write!(f, "SYSCALL ERROR: Object is not a directory"),
+            SysError::SymlinkLoop => write!(f, "SYSCALL ERROR: Symbolic link refused or too many links"),
             SysError::CrossDeviceLink => write!(f, "SYSCALL ERROR: Operation crosses filesystem boundaries"),
             SysError::TypeMismatch => write!(f, "SYSCALL ERROR: Type mismatch"),
             SysError::TextBusy => write!(f, "SYSCALL ERROR: File is being executed"),
@@ -116,6 +118,7 @@ impl SysError {
             44 => SysError::Interrupted,
             45 => SysError::TimedOut,
             46 => SysError::AlreadyExists,
+            47 => SysError::SymlinkLoop,
             50 => SysError::ThreadSpawnFail,
             _ => SysError::UnknownSyscall,
         }

@@ -19,6 +19,8 @@ pub(super) struct DirectoryRecord<'a> {
     pub header: DiskDirHeader,
     pub name: &'a [u8],
     pub offset: usize,
+    /// byte offset within the whole directory, which never changes while the entry exists
+    pub position: usize,
     pub previous_offset: Option<usize>,
 }
 
@@ -69,7 +71,7 @@ impl Ext2FileSystem {
                 }
 
                 let name = &record[HEADER_SIZE..name_end];
-                if let Some(found) = visit(DirectoryRecord { header, name, offset, previous_offset })? {
+                if let Some(found) = visit(DirectoryRecord { header, name, offset, position: index * block_size + offset, previous_offset })? {
                     return Ok(Some((block, found)));
                 }
                 previous_offset = Some(offset);

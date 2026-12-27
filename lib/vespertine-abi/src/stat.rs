@@ -9,6 +9,7 @@ pub enum ObjectType {
     Directory = 2,
     Other = 3,
     Device = 4,
+    Symlink = 5,
 }
 
 pub const STAT_DEVICE_INITRD: u64 = 0;
@@ -20,7 +21,8 @@ pub const ACCEPT_FILE: u8 = 1 << 0;
 pub const ACCEPT_DIRECTORY: u8 = 1 << 1;
 pub const ACCEPT_OTHER: u8 = 1 << 2;
 pub const ACCEPT_DEVICE: u8 = 1 << 3;
-pub const ACCEPT_ANY: u8 = ACCEPT_FILE | ACCEPT_DIRECTORY | ACCEPT_OTHER | ACCEPT_DEVICE;
+pub const ACCEPT_SYMLINK: u8 = 1 << 4;
+pub const ACCEPT_ANY: u8 = ACCEPT_FILE | ACCEPT_DIRECTORY | ACCEPT_OTHER | ACCEPT_DEVICE | ACCEPT_SYMLINK;
 
 pub const fn accept_bit(kind: ObjectType) -> u8 { 1 << (kind as u8 - 1) }
 
@@ -77,6 +79,7 @@ pub enum DirEntryType {
     Directory = 1,
     File = 2,
     Object = 3,
+    Symlink = 4,
 }
 
 #[repr(C)]

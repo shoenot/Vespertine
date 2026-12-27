@@ -1,5 +1,3 @@
-use alloc::format;
-
 use vdriver::dma::DmaRegion;
 use vdriver::mmio::Mmio;
 use vespertine_abi::DmaDirection;

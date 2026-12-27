@@ -1,14 +1,11 @@
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::sync::Arc;
-use alloc::vec::Vec;
 use core::any::Any;
 use core::num::NonZeroUsize;
 
 use async_trait::async_trait;
 use vespertine_abi::{
     AccessRights,
-    DirEntryType,
     FileStat,
     FsStats,
     ObjectType,
@@ -57,21 +54,10 @@ impl BackingDirectory for ServiceBackingDir {
         })
     }
     async fn stat(&self, _: Rights) -> InvocationResult<FileStat> { Ok(self.0.stat_value()) }
-    async fn list(&self, held: Rights, offset: usize, limit: NonZeroUsize) -> InvocationResult<Page> {
+    /// everything at once: services can't be told apart by position if one goes away between pages
+    async fn list(&self, held: Rights, offset: usize, _: NonZeroUsize) -> InvocationResult<Page> {
         held.here.err_if_no(AccessRights::LIST)?;
-        let tree = self.0.tree.read();
-        let remaining = tree.len().saturating_sub(offset);
-        let count = remaining.min(limit.get());
-        let mut entries = Vec::new();
-        entries.try_reserve_exact(count).map_err(|_| InvocationError::OutOfMemory)?;
-        for (name, published) in tree.iter().skip(offset).take(count) {
-            let kind = match published.object.object_type() {
-                ObjectType::File => DirEntryType::File,
-                _ => DirEntryType::Object,
-            };
-            entries.push((String::from(name.name.as_ref()), kind));
-        }
-        Ok(Page { entries, next: (remaining > count).then(|| offset + count) })
+        Ok(Page { entries: self.0.list_entries(offset), more: false })
     }
     async fn unlink(&self, name: Name<'_>, held: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()> {
         held.here.err_if_no(AccessRights::REMOVE)?;
@@ -84,7 +70,7 @@ impl BackingDirectory for ServiceBackingDir {
         Err(InvocationError::UnsupportedOperation)
     }
     async fn rename(
-        &self, _: Name<'_>, _: Rights, _: &dyn BackingDirectory, _: Name<'_>, _: Rights, _: bool, _: CommitAt,
+        &self, _: Name<'_>, _: Rights, _: &dyn BackingDirectory, _: Name<'_>, _: Rights, _: RenameOptions, _: CommitAt,
     ) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)
     }

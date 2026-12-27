@@ -1,5 +1,3 @@
-mod asyncio;
-pub use asyncio::*;
 mod threads;
 pub use threads::*;
 mod chunks;
@@ -15,27 +13,32 @@ mod ring;
 pub use ring::*;
 mod network;
 pub use network::*;
+mod files;
+pub use files::*;
 
 pub fn run_all() -> Result<(), Error> {
-    asyncio::async_write_read()?;
     threads::thread_tests()?;
     port::port_tests()?;
     event::event_test()?;
     ring::ring_test()?;
+    files::files_test()?;
     Ok(())
 }
 
 pub fn interrupt_probe() -> Result<(), Error> {
-    use vstd::socket::Socket;
+    use vstd::{
+        HandleReader,
+        HandleWriter,
+    };
     use vstd::{
         Read,
         Write,
         env,
     };
 
-    Socket::borrow_handle(env::sink()).write_all(b"R")?;
+    HandleWriter::new(env::sink()).write_all(b"R")?;
     let mut byte = [0];
-    Socket::borrow_handle(env::source()).read_exact(&mut byte)?;
+    HandleReader::new(env::source()).read_exact(&mut byte)?;
     Err(Error::unknown("interrupt probe received unexpected input".into()))
 }
 
@@ -45,15 +48,18 @@ pub fn keyboard_probe() -> Result<(), Error> {
         KeyEvent,
         KeyState,
     };
-    use vstd::socket::Socket;
+    use vstd::{
+        HandleReader,
+        HandleWriter,
+    };
     use vstd::{
         Read,
         Write,
         env,
     };
 
-    let keyboard = Socket::borrow_handle(env::source());
-    Socket::borrow_handle(env::sink()).write_all(b"R")?;
+    let keyboard = HandleReader::new(env::source());
+    HandleWriter::new(env::sink()).write_all(b"R")?;
 
     let mut raw = [0; size_of::<KeyEvent>()];
     for (state, character) in [(KeyState::Pressed, 'a'), (KeyState::Released, '\0')] {

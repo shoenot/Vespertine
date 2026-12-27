@@ -33,6 +33,7 @@ use crate::object::invoke::InvocationError;
 use crate::object::obj::InvocationResult;
 use crate::object::vfs::FileDescription;
 use crate::storage::fs::backing::{
+    ListedEntry,
     Name,
     Page,
 };
@@ -68,6 +69,7 @@ impl Ext2Directory {
         let _guard = self.fs.namespace_lock.lock().await;
         match self.lookup_entry_locked(name).await? {
             Ext2Entry::Directory(_) => Err(InvocationError::IsDirectory),
+            Ext2Entry::File(file) if file.inode_data.read().is_symlink() => Err(InvocationError::SymlinkLoop),
             Ext2Entry::File(file) => Ok(Arc::new(FileDescription::new(file))),
         }
     }
@@ -101,7 +103,7 @@ impl Ext2Directory {
             if inode.mode & 0xf000 == 0x4000 {
                 return Err(InvocationError::IsDirectory);
             }
-            if inode.mode & 0xf000 != 0x8000 {
+            if !inode.is_symlink() && inode.mode & 0xf000 != 0x8000 {
                 return Err(InvocationError::UnsupportedOperation);
             }
             if inode.links_count == 0 {
@@ -112,7 +114,7 @@ impl Ext2Directory {
 
         let _io = file.file_vmo.io_lock.lock().await;
         let mut inode = *file.inode_data.read();
-        if inode.mode & 0xf000 != 0x8000 || (inode.links_count == 1 && inode.file_acl != 0) {
+        if (!inode.is_symlink() && inode.mode & 0xf000 != 0x8000) || (inode.links_count == 1 && inode.file_acl != 0) {
             return Err(InvocationError::UnsupportedOperation);
         }
 
@@ -167,21 +169,29 @@ impl Ext2Directory {
     }
 
     async fn create_file_locked(&self, name: &str, owner: UserID) -> InvocationResult<Arc<Ext2File>> {
+        self.create_leaf_locked(name, owner, None).await
+    }
+
+    async fn create_leaf_locked(&self, name: &str, owner: UserID, target: Option<&str>) -> InvocationResult<Arc<Ext2File>> {
         Name::new(name)?;
         let creator_uid = owner.0;
         let parent = *self.inode_data.read();
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
         if self.fs.lookup_in_dir(&parent, name).await?.is_some() {
-            return Err(InvocationError::InvalidArgument);
+            return Err(InvocationError::AlreadyExists);
         }
 
+        let buffer = match target {
+            Some(path) if path.len() >= self.fs.metadata_block_size()? as usize => return Err(InvocationError::NameTooLong),
+            Some(path) if path.len() >= 60 => Some(PhysBuffer::new().ok_or(InvocationError::OutOfMemory)?),
+            _ => None,
+        };
         let new_inode_num = self.fs.allocate_inode(false).await?;
 
         let current_time = get_realtime().0 as u32;
 
-        // populate diskinode for regular file
-        let child_inode = DiskInode {
+        let mut child_inode = DiskInode {
             mode: 0x81A4, // regular file (0x8000) + permissions (0o644)
             uid: creator_uid,
             size: 0,
@@ -209,7 +219,29 @@ impl Ext2Directory {
             osd2: [0; 12],
         };
 
-        self.publish_child(&parent, name, new_inode_num, child_inode, None).await?;
+        let mut contents = None;
+        if let Some(path) = target {
+            child_inode.mode = 0xa1ff;
+            child_inode.size = path.len() as u32;
+            if let Some(buffer) = &buffer {
+                let block = match self.fs.allocate_block(Allocation::Unreserved).await {
+                    Ok(block) => block,
+                    Err(error) => {
+                        self.fs.free_inode(new_inode_num, false).await?;
+                        return Err(error.into());
+                    },
+                };
+                let bytes = unsafe { slice::from_raw_parts_mut(buffer.virt() as *mut u8, self.fs.block_size as usize) };
+                bytes.fill(0);
+                bytes[..path.len()].copy_from_slice(path.as_bytes());
+                unsafe { child_inode.data.blocks.direct[0] = block };
+                child_inode.blocks = self.fs.sectors_per_block;
+                contents = Some((block, buffer));
+            } else {
+                unsafe { child_inode.data.symlink_embedded[..path.len()].copy_from_slice(path.as_bytes()) };
+            }
+        }
+        self.publish_child(&parent, name, new_inode_num, child_inode, contents).await?;
 
         let file = Ext2File::get_or_open(&self.fs, new_inode_num, child_inode);
         Ok(file)
@@ -222,7 +254,7 @@ impl Ext2Directory {
         Self::check_live_parent(&parent)?;
         self.fs.check_directory_writable(&parent)?;
         if self.fs.lookup_in_dir(&parent, name).await?.is_some() {
-            return Err(InvocationError::InvalidArgument);
+            return Err(InvocationError::AlreadyExists);
         }
 
         parent.links_count = parent.links_count.checked_add(1).ok_or(Ext2Error::InvalidMetadata)?;
@@ -322,26 +354,22 @@ impl Ext2Directory {
         bytes[HEADER_SIZE..HEADER_SIZE + name.len()].copy_from_slice(name);
     }
 
+    /// `offset` is a byte position in the directory, so removing entries between pages doesn't shift it
     async fn list_page_locked(&self, offset: usize, limit: usize) -> Result<Page, Ext2Error> {
         let inode = *self.inode_data.read();
         let buffer = PhysBuffer::new().ok_or(Ext2Error::OutOfMemory)?;
-        let mut skip = offset;
         let mut entries = Vec::new();
 
         let more = self
             .fs
             .walk_directory::<()>(&inode, &buffer, |record| {
-                if record.header.inode == 0 {
+                if record.header.inode == 0 || record.position < offset {
                     return Ok(None);
                 };
                 let Ok(name) = str::from_utf8(record.name) else { return Ok(None) };
                 if matches!(name, "" | "." | "..") {
                     return Ok(None);
                 };
-                if skip != 0 {
-                    skip -= 1;
-                    return Ok(None);
-                }
                 if entries.len() == limit {
                     return Ok(Some(()));
                 };
@@ -353,21 +381,22 @@ impl Ext2Directory {
                 let kind = match record.header.file_type {
                     1 => DirEntryType::File,
                     2 => DirEntryType::Directory,
+                    7 => DirEntryType::Symlink,
                     _ => DirEntryType::Object,
                 };
-                entries.push((owned, kind));
+                entries.push(ListedEntry { name: owned, kind, next: record.position + 1 });
                 Ok(None)
             })
-            .await?;
+            .await?
+            .is_some();
 
-        let next = if more.is_some() { Some(offset.checked_add(entries.len()).ok_or(Ext2Error::InvalidMetadata)?) } else { None };
-        Ok(Page { entries, next })
+        Ok(Page { entries, more })
     }
 
     async fn publish_child(
         &self, parent: &DiskInode, name: &str, inode_num: u32, mut inode: DiskInode, contents: Option<(u32, &PhysBuffer)>,
     ) -> InvocationResult<()> {
-        let file_type = if contents.is_some() { 2 } else { 1 };
+        let file_type = if inode.is_symlink() { 7 } else if contents.is_some() { 2 } else { 1 };
         let result = async {
             if let Some((block, contents)) = contents {
                 self.fs.write_metadata_block(block, contents).await?;

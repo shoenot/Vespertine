@@ -1,6 +1,3 @@
-use alloc::string::String;
-use alloc::vec::Vec;
-
 use crate::Result;
 use crate::index::Index;
 

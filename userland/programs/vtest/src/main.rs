@@ -1,23 +1,17 @@
-
-extern crate alloc;
-use alloc::format;
+#![feature(vespertine_ext, dirfd, rename_noreplace)]
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
 use vstd::packet::{
     PacketOutput,
     PacketRef,
-    Presentation,
 };
-use vstd::socket::Socket;
 use vstd::{
     Error,
-    env,
 };
 
 fn main() {
-    let sink = Socket::borrow_handle(env::sink());
-    let mut out = PacketOutput::new(sink, Presentation::Preserve);
+    let mut out = PacketOutput::stdout();
 
     if let Err(error) = run(&mut out) {
         let message = format!("{error}");
@@ -28,21 +22,22 @@ fn main() {
 
 pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
 
-fn run(out: &mut PacketOutput<Socket>) -> Result<(), Error> {
-    let args = env::args();
+fn run(out: &mut PacketOutput) -> Result<(), Error> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
     let command = args.first().map(|arg| arg.as_str()).unwrap_or("all");
 
     match command {
         "help" | "--help" | "-h" => return out.emit_text(HELP),
 
         "all" => tests::run_all()?,
-        "asyncio" => tests::async_write_read()?,
         "async" => tests::run_async_test()?,
         "threads" => tests::thread_tests()?,
         "port" => tests::port_tests()?,
         "event" => tests::event_test()?,
+        "files" => tests::files_test()?,
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
+        "network-std" => tests::network_std_test()?,
         "network-echo" => tests::network_echo_test()?,
         "network-cancel" => tests::network_cancel_test()?,
         "network-reuse" => tests::network_reuse_test()?,

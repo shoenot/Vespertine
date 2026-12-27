@@ -1,12 +1,6 @@
-#![no_std]
 #![no_main]
 
-extern crate alloc;
-
 pub mod args;
-
-use alloc::format;
-use alloc::string::String;
 
 use vstd::Error;
 
