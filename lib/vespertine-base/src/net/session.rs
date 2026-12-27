@@ -4,6 +4,7 @@ use vespertine_abi::{
     HandleID,
     Signal,
 };
+use vpacket::io::IoError;
 use vpacket::packet::{
     CallError,
     ServiceClient,
@@ -73,6 +74,7 @@ pub(super) struct Lease {
 
 pub(super) fn rpc_error(error: CallError<Error>) -> Error {
     match error {
+        CallError::Io(Error::Sys(SysError::BrokenPipe) | Error::Stream(IoError::UnexpectedEof { .. })) => Error::Disconnected,
         CallError::Io(error) => error,
         CallError::Protocol(error) => error.into(),
         CallError::Remote { code, .. } => Failure::from_code(code.get()).into(),
@@ -83,7 +85,12 @@ pub(super) fn rpc_error(error: CallError<Error>) -> Error {
 impl Session {
     /// connections opened through this session use at most `limit` bytes
     pub fn connect(access: Access, limit: usize) -> Result<Arc<Self>, Error> {
-        let socket = Arc::new(NETWORK_SERVICE.connect(access.base)?);
+        Self::start(NETWORK_SERVICE.connect(access.base)?, access, limit)
+    }
+
+    /// like `connect`, over a portal session that is already open
+    pub fn start(socket: Socket, access: Access, limit: usize) -> Result<Arc<Self>, Error> {
+        let socket = Arc::new(socket);
         let handle = socket.handle();
         let mut client = ServiceClient::from_transport(Arc::clone(&socket));
 
@@ -117,17 +124,15 @@ impl Session {
 
     pub(super) fn ring(&self) -> Result<(), Error> { self.bell.update(BELL, Signal::new()).inspect_err(|_| self.fail()) }
 
-    /// fails with `TimedOut` once the deadline passes
+    /// fails with `TimedOut` once the deadline passes. a raised signal wins over the service being gone,
+    /// as what it left behind can still be read
     pub(super) fn wait(&self, event: &Event, signal: Signal, deadline_ns: u64) -> Result<(), Error> {
         let mut wait = self.failure_waiter().on(event.handle(), signal);
 
         if wait.wait_until(deadline_ns as usize)? == 0 {
             return Err(SysError::TimedOut.into());
         }
-        if wait.ready(0) || wait.ready(1) {
-            return Err(Error::Disconnected);
-        }
-        Ok(())
+        if wait.ready(2) { Ok(()) } else { Err(Error::Disconnected) }
     }
 
     pub(super) fn open(self: &Arc<Self>, host: &str, port: u16) -> Result<(Lease, Event, Arc<SharedVmo>), Error> {

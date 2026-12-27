@@ -1,4 +1,4 @@
-#![feature(vespertine_ext, dirfd, rename_noreplace)]
+#![feature(vespertine_ext, dirfd, rename_noreplace, tcp_keepalive)]
 mod tests;
 
 use vespertine_abi::packet::KIND_ERROR;
@@ -20,7 +20,7 @@ fn main() {
     }
 }
 
-pub const HELP: &'static str = "available tests: all, process, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
+pub const HELP: &'static str = "available tests: all, process, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-std, network-denied, network-lost, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
 
 fn run(out: &mut PacketOutput) -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -41,6 +41,9 @@ fn run(out: &mut PacketOutput) -> Result<(), Error> {
         "process-where" => return tests::process_where(),
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
+        "network-denied" => tests::network_denied_test()?,
+        "network-denied-child" => return tests::network_denied_child(),
+        "network-lost" => tests::network_lost_test()?,
         "network-std" => tests::network_std_test()?,
         "network-echo" => tests::network_echo_test()?,
         "network-cancel" => tests::network_cancel_test()?,

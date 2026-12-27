@@ -770,6 +770,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "vespertine-http"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-async",
+ "vespertine-std",
+]
+
+[[package]]
 name = "vespertine-hw"
 version = "0.1.0"
 dependencies = [

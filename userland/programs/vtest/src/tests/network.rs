@@ -1,13 +1,28 @@
 use std::time::Duration;
 use std::thread;
+use std::fs::File;
+use std::os::vespertine::fs::OpenOptionsExt;
 use std::sync::Arc;
+use std::sync::mpsc::{
+    Receiver,
+    channel,
+};
 use std::sync::atomic::{
     AtomicU32,
     Ordering,
 };
 
-use vespertine_abi::Signal;
+use vespertine_abi::{
+    AccessRights,
+    HandleID,
+    ProcTermReason,
+    Signal,
+};
 use vstd::event::Event;
+use vstd::launcher::{
+    Exec,
+    Resume,
+};
 use vstd::net::protocol::{
     BELL,
     BELL_RIGHTS,
@@ -16,6 +31,7 @@ use vstd::net::protocol::{
     Failure,
     Hello,
     NETWORK_SERVICE,
+    OPENED_RECORD,
     OP_CLOSE,
     OP_HELLO,
     OP_OPEN,
@@ -35,11 +51,16 @@ use vstd::net::ring::{
     SEND,
 };
 use vstd::packet::{
+    ReplyWriter,
     ServiceClient,
+    ServicePacketReader,
+    decode_request,
     encode_u64_value,
 };
 use vstd::portal::{
+    self,
     accept_handle,
+    create_portal,
     offer_handle,
 };
 use vstd::proc::wait_until;
@@ -52,8 +73,14 @@ use vstd::vmo::{
     SharedVmo,
     Vmo,
 };
+use vstd::net::{
+    Error as NetError,
+    Network,
+};
 use vstd::{
     Error,
+    Handle,
+    Read as _,
     env,
 };
 use std::io::{self, Read as _, Write as _};
@@ -416,8 +443,12 @@ pub fn network_std_test() -> Result<(), Error> {
     let local = stream.local_addr()?;
     assert!(!local.ip().is_unspecified() && local.port() != 0);
 
+    // these only read back our side. to see them arrive, run with --netdump and look for this TTL on the wire:
+    // tcpdump -r target/net.pcap 'dst port 9500 and ip[8] = 77'
     stream.set_nodelay(true)?;
-    assert!(stream.nodelay()?);
+    stream.set_keepalive(true)?;
+    stream.set_ttl(77)?;
+    assert!(stream.nodelay()? && stream.keepalive()? && stream.ttl()? == 77);
 
     let mut byte = [0];
     stream.set_nonblocking(true)?;
@@ -440,5 +471,94 @@ pub fn network_std_test() -> Result<(), Error> {
     })?;
     assert!(received == sent);
     assert_eq!(stream.write(&[0]).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    Ok(())
+}
+
+/// a launched program without a manifest gets no services
+pub fn network_denied_test() -> Result<(), Error> {
+    let program = File::options().access_rights((AccessRights::READ | AccessRights::EXECUTE).bits()).open(std::env::current_exe()?)?;
+    let child = Exec::file(&program, "vtest").arg("network-denied-child").inherit_sink().inherit_report().launch(Resume::AsChild)?;
+    let status = child.wait()?;
+    assert_eq!((status.term_reason, status.term_code), (ProcTermReason::Exited, 0));
+    Ok(())
+}
+
+pub fn network_denied_child() -> Result<(), Error> {
+    let connect = StdTcpStream::connect((HOST, ECHO_PORT)).unwrap_err();
+    let lookup = ("vespertine.invalid", ECHO_PORT).to_socket_addrs().unwrap_err();
+    if (connect.kind(), lookup.kind()) != (io::ErrorKind::NetworkDown, io::ErrorKind::NetworkDown) {
+        return Err(Error::unknown(format!("connect: {connect}, lookup: {lookup}")));
+    }
+    Ok(())
+}
+
+/// plays the service for one connection, sends "last words", then goes away once told to
+fn doomed_service(accept: Socket, leave: Receiver<()>) -> Result<(), Error> {
+    let mut accepted = [0; 8];
+    accept.read_exact(&mut accepted)?;
+    let [s0, s1, s2, s3, p0, p1, p2, p3] = accepted;
+    let _caller = Handle::from_id(HandleID(u32::from_le_bytes([p0, p1, p2, p3]) as usize));
+    let socket = Socket::from_handle(HandleID(u32::from_le_bytes([s0, s1, s2, s3]) as usize));
+
+    let mut packets = ServicePacketReader::service();
+    let mut replies = ReplyWriter::new(&socket);
+    let mut request = || packets.read_packet(&socket)?.ok_or_else(|| Error::unknown("the client left".into()));
+
+    let packet = request()?;
+    let hello = decode_request(packet.as_ref())?;
+    let offers = Hello::decode(hello.arguments)?;
+    let pool = MemoryPool::from_handle(accept_handle(socket.handle(), offers.pool, POOL_RIGHTS)?.into_id());
+    replies.success(hello.id, &[])?;
+
+    let packet = request()?;
+    let open = decode_request(packet.as_ref())?;
+    let offer = Open::decode(open.arguments)?.event;
+    let event = Event::from_handle(accept_handle(socket.handle(), offer, EVENT_RIGHTS)?.into_id());
+    let region = Arc::new(SharedVmo::from_vmo(pool.allocate(region::LEN)?, env::self_handle())?);
+    let vmo = offer_handle(socket.handle(), region.vmo().handle(), REGION_RIGHTS)?;
+    Producer::new(Arc::clone(&region), RECEIVE).write(b"last words")?;
+    region.atomic::<AtomicU32>(region::STATE).store(ConnectionState::Open.to_word(), Ordering::Release);
+    event.update(READABLE | WRITABLE, Signal::new())?;
+    replies.describe(OPENED_RECORD)?;
+    replies.success(open.id, &Opened { id: 1, region: vmo }.encode()?)?;
+
+    let _ = leave.recv();
+    Ok(())
+}
+
+/// the service goes away while a connection is open
+pub fn network_lost_test() -> Result<(), Error> {
+    let (portal, accept) = create_portal(NETWORK_SERVICE.capability, NETWORK_SERVICE.rights)?;
+    let (leave, left) = channel();
+    let service = thread::spawn(move || doomed_service(accept, left));
+    let socket = portal::connect(portal.handle(), NETWORK_SERVICE.capability, NETWORK_SERVICE.rights)?;
+    let stream = Network::from_socket(socket.into(), 2 * region::LEN)?.open(HOST, ECHO_PORT)?;
+
+    let mut buf = [0; 4];
+    assert_eq!(stream.read(&mut buf)?, 4);
+    assert!(stream.failure().is_none());
+
+    // a reader that is already waiting has to wake up
+    let reader = stream.clone();
+    let waiting = thread::spawn(move || {
+        let mut rest = Vec::new();
+        let mut buf = [0; 4];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(count) => rest.extend_from_slice(&buf[..count]),
+                Err(error) => return (rest, error),
+            }
+        }
+    });
+    thread::sleep(Duration::from_millis(50));
+    leave.send(()).unwrap();
+    service.join().unwrap()?;
+
+    let (rest, error) = waiting.join().unwrap();
+    assert_eq!(rest, b" words");
+    assert!(matches!(error, NetError::Disconnected), "{error}");
+    // without waiting, this must not look like there is just nothing to read yet
+    assert!(matches!(stream.try_read(&mut buf), Err(NetError::Disconnected)));
+    assert!(matches!(stream.failure(), Some(NetError::Disconnected)));
     Ok(())
 }

@@ -31,7 +31,7 @@ use super::ring::{
 };
 use super::session::Lease;
 use crate::event::Event;
-use crate::net::protocol::{Failure, address_from_bytes};
+use crate::net::protocol::address_from_bytes;
 use crate::vmo::SharedVmo;
 use crate::{
     Error,
@@ -66,8 +66,14 @@ impl Connection {
             return Ok(n);
         };
         self.event.update(Signal::new(), signal)?;
+        // checked before the last look, so nothing the service did before it went away is missed
+        let alive = self.lease.session.is_alive();
         match op() {
-            Ok(None) => Err(SysError::WouldBlock.into()),
+            Ok(None) if alive => Err(SysError::WouldBlock.into()),
+            Ok(None) => {
+                let _ = self.event.update(signal, Signal::new());
+                Err(Error::Disconnected)
+            },
             Ok(Some(n)) => {
                 let _ = self.event.update(signal, Signal::new());
                 Ok(n)
@@ -127,26 +133,34 @@ impl Connection {
 }
 
 impl TcpStream {
-    /// host is a name or ipv4 addr. waits until deadline or times out
-    pub fn open(session: &Arc<Session>, host: &str, port: u16, deadline_ns: u64) -> Result<Self, Error> {
+    /// asks for a connection without waiting for it
+    pub fn start(session: &Arc<Session>, host: &str, port: u16) -> Result<Self, Error> {
         let (lease, event, region) = session.open(host, port)?;
-        let connection = Connection {
+        Ok(Self(Arc::new(Connection {
             lease,
             event,
             read_closed: AtomicBool::new(false),
             rx: Mutex::new(Consumer::new(Arc::clone(&region), ring::RECEIVE)),
             tx: Mutex::new(Producer::new(Arc::clone(&region), ring::SEND)),
             region,
-        };
+        })))
+    }
 
-        loop {
-            connection.event.update(Signal::new(), WRITABLE)?;
-            match connection.state() {
-                ConnectionState::Connecting => session.wait(&connection.event, WRITABLE, deadline_ns)?,
-                ConnectionState::Failed(error) => return Err(error.into()),
-                ConnectionState::Open | ConnectionState::Finished => return Ok(Self(Arc::new(connection))),
-            }
-        }
+    /// `WouldBlock` while connecting. `WRITABLE` is raised once that changes
+    pub fn try_open(&self) -> Result<(), Error> {
+        let c = &self.0;
+        c.attempt(WRITABLE, || match c.state() {
+            ConnectionState::Connecting => Ok(None),
+            ConnectionState::Failed(error) => Err(error.into()),
+            ConnectionState::Open | ConnectionState::Finished => Ok(Some(0)),
+        })?;
+        Ok(())
+    }
+
+    pub fn open(session: &Arc<Session>, host: &str, port: u16, deadline_ns: u64) -> Result<Self, Error> {
+        let stream = Self::start(session, host, port)?;
+        stream.0.blocking(WRITABLE, deadline_ns, || stream.try_open().map(|()| 0))?;
+        Ok(stream)
     }
 
     /// raises `READABLE` and `WRITABLE`
@@ -229,10 +243,14 @@ impl TcpStream {
 
     pub fn peer_addr(&self) -> SocketAddr { self.0.address(region::REMOTE_ADDRESS, region::REMOTE_PORT) }
 
-    pub fn failure(&self) -> Option<Failure> {
+    /// why the connection broke, if it did
+    pub fn failure(&self) -> Option<Error> {
+        let alive = self.0.lease.session.is_alive();
         match self.0.state() {
-            ConnectionState::Failed(failure) => Some(failure),
-            _ => None,
+            ConnectionState::Failed(failure) => Some(failure.into()),
+            ConnectionState::Finished if self.0.is_finished() => None,
+            _ if alive => None,
+            _ => Some(Error::Disconnected),
         }
     }
 

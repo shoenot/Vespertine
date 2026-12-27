@@ -9,10 +9,19 @@ use vespertine_base::net::{
 use vsys::NO_DEADLINE;
 
 use crate::net::TcpStream;
+use crate::socket::Socket;
 use crate::{
     StdResult,
     env,
 };
+
+fn access() -> Access {
+    Access {
+        base: PathBase { root: env::root(), cwd: env::cwd() },
+        memory_pool: env::memory_pool(),
+        process: env::self_handle(),
+    }
+}
 
 #[derive(Clone)]
 pub struct Network {
@@ -22,16 +31,17 @@ pub struct Network {
 impl Network {
     pub fn connect() -> StdResult<Self> { Self::with_memory_limit(8 * 1024 * 1024) }
 
-    pub fn with_memory_limit(bytes: usize) -> StdResult<Self> {
-        let access = Access {
-            base: PathBase { root: env::root(), cwd: env::cwd() },
-            memory_pool: env::memory_pool(),
-            process: env::self_handle(),
-        };
-        Ok(Self { session: Session::connect(access, bytes)? })
-    }
+    pub fn with_memory_limit(bytes: usize) -> StdResult<Self> { Ok(Self { session: Session::connect(access(), bytes)? }) }
+
+    /// uses the network service at the other end of `socket`
+    pub fn from_socket(socket: Socket, bytes: usize) -> StdResult<Self> { Ok(Self { session: Session::start(socket, access(), bytes)? }) }
 
     pub fn open(&self, host: &str, port: u16) -> StdResult<TcpStream> { self.open_until(host, port, NO_DEADLINE) }
+
+    /// asks for a conn without waiting for it, try_open says when its up
+    pub fn start(&self, host: &str, port: u16) -> StdResult<TcpStream> {
+        Ok(TcpStream::start(&self.session, host, port)?)
+    }
 
     /// times out if connection isn't up by deadline
     pub fn open_until(&self, host: &str, port: u16, deadline_ns: u64) -> StdResult<TcpStream> {
