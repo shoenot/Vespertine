@@ -66,9 +66,10 @@ pub struct Launch {
     startup: *const u8,
     startup_len: usize,
     caught: u64,
+    exec_path: *const c_char,
 }
 
-const _: () = assert!(size_of::<Grant>() == 24 && size_of::<Launch>() == 168);
+const _: () = assert!(size_of::<Grant>() == 24 && size_of::<Launch>() == 176);
 
 unsafe fn array<'a, T>(p: *const T, n: usize, max: usize) -> Result<&'a [T], SysError> {
     if n == 0 {
@@ -138,6 +139,7 @@ unsafe fn execute(r: &Launch, spawn: bool) -> Result<usize, SysError> {
         app_name: unsafe { text(r.name)? },
         entrypoint: None,
         invocation_name: (!r.invocation_name.is_null()).then(|| unsafe { text(r.invocation_name) }).transpose()?,
+        exec_path: (!r.exec_path.is_null()).then(|| unsafe { text(r.exec_path) }).transpose()?,
         arguments,
         source_offer: channel(r.source, R::READ)?,
         sink_offer: channel(r.sink, R::WRITE)?,
@@ -179,7 +181,8 @@ unsafe fn execute(r: &Launch, spawn: bool) -> Result<usize, SysError> {
 
 /// Borrows all inputs. UINTPTR_MAX means absent for executable (registry lookup),
 /// stdio and group. Arguments exclude the optional invocation name. Runtime
-/// data applies only to matching images. On success the caller owns a suspended
+/// data applies only to matching images. exec_path is the executable's canonical
+/// path. It may be null, and only spawn accepts it. On success the caller owns a suspended
 /// process handle and must resume or terminate it.
 /// all referenced strings and arrays must remain readable for the call
 /// the output points to one writable handle

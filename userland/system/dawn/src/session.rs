@@ -166,10 +166,13 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
     if spawn && (request.bundle_only || !request.designated.is_empty()) {
         return Err(Error::invalid_argument("application options require launch".into()));
     }
+    if !spawn && request.exec_path.is_some() {
+        return Err(Error::invalid_argument("executable paths require spawn".into()));
+    }
     let session = socket.handle();
     let image = request.executable_offer.map(|offer| accept_handle(session, offer, R::READ | R::EXECUTE).map(Owned::from)).transpose()?;
     let prepared = match &endpoint.authority {
-        LaunchAuthority::Spawn => launcher.prepare_spawn(&request.app_name, request.entrypoint.as_deref(), image)?,
+        LaunchAuthority::Spawn => launcher.prepare_spawn(&request.app_name, request.entrypoint.as_deref(), image, request.exec_path)?,
         LaunchAuthority::Launch(plan) => {
             let caller = plan.as_deref();
             if let Some(image) = image {

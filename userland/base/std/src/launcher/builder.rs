@@ -90,7 +90,7 @@ impl<'a> Exec<'a> {
         }
     }
 
-    pub fn file(file: &'a dyn AsHandle, name: &'a str) -> Self { Self::new(Program::File { name, file }) }
+    pub fn file(file: &'a dyn AsHandle, name: &'a str) -> Self { Self::new(Program::File { name, file, path: None }) }
 
     pub fn arg(mut self, argument: impl Into<String>) -> Self {
         self.arguments.push(argument.into());

@@ -59,7 +59,8 @@ impl From<vpacket::Error> for Failure {
 
 pub enum Program<'a, H = HandleID> {
     Application(LaunchTarget),
-    File { name: &'a str, file: H },
+    /// `path` is where the file was found, canonical in the caller's root. only spawn takes one
+    File { name: &'a str, file: H, path: Option<&'a str> },
 }
 
 impl<'a, H> From<LaunchTarget> for Program<'a, H> {
@@ -207,6 +208,7 @@ struct ProgramOffer {
     name: String,
     entrypoint: Option<String>,
     executable: Option<PortalOfferId>,
+    path: Option<String>,
 }
 
 impl<H: Into<HandleID>> Program<'_, H> {
@@ -214,11 +216,11 @@ impl<H: Into<HandleID>> Program<'_, H> {
         match self {
             Self::Application(target) => {
                 let (name, entrypoint) = target.into_parts();
-                Ok(ProgramOffer { name, entrypoint: Some(entrypoint), executable: None })
+                Ok(ProgramOffer { name, entrypoint: Some(entrypoint), executable: None, path: None })
             },
-            Self::File { name, file } => {
+            Self::File { name, file, path } => {
                 let executable = offers.offer(file.into(), AccessRights::READ | AccessRights::EXECUTE)?;
-                Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: Some(executable) })
+                Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: Some(executable), path: path.map(String::from) })
             },
         }
     }
@@ -360,6 +362,7 @@ impl<H: Into<HandleID>> Execution<'_, H> {
             executable_offer: program.executable,
             arguments: self.arguments,
             invocation_name: self.invocation_name,
+            exec_path: program.path,
             source_offer: offers.channel(self.source, AccessRights::READ)?.unwrap_or(0),
             sink_offer: offers.channel(self.sink, AccessRights::WRITE)?.unwrap_or(0),
             report_offer: offers.channel(self.report, AccessRights::WRITE)?,

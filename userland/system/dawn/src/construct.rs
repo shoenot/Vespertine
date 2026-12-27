@@ -145,9 +145,15 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
         Image::Static(image) => (image, None),
         Image::Dynamic { image, interpreter } => (image, Some(interpreter)),
     };
-    if let Some(path) = &spec.exec_path {
-        verify_exec_path(root.0, path, executable).map_err(context)?;
-    }
+    let exec_path = match &spec.exec_path {
+        Some(path) => match verify_exec_path(root.0, path, executable) {
+            Ok(()) => path.as_str(),
+            // an inherited view may not hold this executable
+            Err(_) if matches!(&spec.view, View::Inherit { .. }) => "",
+            Err(error) => return Err(context(error)),
+        },
+        None => "",
+    };
 
     let capabilities: Vec<GrantRequest> = spec
         .slots
@@ -196,7 +202,7 @@ pub fn construct(manager: HandleID, spec: ChildSpec) -> Result<Process, Error> {
             startup: &spec.startup,
             task_group: explicit(&spec.task_group),
             caught: spec.caught,
-            exec_path: spec.exec_path.as_ref().map_or("", AbsPath::as_str),
+            exec_path,
         },
     )
     .map_err(|error| context(Error::from(error)))?;

@@ -37,6 +37,8 @@ fn run(out: &mut PacketOutput) -> Result<(), Error> {
         "files" => tests::files_test()?,
         "process" => tests::process_test()?,
         "process-child" => return tests::process_child(),
+        "process-cat" => return tests::process_cat(),
+        "process-where" => return tests::process_where(),
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
         "network-std" => tests::network_std_test()?,

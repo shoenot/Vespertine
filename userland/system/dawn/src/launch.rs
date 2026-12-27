@@ -132,7 +132,7 @@ pub struct Designation {
 
 pub enum Program {
     App { app: ResolvedApplication, image: Option<Owned> },
-    File { name: String, image: Owned },
+    File { name: String, image: Owned, path: Option<AbsPath> },
 }
 
 impl Program {
@@ -168,10 +168,16 @@ impl Launcher {
         self.prepare_app(self.application(id, entrypoint)?, None, caller)
     }
 
-    pub fn prepare_spawn(&self, name: &str, entrypoint: Option<&str>, image: Option<Owned>) -> Result<Prepared, Error> {
+    pub fn prepare_spawn(
+        &self,
+        name: &str,
+        entrypoint: Option<&str>,
+        image: Option<Owned>,
+        path: Option<String>,
+    ) -> Result<Prepared, Error> {
         let program = if let Some(image) = image {
             validate_component(name, "program name").map_err(config_error)?;
-            Program::File { name: name.into(), image }
+            Program::File { name: name.into(), image, path: path.map(AbsPath::new).transpose()? }
         } else {
             let app = self.application(name, entrypoint)?;
             validate_component(&app.binary, "application binary").map_err(config_error)?;
@@ -209,7 +215,7 @@ impl Launcher {
             return Err(Error::access_denied("independent and unrestricted grants require a bundle manifest".into()));
         }
         let plan = plan::plan_grants(&policy.grants, &policy.grants, caller, &self.account)?;
-        Ok(Some(Prepared { plan, program: Program::File { name: name.into(), image } }))
+        Ok(Some(Prepared { plan, program: Program::File { name: name.into(), image, path: None } }))
     }
 
     fn prepare_app(&self, app: ResolvedApplication, image: Option<Owned>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
@@ -265,21 +271,21 @@ impl Launcher {
     pub fn realize(self: &Arc<Self>, prepared: Prepared, mut inputs: Inputs) -> Result<ChildSpec, Error> {
         let Prepared { program, plan } = prepared;
         let label = String::from(program.label());
-        let (name, image, bundle) = match program {
+        let (name, image, exec_path, bundle) = match program {
             Program::App { app, image } => {
+                let exec_path = AbsPath::new(format!("{}/bin/{}", app.bundle, app.binary))?;
                 let image = match image {
                     Some(image) => image,
                     None => {
-                        let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
+                        let path = format!("/Volumes/Root{}", exec_path.as_str());
                         Owned::open(&self.view, &path, R::READ | R::EXECUTE)?
                     },
                 };
-                (app.binary, image, Some(app.bundle))
+                (app.binary, image, Some(exec_path), Some(app.bundle))
             },
-            Program::File { name, image } => (name, image, None),
+            Program::File { name, image, path } => (name, image, path, None),
         };
         let bundle = bundle.filter(|_| matches!(plan.root, Root::Build));
-        let exec_path = bundle.as_deref().map(|path| AbsPath::new(format!("{path}/bin/{name}"))).transpose()?;
         let (image, runtime) = self.image(image)?;
         if !inputs.runtime.is_empty() && runtime.as_deref() != Some(inputs.runtime.as_str()) {
             inputs.adapter_data.clear();

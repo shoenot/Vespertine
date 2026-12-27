@@ -5,6 +5,7 @@ use vespertine_abi::packet::TYPE_FIRST_RECORD;
 use vespertine_abi::{
     AccessRights,
     CapabilityID,
+    EXEC_PATH_MAX,
     ProcSignalSet,
     STARTUP_MAX,
 };
@@ -53,6 +54,8 @@ pub struct ExecuteRequest {
     pub task_group_offer: Option<PortalOfferId>,
 
     pub invocation_name: Option<String>,
+    /// where a spawned executable was found, canonical in the caller's root
+    pub exec_path: Option<String>,
     pub adapter_data: Vec<u8>,
     pub startup: Vec<u8>,
     pub bundle_only: bool,
@@ -118,6 +121,7 @@ pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
         ("entrypoint", FieldType::list(TEXT)),
         ("capability_below", FieldType::list(NUMBER)),
         ("null_channels", NUMBER),
+        ("exec_path", FieldType::list(TEXT)),
     ],
 };
 
@@ -147,6 +151,11 @@ impl ExecuteRequest {
         }
         if let Some(name) = &self.invocation_name {
             if name.len() > MAX_ARGUMENT_LENGTH || name.contains('\0') {
+                return Err(invalid());
+            }
+        }
+        if let Some(path) = &self.exec_path {
+            if self.executable_offer.is_none() || !path.starts_with('/') || path.len() > EXEC_PATH_MAX || path.contains('\0') {
                 return Err(invalid());
             }
         }
@@ -234,6 +243,7 @@ impl ExecuteRequest {
                 List(self.entrypoint.iter().map(|s| Text(s)).collect()),
                 List(self.capability_offers.iter().map(|item| Number(item.below.bits() as u64)).collect()),
                 Number(self.null_channels.into()),
+                List(self.exec_path.iter().map(|s| Text(s)).collect()),
             ],
         )?)
     }
@@ -271,6 +281,7 @@ impl ExecuteRequest {
             List(entries),
             List(below),
             Number(null_channels),
+            List(exec_paths),
         ] = fields.as_slice()
         else {
             return Err(Error::invalid_encoding("invalid execute fields".into()));
@@ -297,6 +308,12 @@ impl ExecuteRequest {
         let entrypoint = match entries.as_slice() {
             [] => None,
             [Text(name)] => Some(String::from(*name)),
+            _ => return Err(bad()),
+        };
+
+        let exec_path = match exec_paths.as_slice() {
+            [] => None,
+            [Text(path)] => Some(String::from(*path)),
             _ => return Err(bad()),
         };
 
@@ -374,6 +391,7 @@ impl ExecuteRequest {
             capability_offers,
             task_group_offer: optional(*task_group)?,
             invocation_name,
+            exec_path,
             adapter_data: adapter_data.to_vec(),
             startup: startup.to_vec(),
             bundle_only: *bundle_only == 1,

@@ -75,6 +75,7 @@ typedef struct vespertine_launch {
   const uint8_t *startup;
   uintptr_t startup_len;
   uint64_t caught;
+  const char *exec_path;
 } vespertine_launch;
 
 typedef struct vespertine_packet_view_t {
@@ -121,7 +122,8 @@ vespertine_status_t vespertine_directory_list(uintptr_t directory,
 /*
  Borrows all inputs. UINTPTR_MAX means absent for executable (registry lookup),
  stdio and group. Arguments exclude the optional invocation name. Runtime
- data applies only to matching images. On success the caller owns a suspended
+ data applies only to matching images. exec_path is the executable's canonical
+ path. It may be null, and only spawn accepts it. On success the caller owns a suspended
  process handle and must resume or terminate it.
  all referenced strings and arrays must remain readable for the call
  the output points to one writable handle
