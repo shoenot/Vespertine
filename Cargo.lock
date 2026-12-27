@@ -798,7 +798,6 @@ dependencies = [
  "vespertine-abi",
  "vespertine-async",
  "vespertine-std",
- "vespertine-sys",
 ]
 
 [[package]]

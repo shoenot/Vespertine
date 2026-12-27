@@ -6,7 +6,8 @@ rights = ["traverse", "list", "read", "write", "create", "remove", "mutate", "ex
 
 # the driver spawns ld.lld
 [[bind]]
-capability = "launch"
+capability = "spawn"
+delegation = "inheritable"
 
 [[bind]]
 device = "Null"

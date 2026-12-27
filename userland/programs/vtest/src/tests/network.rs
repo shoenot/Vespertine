@@ -122,7 +122,7 @@ impl Session {
         let request = Open { host: host.into(), port, event: offer }.encode()?;
         let opened = Opened::decode(self.client.call(OP_OPEN, Some(&request))?.bytes())?;
         let vmo = accept_handle(session, opened.region, REGION_RIGHTS)?;
-        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, region::LEN), env::self_handle())?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo.into_id(), region::LEN), env::self_handle())?);
         Ok(Connection { id: opened.id, region, event })
     }
 }

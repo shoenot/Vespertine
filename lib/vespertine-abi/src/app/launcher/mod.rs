@@ -1,4 +1,5 @@
-pub const LAUNCHER_EXECUTE_REQUEST: u32 = 0x4810;
+pub const LAUNCH_REQUEST: u32 = 0x4810;
+pub const SPAWN_REQUEST: u32 = 0x4811;
 
 pub const LAUNCHER_STATUS_OK: u32 = 0;
 pub const LAUNCHER_STATUS_NOT_FOUND: u32 = 1;

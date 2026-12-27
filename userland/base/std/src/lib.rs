@@ -14,7 +14,6 @@ pub mod launcher;
 pub mod log;
 pub mod net;
 pub mod packet;
-pub mod portal;
 pub mod prelude;
 pub mod proc;
 pub mod ready;
@@ -40,6 +39,7 @@ pub use vespertine_base::{
     interrupt,
     notifications,
     port,
+    portal,
     task_group,
     vmo,
 };

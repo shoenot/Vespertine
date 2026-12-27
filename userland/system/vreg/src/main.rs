@@ -77,7 +77,7 @@ fn handle_request(
             } else {
                 decode_text(request.arguments, MAX_APP_NAME).map_err(Error::from).and_then(|name| registry.read().resolve(&name))
             }
-            .and_then(|app| app.encode());
+            .and_then(|app| Ok(app.encode()?));
 
             match result {
                 Ok(bytes) => {
@@ -96,7 +96,7 @@ fn handle_request(
             for app in entries {
                 let bytes = match app.encode() {
                     Ok(bytes) => bytes,
-                    Err(error) => return failure(replies, id, error),
+                    Err(error) => return failure(replies, id, error.into()),
                 };
                 replies.describe(APPLICATION_RECORD)?;
                 replies.item(id, &bytes)?;

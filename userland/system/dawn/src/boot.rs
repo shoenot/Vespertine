@@ -319,7 +319,7 @@ pub fn await_ready(event: &Owned, process: &Process) -> Result<(), Error> {
 pub fn connect_log(view: &Namespace) -> Result<SystemLog, Error> {
     let portal = Owned::open(view, "/Services/Log", R::READ)?;
     let session = vstd::portal::connect(portal.id(), CAP_LOGGER, R::WRITE)?;
-    Ok(SystemLog::from_handle(session))
+    Ok(SystemLog::from_handle(session.into_id()))
 }
 
 pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {

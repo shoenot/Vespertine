@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use vespertine_abi::HandleID;
 use vstd::event::Event;
 use vstd::vmo::{
     SharedVmo,
@@ -9,6 +8,7 @@ use vstd::vmo::{
 };
 use vstd::{
     Error,
+    Handle,
     StdResult,
     env,
 };
@@ -60,9 +60,9 @@ fn transfer(owners: &mut [Owner], buffer: Buffer, from: Owner, to: Owner) -> boo
 }
 
 impl StackEnd {
-    pub fn adopt(buffers: u32, vmo: HandleID, driver_bell: Event, stack_bell: Event) -> StdResult<Self> {
+    pub fn adopt(buffers: u32, vmo: Handle, driver_bell: Event, stack_bell: Event) -> StdResult<Self> {
         let layout = LinkLayout::new(buffers)?;
-        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo, layout.len), env::self_handle())?);
+        let region = Arc::new(SharedVmo::from_vmo(Vmo::from_handle(vmo.into_id(), layout.len), env::self_handle())?);
         Ok(Self {
             rx_free: Producer::new(Arc::clone(&region), layout.rx_free)?,
             rx_done: Consumer::new(Arc::clone(&region), layout.rx_done)?,

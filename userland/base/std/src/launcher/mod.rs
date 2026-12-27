@@ -4,9 +4,12 @@ pub use builder::{
     AsHandle,
     Exec,
     Program,
+    Resume,
 };
-use vespertine_abi::app::launcher::*;
-use vespertine_abi::tag::CAP_LAUNCHER_CONNECT;
+use vespertine_abi::tag::{
+    CAP_LAUNCHER_CONNECT,
+    CAP_SPAWNER_CONNECT,
+};
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
@@ -28,16 +31,33 @@ use crate::task_group::TaskGroup;
 use crate::{
     Error,
     ErrorKind,
+    Handle,
     Process,
     env,
 };
 
 pub struct Launcher(launcher::Launcher);
+pub struct Spawner(launcher::Spawner);
 
-fn session_error(error: vespertine_base::Error) -> Error {
-    match error {
-        vespertine_base::Error::Disconnected => Error::end_of_stream("service session is closed".into()),
-        error => error.into(),
+impl Spawner {
+    pub fn connect() -> Result<Self, Error> {
+        let grant = env::capability(CAP_SPAWNER_CONNECT).ok_or_else(|| Error::access_denied("no spawn capability".into()))?;
+        Ok(Self(launcher::Spawner::connect(grant.id)?))
+    }
+}
+
+impl From<launcher::Failure> for Error {
+    fn from(failure: launcher::Failure) -> Self {
+        use launcher::Failure;
+
+        match failure {
+            Failure::Native(error) => error.into(),
+            Failure::Denied(message) => Self::access_denied(message),
+            Failure::NotExecutable(message) => Self::new(ErrorKind::NotExecutable, message),
+            Failure::NotFound(message) => Self::not_found(message),
+            Failure::InvalidRequest(message) => Self::invalid_argument(message),
+            Failure::Other(message) => Self::unknown(message),
+        }
     }
 }
 
@@ -47,19 +67,17 @@ impl Launcher {
         Ok(Self(launcher::Launcher::connect(grant.id)?))
     }
 
-    pub fn execute(&mut self, request: ExecuteRequest) -> Result<ExecuteResponse, Error> {
-        self.0.execute(request).map_err(session_error)
-    }
+    pub fn execute(&mut self, request: ExecuteRequest) -> Result<ExecuteResponse, Error> { self.0.execute(request).map_err(Error::from) }
 
     pub fn offer(&self, handle: HandleID, max_rights: AccessRights) -> Result<PortalOfferId, Error> {
-        self.0.offer(handle, max_rights).map_err(session_error)
+        self.0.offer(handle, max_rights).map_err(Error::from)
     }
 
-    pub fn accept(&self, offer_id: PortalOfferId, requested_rights: AccessRights) -> Result<HandleID, Error> {
-        Ok(self.0.accept(offer_id, requested_rights).map_err(session_error)?.into_id())
+    pub fn accept(&self, offer_id: PortalOfferId, requested_rights: AccessRights) -> Result<Handle, Error> {
+        self.0.accept(offer_id, requested_rights).map_err(Error::from)
     }
 
-    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { self.0.revoke(offer_id).map_err(session_error) }
+    pub fn revoke(&self, offer_id: PortalOfferId) -> Result<(), Error> { self.0.revoke(offer_id).map_err(Error::from) }
 }
 
 pub fn cwd_rights(below: AccessRights) -> AccessRights { AccessRights::TRAVERSE | AccessRights::LIST | below.directory_operations() }
@@ -70,6 +88,10 @@ pub struct Place {
     pub handle: HandleID,
     pub rights: AccessRights,
     pub below: AccessRights,
+}
+
+impl From<Place> for launcher::Place {
+    fn from(place: Place) -> Self { Self { handle: place.handle, rights: place.rights, below: place.below } }
 }
 
 impl Place {

@@ -12,7 +12,8 @@ rights = ["read", "write"]
 rights = ["read", "write", "create"]
 
 [[bind]]
-capability = "launch"
+capability = "spawn"
+delegation = "inheritable"
 
 [[bind]]
 tree = "/Programs/ctest.app"

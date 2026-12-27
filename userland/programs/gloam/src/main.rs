@@ -126,7 +126,7 @@ fn run() -> Result<(), Error> {
         .offer(CAP_APP_TERM_REQUEST, &app_requests, AccessRights::WRITE)
         .offer(CAP_APP_TERM_REPLY, &app_replies, AccessRights::READ)
         .offer(CAP_TERM_CONNECT, &connector, AccessRights::READ)
-        .launch()?;
+        .launch(vstd::Resume::Normal)?;
 
     drop(app_stdin);
     drop(app_stdout);
@@ -495,7 +495,7 @@ fn accept_job_input(accept: &Socket) -> Result<JobInput, Error> {
     session.read_exact(&mut bytes)?;
     let group = match u64::from_le_bytes(bytes) as usize {
         0 => None,
-        offer => Some(TaskGroup::from_handle(accept_handle(session.handle(), offer, AccessRights::WRITE)?)),
+        offer => Some(TaskGroup::from_handle(accept_handle(session.handle(), offer, AccessRights::WRITE)?.into_id())),
     };
 
     Ok(JobInput { session, writer, group })

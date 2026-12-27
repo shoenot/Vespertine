@@ -8,6 +8,11 @@ binary = "vtest"
 
 [[bind]]
 capability = "launch"
+delegation = "local"
+
+[[bind]]
+capability = "spawn"
+delegation = "inheritable"
 
 [[bind]]
 system = true

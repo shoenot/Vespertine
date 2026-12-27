@@ -33,6 +33,7 @@ pub use crate::launcher::{
     AsHandle,
     Exec,
     Program,
+    Resume,
     SuspendedProcess,
 };
 use crate::packet::{

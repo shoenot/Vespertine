@@ -1,10 +1,11 @@
-use std::sync::Arc;
 use std::collections::BTreeMap;
 use std::fs::{
     Dir,
     File,
 };
 use std::os::vespertine::prelude::*;
+use std::sync::Arc;
+use std::sync::nonpoison::Mutex;
 
 use vconfig::manifest::{
     parse_manifest,
@@ -19,7 +20,6 @@ use vespertine_abi::{
     Delegation,
     STAT_DEVICE_EXT2,
 };
-use std::sync::nonpoison::Mutex;
 use vstd::Process;
 use vstd::exec::Namespace;
 use vstd::fs::{
@@ -65,6 +65,7 @@ use crate::plan::{
     self,
     LaunchPlan,
     PlannedBind,
+    Root,
     config_error,
 };
 use crate::session::LaunchAuthority;
@@ -155,12 +156,30 @@ impl Launcher {
         self.prepare_app(app, None, caller)
     }
 
-    pub fn prepare_application(&self, id: &str, entrypoint: Option<&str>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+    fn application(&self, id: &str, entrypoint: Option<&str>) -> Result<ResolvedApplication, Error> {
         let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve_app(id, entrypoint)?;
         if app.app_id != id || entrypoint.is_some_and(|entry| entry != app.entrypoint) {
             return Err(Error::access_denied("registry returned a different launch target".into()));
         }
-        self.prepare_app(app, None, caller)
+        Ok(app)
+    }
+
+    pub fn prepare_application(&self, id: &str, entrypoint: Option<&str>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        self.prepare_app(self.application(id, entrypoint)?, None, caller)
+    }
+
+    pub fn prepare_spawn(&self, name: &str, entrypoint: Option<&str>, image: Option<Owned>) -> Result<Prepared, Error> {
+        let program = if let Some(image) = image {
+            validate_component(name, "program name").map_err(config_error)?;
+            Program::File { name: name.into(), image }
+        } else {
+            let app = self.application(name, entrypoint)?;
+            validate_component(&app.binary, "application binary").map_err(config_error)?;
+            Program::App { app, image: None }
+        };
+        let plan =
+            LaunchPlan { root: Root::Spawn, binds: Vec::new(), accepts: Vec::new(), cwd: R::new(), arguments: R::new(), run: R::new() };
+        Ok(Prepared { program, plan })
     }
 
     pub fn prepare_file(
@@ -259,7 +278,7 @@ impl Launcher {
             },
             Program::File { name, image } => (name, image, None),
         };
-        let bundle = bundle.filter(|_| plan.root.is_none());
+        let bundle = bundle.filter(|_| matches!(plan.root, Root::Build));
         let exec_path = bundle.as_deref().map(|path| AbsPath::new(format!("{path}/bin/{name}"))).transpose()?;
         let (image, runtime) = self.image(image)?;
         if !inputs.runtime.is_empty() && runtime.as_deref() != Some(inputs.runtime.as_str()) {
@@ -290,14 +309,17 @@ impl Launcher {
         for bind in &plan.binds {
             match bind {
                 PlannedBind::Capability { spec, .. } if matches!(spec.name, "launch" | "launch-unrestricted") => {},
-                PlannedBind::Capability { spec, scope } => {
+                PlannedBind::Capability { spec, delegation, .. } if spec.name == "spawn" => {
+                    slots.push(crate::session::endpoint(self.clone(), LaunchAuthority::Spawn, *delegation)?);
+                },
+                PlannedBind::Capability { spec, delegation, .. } => {
                     for &(tag, rights) in spec.slots {
                         slots.push(Slot {
                             tag,
                             rights,
                             handle: self.system_capability(tag, rights)?,
                             descendant_rights: R::new(),
-                            delegation: scope.delegation(),
+                            delegation: *delegation,
                         })
                     }
                 },
@@ -339,7 +361,7 @@ impl Launcher {
         if let Some(bundle) = bundle.as_deref() {
             self.bind_bundle(bundle, &mut bindings, &mut trees)?;
         }
-        if dynamic && plan.root.is_none() {
+        if dynamic && matches!(plan.root, Root::Build) {
             match trees.iter().find(|(tree, _)| within(LIBRARIES, tree)) {
                 Some((_, rights)) if rights.contains(LIBRARY_RIGHTS) => {},
                 Some((tree, _)) => {
@@ -372,26 +394,26 @@ impl Launcher {
         }
 
         let view = match plan.root {
-            Some(_) => {
+            Root::Spawn | Root::Inherit(_) => {
                 let (Some(root), Some(cwd)) = (inputs.root, inputs.cwd) else {
                     return Err(Error::invalid_argument(format!("'{}' inherits its view and needs a caller", label)));
                 };
                 View::Inherit { root, cwd }
             },
-            None => {
+            Root::Build => {
                 let (cwd, cwd_below) = place_caller(plan.cwd, inputs.cwd, inputs.designated, &mut trees, &mut bindings)?;
                 View::Build { bindings, cwd, cwd_below }
             },
         };
 
         let launcher = plan.binds.iter().find_map(|bind| match bind {
-            PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted" => Some(true),
-            PlannedBind::Capability { spec, .. } if spec.name == "launch" => Some(false),
+            PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted" => Some((true, Delegation::Local)),
+            PlannedBind::Capability { spec, delegation, .. } if spec.name == "launch" => Some((false, *delegation)),
             _ => None,
         });
-        if let Some(unrestricted) = launcher {
-            let authority = if unrestricted { LaunchAuthority::Unrestricted } else { LaunchAuthority::Restricted(Arc::new(plan)) };
-            slots.push(crate::session::endpoint(self.clone(), authority)?);
+        if let Some((unrestricted, delegation)) = launcher {
+            let authority = if unrestricted { LaunchAuthority::Launch(None) } else { LaunchAuthority::Launch(Some(Arc::new(plan))) };
+            slots.push(crate::session::endpoint(self.clone(), authority, delegation)?);
         }
 
         Ok(ChildSpec {
@@ -730,15 +752,17 @@ fn within(path: &str, root: &str) -> bool {
 fn report_to_log(name: &str, log: Arc<SystemLog>) -> Result<Owned, Error> {
     let (reader, writer) = Socket::new_packet_pipe()?;
     let name = String::from(name);
-    std::thread::Builder::new().stack_size(64 * 1024).spawn(move || {
-        let mut packets = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(REPORT_PACKET_LIMIT);
-        while let Ok(Some(packet)) = packets.read_packet(&reader) {
-            let text = String::from_utf8_lossy(&packet.payload);
-            for line in text.lines().filter(|line| !line.trim().is_empty()) {
-                let _ = log.write_string(format!("{name}: {line}"));
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let mut packets = PacketReader::<{ MAX_FRAME_BODY as usize }>::new(REPORT_PACKET_LIMIT);
+            while let Ok(Some(packet)) = packets.read_packet(&reader) {
+                let text = String::from_utf8_lossy(&packet.payload);
+                for line in text.lines().filter(|line| !line.trim().is_empty()) {
+                    let _ = log.write_string(format!("{name}: {line}"));
+                }
             }
-        }
-    })
-    .map_err(Error::from)?;
+        })
+        .map_err(Error::from)?;
     Owned::duplicate(writer.handle(), R::WRITE)?.ok_or_else(|| Error::invalid_argument("report pipe has no writer".into()))
 }

@@ -63,7 +63,7 @@ pub fn posix_packet_adapter_test() -> Result<(), Error> {
     let mut launcher = Launcher::connect()?;
     let ctest = VRegistryClient::connect()?.resolve_app("core.vespertine.ctest", None)?.into_target();
     let mut run = |mode: &str, source: &Socket, sink: &Socket| -> Result<(), Error> {
-        let child = launcher.launch(Exec::new(ctest.clone()).arg(mode).source(source).sink(sink).inherit_report())?;
+        let child = launcher.launch(Exec::new(ctest.clone()).arg(mode).source(source).sink(sink).inherit_report(), vstd::Resume::Normal)?;
         wait_for_probe(&child, mode).inspect_err(|_| {
             let _ = child.send_kill();
         })

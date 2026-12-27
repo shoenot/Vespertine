@@ -25,7 +25,8 @@ home = true
 rights = ["traverse", "list", "read", "write", "create", "remove", "mutate"]
 
 [[bind]]
-capability = "launch"
+capability = "spawn"
+delegation = "inheritable"
 
 [[bind]]
 at = "/dev/null"

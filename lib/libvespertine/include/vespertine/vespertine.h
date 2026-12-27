@@ -47,6 +47,7 @@ typedef struct vespertine_launch_grant {
   uintptr_t handle;
   uintptr_t tag;
   uint8_t rights;
+  uint8_t below;
 } vespertine_launch_grant;
 
 typedef struct vespertine_launch {
@@ -128,6 +129,10 @@ vespertine_status_t vespertine_directory_list(uintptr_t directory,
 vespertine_status_t vespertine_launch_suspended(const struct vespertine_launch *r,
                                                 uintptr_t size,
                                                 uintptr_t *out);
+
+vespertine_status_t vespertine_spawn_suspended(const struct vespertine_launch *r,
+                                               uintptr_t size,
+                                               uintptr_t *out);
 
 /*
  Resolve the current descriptor and share the cursor and O_NONBLOCK with

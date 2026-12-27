@@ -2,6 +2,15 @@ use serde::Deserialize;
 
 use crate::ConfigError;
 
+#[derive(Debug, Default, Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DelegationRule {
+    Local,
+    Explicit,
+    #[default]
+    Inheritable,
+}
+
 /// something dawn supplies from its own authority.
 /// exactly one of service, capability, tree, home, system or account.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -11,6 +20,8 @@ pub struct BindRule {
     pub service: Option<String>,
     #[serde(default)]
     pub capability: Option<String>,
+    #[serde(default)]
+    pub delegation: Option<DelegationRule>,
     #[serde(default)]
     pub tree: Option<String>,
     #[serde(default)]
@@ -92,6 +103,10 @@ impl BindRule {
             return Err(ConfigError::invalid("only a device or tree [[bind]] takes `at`".into()));
         }
 
+        if self.delegation.is_some() && self.capability.is_none() {
+            return Err(ConfigError::invalid("only capability binds take delegation".into()));
+        }
+
         let wants_rights = !matches!(key, BindKey::Service(_) | BindKey::Capability(_));
         if wants_rights == self.rights.is_empty() {
             let message = if wants_rights { "this [[bind]] needs rights" } else { "service and capability binds take no rights" };
@@ -106,6 +121,8 @@ impl BindRule {
 #[serde(deny_unknown_fields)]
 pub struct AcceptRule {
     pub capability: String,
+    #[serde(default)]
+    pub delegation: DelegationRule,
     #[serde(default)]
     pub optional: bool,
 }

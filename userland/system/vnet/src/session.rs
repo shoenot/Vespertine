@@ -171,9 +171,9 @@ impl Session {
         }
         let session = self.control.socket().handle();
         let pool = accept_handle(session, hello.pool, POOL_RIGHTS).map_err(|_| Failure::InvalidRequest)?;
-        let pool = MemoryPool::from_handle(pool);
+        let pool = MemoryPool::from_handle(pool.into_id());
         let bell = accept_handle(session, hello.bell, BELL_RIGHTS).map_err(|_| Failure::InvalidRequest)?;
-        self.client = Some(Client { pool, bell: Event::from_handle(bell) });
+        self.client = Some(Client { pool, bell: Event::from_handle(bell.into_id()) });
         Ok(Vec::new())
     }
 
@@ -185,7 +185,7 @@ impl Session {
         self.next_id = id.checked_add(1).ok_or(Failure::Internal)?;
         let session = self.control.socket().handle();
         let event = accept_handle(session, open.event, EVENT_RIGHTS).map_err(|_| Failure::InvalidRequest)?;
-        let event = Event::from_handle(event);
+        let event = Event::from_handle(event.into_id());
         let vmo = client.pool.allocate(region::LEN).map_err(|_| Failure::TooManyConnections)?;
         let region = Arc::new(SharedVmo::from_vmo(vmo, env::self_handle()).map_err(|_| Failure::Internal)?);
         let offer = offer_handle(session, region.vmo().handle(), REGION_RIGHTS).map_err(|_| Failure::Internal)?;

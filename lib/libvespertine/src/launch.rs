@@ -7,7 +7,7 @@ use core::ffi::{
 use core::slice;
 
 use vespertine_abi::app::launcher::*;
-use vespertine_abi::tag::CAP_LAUNCHER_CONNECT;
+use vespertine_abi::tag::{CAP_LAUNCHER_CONNECT, CAP_SPAWNER_CONNECT};
 use vespertine_abi::{
     AccessRights as R,
     CapabilityID,
@@ -37,6 +37,7 @@ pub struct Grant {
     handle: HandleID,
     tag: CapabilityID,
     rights: u8,
+    below: u8,
 }
 
 #[repr(C)]
@@ -93,12 +94,13 @@ unsafe fn text(p: *const c_char) -> Result<String, SysError> {
     Ok(String::from(s))
 }
 
-unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
+unsafe fn execute(r: &Launch, spawn: bool) -> Result<usize, SysError> {
     if r.caught & !ProcSignalSet::ALL.bits() != 0 {
         return Err(SysError::InvalidArgument);
     }
     let rw = R::READ | R::WRITE;
-    let connect = PortalOp::Connect { capability: CAP_LAUNCHER_CONNECT, requested_rights: rw };
+    let capability = if spawn { CAP_SPAWNER_CONNECT } else { CAP_LAUNCHER_CONNECT };
+    let connect = PortalOp::Connect { capability, requested_rights: rw };
     let id = HandleID(sys_invoke(r.launcher, &Invocation::Portal(connect))?);
     // one connection per call. closing it releases every unconsumed offer
     let mut client = ServiceClient::from_transport(ServiceTransport(id));
@@ -118,9 +120,10 @@ unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
     let mut offers = Vec::new();
     for g in unsafe { array(r.grants, r.grant_count, MAX_CAPABILITY_OFFERS)? } {
         let rights = R::from(g.rights);
-        let offer_id = inherit(g.handle, rights, R::new())?;
+        let below = if spawn { R::from(g.below) } else { R::new() };
+        let offer_id = inherit(g.handle, rights, below)?;
         if offer_id != 0 {
-            offers.push(CapabilityOffer { capability: g.tag, offer_id, rights });
+            offers.push(CapabilityOffer { capability: g.tag, offer_id, rights, below });
         }
     }
     let mut arguments = Vec::new();
@@ -131,6 +134,7 @@ unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
         arguments.push(s);
     }
     let request = ExecuteRequest {
+        null_channels: 0,
         app_name: unsafe { text(r.name)? },
         entrypoint: None,
         invocation_name: (!r.invocation_name.is_null()).then(|| unsafe { text(r.invocation_name) }).transpose()?,
@@ -157,7 +161,7 @@ unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
     if bytes.len() > MAX_ENVELOPE_BODY {
         return Err(SysError::BufferFull);
     }
-    let result = client.call(LAUNCHER_EXECUTE_REQUEST, Some(&bytes)).map_err(|e| match e {
+    let result = client.call(if spawn { SPAWN_REQUEST } else { LAUNCH_REQUEST }, Some(&bytes)).map_err(|e| match e {
         CallError::Remote { code, .. } => match code.get() {
             LAUNCHER_STATUS_NOT_FOUND => SysError::NotFound,
             LAUNCHER_STATUS_DENIED => SysError::AccessDenied,
@@ -181,13 +185,22 @@ unsafe fn launch(r: &Launch) -> Result<usize, SysError> {
 /// the output points to one writable handle
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vespertine_launch_suspended(r: *const Launch, size: usize, out: *mut usize) -> Status {
+    unsafe { execute_suspended(r, size, out, false) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn vespertine_spawn_suspended(r: *const Launch, size: usize, out: *mut usize) -> Status {
+    unsafe { execute_suspended(r, size, out, true) }
+}
+
+unsafe fn execute_suspended(r: *const Launch, size: usize, out: *mut usize, spawn: bool) -> Status {
     if size != size_of::<Launch>() {
         return SysError::InvalidArgument as u32;
     }
     if r.is_null() || !r.is_aligned() || out.is_null() || !out.is_aligned() {
         return SysError::InvalidPointer as u32;
     }
-    match unsafe { launch(&*r) } {
+    match unsafe { execute(&*r, spawn) } {
         Ok(h) => {
             unsafe { out.write(h) };
             SysError::Success as u32

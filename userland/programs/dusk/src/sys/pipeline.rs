@@ -60,8 +60,8 @@ use crate::terminal::{
 fn open_job_input(group: &TaskGroup) -> Result<(Socket, Socket), Error> {
     let connector = env::capability(CAP_TERM_CONNECT).ok_or_else(|| Error::access_denied("terminal connector missing".into()))?;
 
-    let id = vstd::portal::connect(connector.id, CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    let session = Socket::from_handle(id);
+    let session = vstd::portal::connect(connector.id, CAP_TERM_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
+    let session = Socket::from(session);
 
     let mut bytes = [0u8; 8];
     session.read_exact(&mut bytes)?;
@@ -71,7 +71,7 @@ fn open_job_input(group: &TaskGroup) -> Result<(Socket, Socket), Error> {
     let group_offer = offer_handle(session.handle(), group.handle(), AccessRights::WRITE)?;
     session.write_all(&(group_offer as u64).to_le_bytes())?;
 
-    Ok((Socket::from_handle(reader), session))
+    Ok((reader.into(), session))
 }
 
 fn release_job_input(session: Socket) -> Result<(), Error> {
@@ -145,7 +145,7 @@ fn run_with_input(stages: Vec<Stage>, context: &ShellContext, input: Socket, gro
 }
 
 fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: &TaskGroup, reports: &mut Vec<JoinHandle<()>>) -> ShellResult {
-    let (pending, final_input) = match spawn_stages(stages, context, input, group, reports) {
+    let (pending, final_input) = match launch_stages(stages, context, input, group, reports) {
         Ok(pair) => pair,
         Err(result) => return result,
     };
@@ -161,7 +161,7 @@ fn run_stages(stages: Vec<Stage>, context: &ShellContext, input: Socket, group: 
     result
 }
 
-fn spawn_stages(
+fn launch_stages(
     stages: Vec<Stage>,
     context: &ShellContext,
     mut input: Socket,
@@ -202,7 +202,7 @@ fn spawn_stages(
             .inherit_offers(capabilities.iter().copied())
             .task_group(group);
 
-        let process = launcher.spawn_suspended(exec).map_err(|e| stage_error(&name, e))?;
+        let process = launcher.launch_suspended(exec).map_err(|e| stage_error(&name, e))?;
         reports.push(watch_reports(file_name(&name).into(), report_input).map_err(|e| launch_error(&name, e))?);
         pending.push((name, process));
         input = next_input;

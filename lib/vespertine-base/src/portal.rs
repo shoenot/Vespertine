@@ -44,7 +44,16 @@ pub fn offer_handle_with_descendants(
 
 /// none if the handle is not inheritable
 pub fn offer_inherited(session: HandleID, handle: HandleID, max_rights: AccessRights) -> Result<Option<PortalOfferId>, Error> {
-    let id = invoke(session, PortalOp::OfferInherited { handle, max_rights, max_descendant_rights: AccessRights::new() })?;
+    offer_inherited_with_descendants(session, handle, max_rights, AccessRights::new())
+}
+
+pub fn offer_inherited_with_descendants(
+    session: HandleID,
+    handle: HandleID,
+    max_rights: AccessRights,
+    max_descendant_rights: AccessRights,
+) -> Result<Option<PortalOfferId>, Error> {
+    let id = invoke(session, PortalOp::OfferInherited { handle, max_rights, max_descendant_rights })?;
     Ok((id != 0).then_some(id))
 }
 

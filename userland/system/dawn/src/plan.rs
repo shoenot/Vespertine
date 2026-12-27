@@ -7,6 +7,7 @@ use vconfig::policy::{
     AppPolicy,
     BindKey,
     BindRule,
+    DelegationRule,
     Grants,
 };
 use vespertine_abi::tag::*;
@@ -38,13 +39,14 @@ pub const CATALOG: &[CapSpec] = &[
     CapSpec { name: "term-connect", supplier: Supplier::Caller, slots: &[(CAP_TERM_CONNECT, R::READ)] },
     CapSpec { name: "term-control", supplier: Supplier::Caller, slots: &[(CAP_APP_TERM_REQUEST, R::WRITE), (CAP_APP_TERM_REPLY, R::READ)] },
     CapSpec { name: "launch-unrestricted", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
+    CapSpec { name: "spawn", supplier: Supplier::Dawn, slots: &[(CAP_SPAWNER_CONNECT, R::READ)] },
     CapSpec { name: "launch", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
 ];
 
 #[derive(Debug)]
 pub enum PlannedBind {
     Service(String),
-    Capability { spec: &'static CapSpec, scope: Scope },
+    Capability { spec: &'static CapSpec, scope: Scope, delegation: Delegation },
     Device { name: String, at: String, rights: R },
     Tree { path: String, at: String, rights: R, scope: Scope },
     Home { rights: R },
@@ -56,6 +58,14 @@ pub enum PlannedBind {
 pub struct PlannedAccept {
     pub spec: &'static CapSpec,
     pub optional: bool,
+    pub delegation: Delegation,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Root {
+    Build,
+    Inherit(R),
+    Spawn,
 }
 
 #[derive(Debug)]
@@ -63,7 +73,7 @@ pub struct LaunchPlan {
     pub binds: Vec<PlannedBind>,
     pub accepts: Vec<PlannedAccept>,
     pub cwd: R,
-    pub root: Option<R>,
+    pub root: Root,
     pub arguments: R,
     pub run: R,
 }
@@ -80,6 +90,14 @@ impl Scope {
             Self::Shared => Delegation::Inheritable,
             Self::Independent => Delegation::Local,
         }
+    }
+}
+
+fn delegation(rule: DelegationRule) -> Delegation {
+    match rule {
+        DelegationRule::Local => Delegation::Local,
+        DelegationRule::Explicit => Delegation::Explicit,
+        DelegationRule::Inheritable => Delegation::Inheritable,
     }
 }
 
@@ -135,7 +153,14 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
                 validate_component(name, "service name").map_err(config_error)?;
                 PlannedBind::Service(name.clone())
             },
-            BindKey::Capability(name) => PlannedBind::Capability { spec: spec(name, Supplier::Dawn)?, scope },
+            BindKey::Capability(name) => {
+                let delegation = if name == "launch-unrestricted" || want.independent {
+                    Delegation::Local
+                } else {
+                    delegation(want.delegation.unwrap_or_default()).min(delegation(allow.delegation.unwrap_or_default()))
+                };
+                PlannedBind::Capability { spec: spec(name, Supplier::Dawn)?, scope, delegation }
+            },
             BindKey::Device(name) => {
                 validate_component(name, "device name").map_err(config_error)?;
                 let at = match &want.at {
@@ -199,13 +224,17 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
         if accepts.iter().any(|planned| planned.spec.name == want.capability) {
             return Err(Error::invalid_argument(format!("duplicate accept '{}'", want.capability)));
         }
-        if !allows.accepts.iter().any(|allow| allow.capability == want.capability) {
+        let Some(allow) = allows.accepts.iter().find(|allow| allow.capability == want.capability) else {
             if want.optional {
                 continue;
             };
             return Err(Error::access_denied(format!("policy does not allow accepting '{}'", want.capability)));
-        }
-        accepts.push(PlannedAccept { spec: spec(&want.capability, Supplier::Caller)?, optional: want.optional });
+        };
+        accepts.push(PlannedAccept {
+            spec: spec(&want.capability, Supplier::Caller)?,
+            optional: want.optional,
+            delegation: delegation(want.delegation).min(delegation(allow.delegation)),
+        });
     }
 
     // bindings can't nest
@@ -224,7 +253,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
     }
 
     let root = match (wants.root.inherit, allows.root.inherit) {
-        (false, _) => None,
+        (false, _) => Root::Build,
         (true, false) => return Err(Error::access_denied("policy does not allow inheriting the caller's view".into())),
         (true, true) => {
             if has(|bind| !matches!(bind, PlannedBind::Capability { .. })) ||
@@ -239,7 +268,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
             if !ceiling.contains(R::TRAVERSE) {
                 return Err(Error::access_denied("approved root rights lack traverse".into()));
             }
-            Some(ceiling)
+            Root::Inherit(ceiling)
         },
     };
 
@@ -353,11 +382,19 @@ impl LaunchPlan {
                 .iter()
                 .any(|bind| matches!(bind, PlannedBind::System { .. }) || matches!(bind, PlannedBind::Service(held) if held == name)),
             PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted" => false,
-            PlannedBind::Capability { spec, .. } => self.binds.iter().any(|bind| {
-                matches!(bind,
-                    PlannedBind::Capability { spec: held, scope: Scope::Shared } if held.name == spec.name
-                )
-            }),
+            PlannedBind::Capability { spec, delegation, .. } => {
+                let Some(held) = self.binds.iter().find_map(|bind| match bind {
+                    PlannedBind::Capability { spec: held, scope: Scope::Shared, delegation } if held.name == spec.name => Some(*delegation),
+                    _ => None,
+                }) else {
+                    return false;
+                };
+                if !held.inheritable() {
+                    return false;
+                }
+                *delegation = (*delegation).min(held);
+                true
+            },
             PlannedBind::Device { name, rights, .. } => {
                 let mut limit = R::new();
                 for bind in &self.binds {

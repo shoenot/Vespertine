@@ -20,7 +20,7 @@ fn main() {
     }
 }
 
-pub const HELP: &'static str = "available tests: all, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
+pub const HELP: &'static str = "available tests: all, process, asyncio, threads, port, posix-packet-adapter, interrupt, keyboard, threads-probe, network, network-echo, network-stall, network-cancel, network-reuse, network-drain, network-reset";
 
 fn run(out: &mut PacketOutput) -> Result<(), Error> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +35,8 @@ fn run(out: &mut PacketOutput) -> Result<(), Error> {
         "port" => tests::port_tests()?,
         "event" => tests::event_test()?,
         "files" => tests::files_test()?,
+        "process" => tests::process_test()?,
+        "process-child" => return tests::process_child(),
         "ring" => tests::ring_test()?,
         "network" => tests::network_test()?,
         "network-std" => tests::network_std_test()?,

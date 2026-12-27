@@ -21,6 +21,9 @@ use crate::packet::record::{
 };
 
 type PortalOfferId = usize;
+pub const NULL_SOURCE: u8 = 1;
+pub const NULL_SINK: u8 = 2;
+pub const NULL_REPORT: u8 = 4;
 pub const MAX_CAPABILITY_OFFERS: usize = 288;
 pub const MAX_APP_NAME: usize = 256;
 pub const MAX_ARGUMENTS: usize = 4096;
@@ -36,6 +39,7 @@ pub struct ExecuteRequest {
     pub entrypoint: Option<String>,
     pub arguments: Vec<String>,
 
+    pub null_channels: u8,
     pub source_offer: PortalOfferId,
     pub sink_offer: PortalOfferId,
     pub executable_offer: Option<PortalOfferId>,
@@ -67,6 +71,7 @@ pub struct ExecuteResponse {
 pub struct CapabilityOffer {
     pub capability: CapabilityID,
     pub offer_id: PortalOfferId,
+    pub below: AccessRights,
     pub rights: AccessRights,
 }
 
@@ -81,7 +86,7 @@ pub struct DesignatedOffer {
 pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD,
     name: "vespertine.launcher.Execute",
-    version: 1,
+    version: 2,
     fields: &[
         ("app_name", TEXT),
         ("arguments", FieldType::list(TEXT)),
@@ -111,6 +116,8 @@ pub const EXECUTE_RECORD: RecordDescriptor = RecordDescriptor {
         ("runtime", TEXT),
         ("caught", NUMBER),
         ("entrypoint", FieldType::list(TEXT)),
+        ("capability_below", FieldType::list(NUMBER)),
+        ("null_channels", NUMBER),
     ],
 };
 
@@ -123,6 +130,13 @@ pub fn positive(value: u64) -> Result<usize, Error> {
 impl ExecuteRequest {
     pub fn validate(&self) -> Result<(), Error> {
         let invalid = || Error::invalid_argument("invalid launch options".into());
+        if self.null_channels & !(NULL_SOURCE | NULL_SINK | NULL_REPORT) != 0 ||
+            (self.null_channels & NULL_SOURCE != 0 && self.source_offer != 0) ||
+            (self.null_channels & NULL_SINK != 0 && self.sink_offer != 0) ||
+            (self.null_channels & NULL_REPORT != 0 && self.report_offer.is_some())
+        {
+            return Err(invalid());
+        }
         if self.adapter_data.len() > 4096 || self.startup.len() > STARTUP_MAX || (self.bundle_only && self.executable_offer.is_none()) {
             return Err(invalid());
         }
@@ -218,6 +232,8 @@ impl ExecuteRequest {
                 Text(&self.runtime),
                 Number(self.caught.bits()),
                 List(self.entrypoint.iter().map(|s| Text(s)).collect()),
+                List(self.capability_offers.iter().map(|item| Number(item.below.bits() as u64)).collect()),
+                Number(self.null_channels.into()),
             ],
         )?)
     }
@@ -253,6 +269,8 @@ impl ExecuteRequest {
             Text(runtime),
             Number(caught),
             List(entries),
+            List(below),
+            Number(null_channels),
         ] = fields.as_slice()
         else {
             return Err(Error::invalid_encoding("invalid execute fields".into()));
@@ -263,6 +281,7 @@ impl ExecuteRequest {
         if *caught & !ProcSignalSet::ALL.bits() != 0 ||
             *bundle_only > 1 ||
             masks.len() != ids.len() ||
+            below.len() != ids.len() ||
             adapter_data.len() > 4096 ||
             startup.len() > STARTUP_MAX
         {
@@ -297,7 +316,8 @@ impl ExecuteRequest {
         }
 
         let mut capability_offers = Vec::with_capacity(ids.len());
-        for ((id, offer), mask) in ids.iter().zip(offers).zip(masks) {
+        for (((id, offer), mask), descendants) in ids.iter().zip(offers).zip(masks).zip(below) {
+            let Number(descendants) = descendants else { return Err(bad()) };
             let Number(mask) = mask else { return Err(bad()) };
             let (Number(id), Number(offer)) = (id, offer) else {
                 return Err(Error::invalid_encoding("invalid capability offer fields".into()));
@@ -306,6 +326,7 @@ impl ExecuteRequest {
                 capability: CapabilityID(positive(*id)?),
                 offer_id: positive(*offer)?,
                 rights: decode_rights(*mask)?,
+                below: decode_rights(*descendants)?,
             });
         }
 
@@ -342,6 +363,7 @@ impl ExecuteRequest {
             app_name: (*name).into(),
             entrypoint,
             arguments,
+            null_channels: u8::try_from(*null_channels).map_err(|_| bad())?,
             source_offer: *source as usize,
             sink_offer: *sink as usize,
             executable_offer: optional(*executable)?,

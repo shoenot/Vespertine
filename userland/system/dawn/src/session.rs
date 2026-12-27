@@ -1,9 +1,11 @@
-use std::sync::Arc;
 use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::thread;
 
 use vespertine_abi::app::launcher::*;
 use vespertine_abi::tag::{
     CAP_LAUNCHER_CONNECT,
+    CAP_SPAWNER_CONNECT,
     is_attachment,
 };
 use vespertine_abi::{
@@ -14,6 +16,9 @@ use vstd::Process;
 use vstd::launcher::{
     DesignatedOffer,
     ExecuteRequest,
+    NULL_REPORT,
+    NULL_SINK,
+    NULL_SOURCE,
     PlaceOffer,
     cwd_rights,
 };
@@ -49,24 +54,16 @@ use crate::launch::{
     Launcher,
     Program,
 };
-use crate::plan::LaunchPlan;
-
-use std::thread;
+use crate::plan::{
+    LaunchPlan,
+    Root,
+};
 
 const SESSION_STACK: usize = 64 * 1024;
 
 pub enum LaunchAuthority {
-    Unrestricted,
-    Restricted(Arc<LaunchPlan>),
-}
-
-impl LaunchAuthority {
-    fn ceiling(&self) -> Option<&LaunchPlan> {
-        match self {
-            Self::Unrestricted => None,
-            Self::Restricted(plan) => Some(plan),
-        }
-    }
+    Spawn,
+    Launch(Option<Arc<LaunchPlan>>),
 }
 
 struct Endpoint {
@@ -74,32 +71,34 @@ struct Endpoint {
     authority: LaunchAuthority,
 }
 
-pub fn endpoint(launcher: Arc<Launcher>, authority: LaunchAuthority) -> Result<Slot, Error> {
-    let (portal, accept) = create_portal(CAP_LAUNCHER_CONNECT, R::READ | R::WRITE)?;
+pub fn endpoint(launcher: Arc<Launcher>, authority: LaunchAuthority, delegation: Delegation) -> Result<Slot, Error> {
+    let tag = if matches!(authority, LaunchAuthority::Spawn) { CAP_SPAWNER_CONNECT } else { CAP_LAUNCHER_CONNECT };
+    let (portal, accept) = create_portal(tag, R::READ | R::WRITE)?;
     let handle = Owned::new(sys_duplicate(portal.handle(), R::READ, R::new())?);
-    let delegation = if authority.ceiling().is_some() { Delegation::Inheritable } else { Delegation::Local };
     let endpoint = Arc::new(Endpoint { launcher, authority });
 
-    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
-        let mut bytes = [0; 8];
-        loop {
-            match accept.read_exact_or_eof(&mut bytes) {
-                Ok(true) => {
-                    if let Err(error) = serve(bytes, endpoint.clone()) {
-                        let _ = endpoint.launcher.log.write_string(format!("dawn: launcher session: {error:?}"));
-                    }
-                },
-                Ok(false) => break,
-                Err(error) => {
-                    let _ = endpoint.launcher.log.write_string(format!("dawn: launcher accept: {error:?}"));
-                    break;
-                },
+    thread::Builder::new()
+        .stack_size(SESSION_STACK)
+        .spawn(move || {
+            let mut bytes = [0; 8];
+            loop {
+                match accept.read_exact_or_eof(&mut bytes) {
+                    Ok(true) => {
+                        if let Err(error) = serve(bytes, endpoint.clone()) {
+                            let _ = endpoint.launcher.log.write_string(format!("dawn: launcher session: {error:?}"));
+                        }
+                    },
+                    Ok(false) => break,
+                    Err(error) => {
+                        let _ = endpoint.launcher.log.write_string(format!("dawn: launcher accept: {error:?}"));
+                        break;
+                    },
+                }
             }
-        }
-    })
-    .map_err(Error::from)?;
+        })
+        .map_err(Error::from)?;
 
-    Ok(Slot { tag: CAP_LAUNCHER_CONNECT, handle, rights: R::READ, descendant_rights: R::new(), delegation })
+    Ok(Slot { tag, handle, rights: R::READ, descendant_rights: R::new(), delegation })
 }
 
 fn serve(bytes: [u8; 8], endpoint: Arc<Endpoint>) -> Result<(), Error> {
@@ -108,26 +107,28 @@ fn serve(bytes: [u8; 8], endpoint: Arc<Endpoint>) -> Result<(), Error> {
     let word = |at: usize| HandleID(u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]) as usize);
     let socket = Socket::from_handle(word(0));
     let caller = Process::from_handle(word(4));
-    thread::Builder::new().stack_size(SESSION_STACK).spawn(move || {
-        let serve = || -> Result<(), Error> {
-            if caller.info()?.user != launcher.account.identity.user() {
-                return Err(Error::access_denied("launcher caller is outside the desktop account".into()));
-            }
-            drop(caller);
-            let mut replies = ReplyWriter::new(&socket);
-            let mut packets = ServicePacketReader::service();
-            while let Some(frame) = packets.read_packet(&socket)? {
-                handle(&endpoint, &socket, &mut replies, decode_request(frame.as_ref())?, &log)?;
-            }
-            Ok(())
-        };
+    thread::Builder::new()
+        .stack_size(SESSION_STACK)
+        .spawn(move || {
+            let serve = || -> Result<(), Error> {
+                if caller.info()?.user != launcher.account.identity.user() {
+                    return Err(Error::access_denied("launcher caller is outside the desktop account".into()));
+                }
+                drop(caller);
+                let mut replies = ReplyWriter::new(&socket);
+                let mut packets = ServicePacketReader::service();
+                while let Some(frame) = packets.read_packet(&socket)? {
+                    handle(&endpoint, &socket, &mut replies, decode_request(frame.as_ref())?, &log)?;
+                }
+                Ok(())
+            };
 
-        if let Err(error) = serve() {
-            let _ = log.write_string(format!("dawn: launcher session ended: {error:?}"));
-        }
-    })
-    .map(|_| ())
-    .map_err(Error::from)
+            if let Err(error) = serve() {
+                let _ = log.write_string(format!("dawn: launcher session ended: {error:?}"));
+            }
+        })
+        .map(|_| ())
+        .map_err(Error::from)
 }
 
 fn handle(
@@ -138,8 +139,10 @@ fn handle(
     log: &SystemLog,
 ) -> Result<(), Error> {
     let Request { id, operation, arguments } = request;
-    let result = match operation {
-        LAUNCHER_EXECUTE_REQUEST => launch(endpoint, socket, replies, id, arguments, log),
+    let result = match (&endpoint.authority, operation) {
+        (LaunchAuthority::Spawn, SPAWN_REQUEST) | (LaunchAuthority::Launch(_), LAUNCH_REQUEST) => {
+            start(endpoint, socket, replies, id, arguments, log)
+        },
         _ => Err(Error::invalid_argument("unknown launcher operation".into())),
     };
 
@@ -159,42 +162,59 @@ fn handle(
 
 fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &SystemLog) -> Result<Option<Process>, Error> {
     let launcher = &endpoint.launcher;
-    let caller = endpoint.authority.ceiling();
+    let spawn = matches!(endpoint.authority, LaunchAuthority::Spawn);
+    if spawn && (request.bundle_only || !request.designated.is_empty()) {
+        return Err(Error::invalid_argument("application options require launch".into()));
+    }
     let session = socket.handle();
-    let prepared = match request.executable_offer {
-        Some(offer) => {
-            let image = Owned::new(accept_handle(session, offer, R::READ | R::EXECUTE)?);
-            let Some(prepared) = launcher.prepare_file(&request.app_name, image, caller, request.bundle_only)? else {
-                return Ok(None);
-            };
-            prepared
+    let image = request.executable_offer.map(|offer| accept_handle(session, offer, R::READ | R::EXECUTE).map(Owned::from)).transpose()?;
+    let prepared = match &endpoint.authority {
+        LaunchAuthority::Spawn => launcher.prepare_spawn(&request.app_name, request.entrypoint.as_deref(), image)?,
+        LaunchAuthority::Launch(plan) => {
+            let caller = plan.as_deref();
+            if let Some(image) = image {
+                let Some(prepared) = launcher.prepare_file(&request.app_name, image, caller, request.bundle_only)? else {
+                    return Ok(None);
+                };
+                prepared
+            } else {
+                launcher.prepare_application(&request.app_name, request.entrypoint.as_deref(), caller)?
+            }
         },
-        None => launcher.prepare_application(&request.app_name, request.entrypoint.as_deref(), caller)?,
     };
 
-    let channel = |offer, rights| (offer != 0).then(|| accept_handle(session, offer, rights).map(Owned::new)).transpose();
-    let source = channel(request.source_offer, R::READ)?;
-    let sink = channel(request.sink_offer, R::WRITE)?;
-    let report = request.report_offer.map(|offer| accept_handle(session, offer, R::WRITE).map(Owned::new)).transpose()?;
+    let channel = |offer, rights, bit| -> Result<Option<Owned>, Error> {
+        if request.null_channels & bit != 0 {
+            return Owned::duplicate(launcher.caps.null, rights);
+        }
+        Ok((offer != 0).then(|| accept_handle(session, offer, rights).map(Owned::from)).transpose()?)
+    };
+    let source = channel(request.source_offer, R::READ, NULL_SOURCE)?;
+    let sink = channel(request.sink_offer, R::WRITE, NULL_SINK)?;
+    let report = channel(request.report_offer.unwrap_or(0), R::WRITE, NULL_REPORT)?;
     let accept_place = |place: &PlaceOffer, rights: R, below: R| -> Result<Granted, Error> {
-        let handle = Owned::new(accept_handle_with_descendants(session, place.offer, rights, below)?);
+        let handle = Owned::from(accept_handle_with_descendants(session, place.offer, rights, below)?);
         Ok(Granted { handle, rights, below })
     };
     let (root, cwd) = match prepared.plan.root {
-        Some(ceiling) => {
+        Root::Spawn => {
+            let inherit = |p: &PlaceOffer| accept_place(p, p.rights, p.below).map(Some);
+            (inherit(&request.root)?, inherit(&request.cwd)?)
+        },
+        Root::Inherit(ceiling) => {
             let root = accept_place(&request.root, request.root.rights & ceiling, ceiling & request.root.below)?;
             let below = ceiling & request.cwd.below;
             let cwd = accept_place(&request.cwd, request.cwd.rights & ceiling & cwd_rights(below), below)?;
             (Some(root), Some(cwd))
         },
-        None => {
+        Root::Build => {
             let below = prepared.plan.cwd & request.cwd.below;
             (None, Some(accept_place(&request.cwd, request.cwd.rights & cwd_rights(below), below)?))
         },
     };
     let mut designated = Vec::new();
     let mut dropped = Vec::new();
-    if prepared.plan.root.is_none() {
+    if matches!(prepared.plan.root, Root::Build) {
         for item in &request.designated {
             let ceiling = if item.explicit { prepared.plan.run } else { prepared.plan.arguments };
             if ceiling.is_empty() && !item.explicit {
@@ -224,6 +244,17 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
 
     let mut offered = Vec::new();
     for item in &request.capability_offers {
+        if spawn {
+            let handle = accept_handle_with_descendants(session, item.offer_id, item.rights, item.below)?;
+            offered.push(Slot {
+                tag: item.capability,
+                handle: handle.into(),
+                rights: item.rights,
+                descendant_rights: item.below,
+                delegation: Delegation::Inheritable,
+            });
+            continue;
+        }
         if !is_attachment(item.capability) {
             continue;
         }
@@ -231,7 +262,7 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
         if rights.is_empty() || !(R::READ | R::WRITE).contains(rights) {
             return Err(Error::invalid_argument("invalid attachment rights".into()));
         }
-        let handle = Owned::new(accept_handle(session, item.offer_id, rights)?);
+        let handle = Owned::from(accept_handle(session, item.offer_id, rights)?);
         offered.push(Slot { tag: item.capability, handle, rights, descendant_rights: R::new(), delegation: Delegation::Inheritable });
     }
     for accept in &prepared.plan.accepts {
@@ -243,8 +274,8 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
         for &(tag, rights) in accept.spec.slots {
             match request.capability_offers.iter().find(|offer| offer.capability == tag) {
                 Some(offer) => {
-                    let handle = Owned::new(accept_handle(session, offer.offer_id, rights)?);
-                    offered.push(Slot { delegation: Delegation::Inheritable, tag, handle, rights, descendant_rights: R::new() });
+                    let handle = Owned::from(accept_handle(session, offer.offer_id, rights)?);
+                    offered.push(Slot { delegation: accept.delegation, tag, handle, rights, descendant_rights: R::new() });
                 },
                 None => return Err(Error::access_denied(format!("required capability '{}' was not offered", accept.spec.name))),
             }
@@ -253,7 +284,7 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
 
     let task_group = request
         .task_group_offer
-        .map(|offer| { accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE) }.map(Owned::new))
+        .map(|offer| { accept_handle(session, offer, R::READ | R::WRITE | R::MUTATE) }.map(Owned::from))
         .transpose()?;
 
     let invocation_name = request.invocation_name.unwrap_or_else(|| match &prepared.program {
@@ -281,7 +312,7 @@ fn execute(endpoint: &Endpoint, socket: &Socket, request: ExecuteRequest, log: &
     construct(launcher.caps.procman, spec).map(Some)
 }
 
-fn launch(
+fn start(
     endpoint: &Endpoint,
     socket: &Socket,
     replies: &mut ReplyWriter<'_, Socket>,

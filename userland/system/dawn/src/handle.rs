@@ -37,6 +37,10 @@ impl Owned {
     }
 }
 
+impl From<vstd::Handle> for Owned {
+    fn from(handle: vstd::Handle) -> Self { Self::new(handle.into_id()) }
+}
+
 impl From<Owned> for File {
     fn from(handle: Owned) -> Self { handle.0.into() }
 }

@@ -14,6 +14,7 @@ pub mod process;
 mod socket;
 pub mod task_group;
 pub mod vmo;
+pub mod vreg;
 pub mod wait;
 mod service;
 mod mutex;

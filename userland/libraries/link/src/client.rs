@@ -1,9 +1,5 @@
+use vasync::Handle;
 use vasync::socket::AsyncSocket;
-use vasync::{
-    AsyncRead,
-    AsyncWrite,
-    Handle,
-};
 use vespertine_abi::AccessRights as R;
 use vespertine_abi::packet::{
     KIND_ITEM,
@@ -32,7 +28,6 @@ use vstd::{
     StdResult,
     env,
 };
-use vsys::sys_close;
 
 use crate::control::{
     Hello,
@@ -100,17 +95,17 @@ pub fn item_of(packet: &Packet, id: u32) -> StdResult<Vec<u8>> {
 
 impl Session {
     pub async fn connect(handle: &Handle, path: &str) -> StdResult<Self> {
-        let portal = resolve_from(path, env::root(), env::cwd(), R::READ)?;
-        let session = connect(portal, CAP_LINK_CONNECT, R::READ | R::WRITE);
-        let _ = sys_close(portal);
-        let session = session?;
-        let mut control =
-            Control { socket: AsyncSocket::new(Socket::from_handle(session), handle), reader: ServicePacketReader::service(), next_id: 1 };
+        let socket = {
+            let portal = vstd::Handle::from_id(resolve_from(path, env::root(), env::cwd(), R::READ)?);
+            Socket::from(connect(portal.id(), CAP_LINK_CONNECT, R::READ | R::WRITE)?)
+        };
+        let session = socket.handle();
+        let mut control = Control { socket: AsyncSocket::new(socket, handle), reader: ServicePacketReader::service(), next_id: 1 };
         let hello = Hello { version: VERSION }.encode()?;
         let offer = Offer::decode(&control.call(OP_HELLO, &hello).await?)?;
         let vmo = accept_handle(session, offer.vmo, R::READ | R::WRITE | R::MUTATE)?;
-        let driver_bell = Event::from_handle(accept_handle(session, offer.driver_bell, R::READ | R::MUTATE)?);
-        let stack_bell = Event::from_handle(accept_handle(session, offer.stack_bell, R::READ | R::MUTATE)?);
+        let driver_bell = Event::from_handle(accept_handle(session, offer.driver_bell, R::READ | R::MUTATE)?.into_id());
+        let stack_bell = Event::from_handle(accept_handle(session, offer.stack_bell, R::READ | R::MUTATE)?.into_id());
         let link = StackEnd::adopt(offer.buffers, vmo, driver_bell, stack_bell)?;
         Ok(Self { control, link, offer })
     }
