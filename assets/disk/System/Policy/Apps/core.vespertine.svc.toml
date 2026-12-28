@@ -1,0 +1,4 @@
+app = "core.vespertine.svc"
+
+[[bind]]
+capability = "service-control"

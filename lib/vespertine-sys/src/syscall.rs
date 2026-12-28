@@ -344,10 +344,16 @@ unsafe impl TakeItem for IoCompletion {}
 unsafe impl TakeItem for PortEvent {}
 unsafe impl TakeItem for ProcSignalSet {}
 unsafe impl TakeItem for u64 {}
+unsafe impl TakeItem for LogRecord {}
 
 pub fn sys_take<T: TakeItem>(handle: HandleID, items: &mut [T], deadline_ns: u64) -> SyscallResult<usize> {
     let op = Invocation::Take { buffer_ptr: items.as_mut_ptr() as usize, item_len: size_of::<T>(), max: items.len(), deadline_ns };
     sys_invoke(handle, &op)
+}
+
+pub fn sys_log_append(log: HandleID, level: LogLevel, message: &[u8]) -> SyscallResult<usize> {
+    let op = LogOp::Append { level, message_ptr: message.as_ptr() as usize, message_len: message.len() };
+    sys_invoke(log, &Invocation::Log(op))
 }
 
 pub fn sys_write_bytes(handle: HandleID, data: &[u8]) -> SyscallResult<usize> {

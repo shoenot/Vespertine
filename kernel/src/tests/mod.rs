@@ -39,6 +39,7 @@ pub(crate) async fn run_post_vfs_tests() {
     crate::klogln!(Info, "Tests", "Starting post-VFS diagnostics");
     objects::run().await;
     devices::run().await;
+    crate::object::log::run_diagnostic_tests();
     crate::object::namespace::resolver::tests::run().await;
     file_cache::run().await;
     crate::klogln!(Info, "Tests", "Post-VFS diagnostics passed");

@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.svc"
+name = "svc"
+version = "0.1.0"
+
+[bundle]

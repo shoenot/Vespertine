@@ -7,7 +7,6 @@ use vespertine_abi::{
     Invocation,
     MemManOp,
     PartitionGuid,
-    Signal,
 };
 use vstd::Process;
 use vstd::exec::{
@@ -19,14 +18,11 @@ use vstd::fs::{
     link_object,
     open_directory_from,
 };
-use vstd::log::SystemLog;
 use vstd::portal::{
     self,
     create_service_portal,
 };
 use vstd::prelude::*;
-use vstd::proc::Waiter;
-use vstd::time::get_monotonic_time;
 use vstd::volume::{
     Volume,
     VolumeInfo,
@@ -51,11 +47,12 @@ use crate::construct::{
 };
 use crate::handle::Owned;
 use crate::issue;
+use crate::service::Service;
 
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
 const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
-pub const READY_TIMEOUT_NS: usize = 10_000_000_000;
+pub const READY_TIMEOUT_NS: u64 = 10_000_000_000;
 const MIB: usize = 1024 * 1024;
 
 pub struct Attached {
@@ -121,6 +118,7 @@ pub struct BootCaps {
     pub framebuffer: HandleID,
     pub null: HandleID,
     pub random: HandleID,
+    pub log: HandleID,
 }
 
 fn required(tag: CapabilityID) -> Result<HandleID, Error> {
@@ -142,6 +140,7 @@ impl BootCaps {
             framebuffer: required(CAP_BOOT_FRAMEBUFFER)?,
             null: required(CAP_NULL)?,
             random: required(CAP_RANDOM)?,
+            log: required(CAP_LOGGER)?,
         })
     }
 }
@@ -178,6 +177,8 @@ pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Err
 
 /// publish the kernel objects that need no provider
 pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), Error> {
+    let log = Owned::new(sys_duplicate(caps.log, R::WRITE, R::new())?);
+    link_object(caps.service_publish, "Log", log.id()).map_err(|error| error.context("publishing /Services/Log"))?;
     link_object(caps.service_publish, "System", sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
     link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
@@ -185,70 +186,68 @@ pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), 
     Ok(())
 }
 
-/// a boot provider: a system service started in order, with a fixed view
+/// a system service with a fixed view
 /// trees are volume paths bound at the same path, objects are management-view paths bound at the same path
 pub struct Provider {
     pub name: &'static str,
-    pub publishes: &'static str,
+    pub publishes: Option<&'static str>,
+    pub reads_log: bool,
+    pub retry_forever: bool,
     pub memory: usize,
     pub trees: &'static [(&'static str, R)],
     pub services: &'static [&'static str],
     pub devices: &'static [(&'static str, R)],
+    pub required: bool,
 }
 
 pub const PROVIDERS: &[Provider] = &[
     Provider { 
         name: "vlog",
-        publishes: "Log",
+        publishes: None,
+        reads_log: true,
+        retry_forever: true,
         memory: 16 * MIB, 
         trees: &[("/System/Logs", WRITE_TREE)], 
         services: &[], 
-        devices: &[("Serial", R::WRITE)] },
+        devices: &[("Serial", R::WRITE)],
+        required: false,
+    },
     Provider { 
         name: "auth",
-        publishes: "Auth",
+        publishes: Some("Auth"),
+        reads_log: false,
+        retry_forever: true,
 		memory: 16 * MIB,
 		trees: &[("/System/Accounts",
 		READ_TREE)],
 		services: &["Log"],
 		devices: &[] ,
+        required: true,
     },
     Provider {
         name: "vreg",
-        publishes: "VRegistry",
+        publishes: Some("VRegistry"),
+        reads_log: false,
+        retry_forever: true,
         memory: 16 * MIB,
         trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
         services: &["Log"],
         devices: &[],
+        required: true,
     },
 ];
 
 pub const NETWORK: Provider = Provider { 
     name: "vnet",
-    publishes: "Network",
+    publishes: Some("Network"),
+    reads_log: false,
+    retry_forever: false,
 	memory: 64 * MIB,
 	trees: &[],
 	services: &["Log"],
-	devices: &[("Link0",
-	R::READ)] 
+	devices: &[("Link0", R::READ)],
+    required: false,
 };
-
-pub struct Service {
-    pub provider: &'static Provider,
-    pub portal: Owned,
-}
-
-impl Service {
-    pub fn publish(caps: &BootCaps, provider: &'static Provider) -> Result<Self, Error> {
-        let context = |error: Error| error.context(format_args!("publishing /Services/{}", provider.publishes));
-        let portal = Owned::from(create_service_portal().map_err(|error| context(error.into()))?);
-        let connect_only = Owned::new(sys_duplicate(portal.id(), R::READ, R::new())?);
-        link_object(caps.service_publish, provider.publishes, connect_only.id()).map_err(context)?;
-        Ok(Self { provider, portal })
-    }
-
-    pub fn set_activatable(&self, activatable: bool) -> Result<(), Error> { Ok(portal::set_activatable(self.portal.id(), activatable)?) }
-}
 
 pub struct Running {
     pub name: String,
@@ -285,7 +284,31 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, service: &Service, ready: Ow
     let executable = format!("/Volumes/Root/System/Core/{}", provider.name);
     let executable = Owned::open(view, &executable, R::READ | R::EXECUTE)?;
 
-    let serve = Owned::new(sys_duplicate(service.portal.id(), R::MUTATE, R::new())?);
+    let mut slots = vec![Slot {
+        delegation: Delegation::Inheritable,
+        tag: CAP_READY,
+        handle: ready,
+        rights: R::MUTATE,
+        descendant_rights: R::new(),
+    }];
+    if let Some(portal) = &service.portal {
+        slots.push(Slot {
+            delegation: Delegation::Local,
+            tag: CAP_SERVICE_SERVE,
+            handle: Owned::new(sys_duplicate(portal.id(), R::MUTATE, R::new())?),
+            rights: R::MUTATE,
+            descendant_rights: R::new(),
+        });
+    }
+    if provider.reads_log {
+        slots.push(Slot {
+            delegation: Delegation::Local,
+            tag: CAP_LOG_READER,
+            handle: Owned::new(sys_duplicate(caps.log, R::READ, R::new())?),
+            rights: R::READ,
+            descendant_rights: R::new(),
+        });
+    }
 
     Ok(ChildSpec {
         name: provider.name.into(),
@@ -294,16 +317,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, service: &Service, ready: Ow
         identity: issue::system(),
         pool: create_pool(caps.memory, provider.memory)?,
         view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
-        slots: vec![
-            Slot {
-                delegation: Delegation::Local,
-                tag: CAP_SERVICE_SERVE,
-                handle: serve,
-                rights: R::MUTATE,
-                descendant_rights: R::new(),
-            },
-            Slot { delegation: Delegation::Inheritable, tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
-        ],
+        slots,
         stdio: Stdio { source: None, sink: Owned::duplicate(env::sink(), R::WRITE)?, report: Owned::duplicate(env::report(), R::WRITE)? },
         invocation_name: provider.name.into(),
         args: Vec::new(),
@@ -340,35 +354,21 @@ pub fn create_pool(memory_manager: HandleID, limit: usize) -> Result<Owned, Erro
     Ok(Owned::new(HandleID(pool)))
 }
 
-pub fn await_ready(event: &Owned, process: &Process) -> Result<(), Error> {
-    let deadline = get_monotonic_time()?.saturating_add(READY_TIMEOUT_NS);
-    let mut waiter = Waiter::new().on(event.id(), vstd::ready::SIGNAL).on(process.handle(), Signal::TERMINATED);
-
-    if waiter.wait_until(deadline)? == 0 {
-        let _ = process.send_kill();
-        return Err(Error::unknown("timed out waiting for readiness".into()));
+fn service_rights(name: &str) -> R {
+    match name {
+        "Log" => R::WRITE,
+        _ => R::READ,
     }
-    // a provider that announced and then died is not serving, so check termination first
-    if waiter.ready(1) {
-        let info = process.info()?;
-        return Err(Error::unknown(format!("exited before ready: {} (status {})", info.short_status(), info.status_code())));
-    }
-    Ok(())
-}
-
-pub fn connect_log(view: &Namespace) -> Result<SystemLog, Error> {
-    let portal = Owned::open(view, "/Services/Log", R::READ)?;
-    let session = vstd::portal::connect(portal.id(), CAP_LOGGER, R::WRITE)?;
-    Ok(SystemLog::from_handle(session.into_id()))
 }
 
 pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
     let path = format!("/Services/{name}");
-    let handle = Owned::open(view, &path, R::READ).map_err(|error| error.context(format_args!("binding service '{name}'")))?;
+    let rights = service_rights(name);
+    let handle = Owned::open(view, &path, rights).map_err(|error| error.context(format_args!("binding service '{name}'")))?;
     Ok(Binding {
         delegation: Delegation::Inheritable,
         at: AbsPath::new(&path)?,
-        source: BindingSource::Object { handle, rights: R::READ },
+        source: BindingSource::Object { handle, rights },
     })
 }
 

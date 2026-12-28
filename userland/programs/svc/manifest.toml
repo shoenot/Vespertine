@@ -1,0 +1,10 @@
+[application]
+name = "svc"
+id = "core.vespertine.svc"
+version = "0.1.0"
+
+[entrypoints.main]
+binary = "svc"
+
+[[bind]]
+capability = "service-control"

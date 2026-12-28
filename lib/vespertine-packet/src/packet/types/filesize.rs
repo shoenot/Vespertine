@@ -1,9 +1,11 @@
 use alloc::format;
 use alloc::string::String;
 
+use alloc::vec::Vec;
 use vespertine_abi::packet::TYPE_FILESIZE;
 
 use crate::Error;
+use crate::packet::types::LeafType;
 use crate::payload::PayloadReader;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,29 +13,28 @@ pub struct FileSizeValue {
     pub bytes: i128,
 }
 
+impl LeafType for FileSizeValue {
+    const ID: u32 = TYPE_FILESIZE;
+    const MIN_LEN: usize = 16;
+
+    fn encode_body(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        out.extend_from_slice(&self.bytes.to_le_bytes());
+        Ok(())
+    }
+
+    fn decode_body(reader: &mut PayloadReader<'_>) -> Result<Self, Error> {
+        let bytes = reader.take(16)?;
+        Ok(Self { bytes: i128::from_le_bytes(bytes.try_into().unwrap()) })
+    }
+
+    fn format(&self, out: &mut String) { out.push_str(&format_filesize(*self, FileSizeDisplayOptions::default())); }
+}
+
 pub fn encode_filesize_value(value: FileSizeValue) -> [u8; 20] {
     let mut payload = [0; 20];
     payload[..4].copy_from_slice(&TYPE_FILESIZE.to_le_bytes());
-    payload[4..].copy_from_slice(&encode_filesize_body(value));
+    payload[4..].copy_from_slice(&value.bytes.to_le_bytes());
     payload
-}
-
-pub fn decode_filesize_value(bytes: &[u8]) -> Result<FileSizeValue, Error> {
-    let mut reader = PayloadReader::new(bytes);
-    if reader.read_u32()? != TYPE_FILESIZE {
-        return Err(Error::invalid_encoding("expected filesize value".into()));
-    }
-
-    let value = decode_filesize_body(&mut reader)?;
-    reader.finish()?;
-    Ok(value)
-}
-
-pub(crate) fn encode_filesize_body(value: FileSizeValue) -> [u8; 16] { value.bytes.to_le_bytes() }
-
-pub(crate) fn decode_filesize_body(reader: &mut PayloadReader<'_>) -> Result<FileSizeValue, Error> {
-    let bytes = reader.take(16)?;
-    Ok(FileSizeValue { bytes: i128::from_le_bytes(bytes.try_into().unwrap()) })
 }
 
 #[derive(Debug, Clone, Copy)]

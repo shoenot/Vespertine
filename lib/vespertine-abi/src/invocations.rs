@@ -84,6 +84,7 @@ pub enum Invocation {
     Port(PortOp),
     DeviceInventory(DeviceInventoryOp),
     Device(DeviceOp),
+    Log(LogOp),
 }
 
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> { Invocation::decode(bytes, 0) }

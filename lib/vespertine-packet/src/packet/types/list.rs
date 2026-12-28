@@ -2,15 +2,8 @@ use alloc::vec::Vec;
 
 use crate::Error;
 use crate::packet::record::{
-    Field,
-    FieldType,
-    RECORD_LIMIT,
-    decode_field,
-    encode_field,
-    read_field_type,
-    write_field_type,
+    Field, FieldType, RECORD_LIMIT, decode_field_value, encode_field, write_field_type,
 };
-use crate::payload::PayloadReader;
 
 fn invalid(message: &str) -> Error { Error::invalid_encoding(message.into()) }
 
@@ -29,15 +22,8 @@ pub fn decode_list(bytes: &[u8]) -> Result<Field<'_>, Error> {
     if bytes.len() > RECORD_LIMIT {
         return Err(invalid("list value too large"));
     }
-
-    let mut reader = PayloadReader::new(bytes);
-    let ty = read_field_type(&mut reader)?;
-    if ty.element().is_none() {
-        return Err(invalid("expected a list value"));
+    match decode_field_value(bytes)? {
+        list @ Field::List(_) => Ok(list),
+        _ => Err(invalid("expected a list value")),
     }
-
-    let mut remaining_items = (bytes.len() - reader.offset) / 4;
-    let value = decode_field(&mut reader, ty, &mut remaining_items)?;
-    reader.finish()?;
-    Ok(value)
 }

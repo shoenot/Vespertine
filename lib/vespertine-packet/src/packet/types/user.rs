@@ -1,5 +1,5 @@
 use alloc::format;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -8,6 +8,7 @@ use vespertine_abi::packet::TYPE_USER;
 use crate::Error;
 use crate::packet::format_record_field;
 use crate::packet::record::Field;
+use crate::packet::types::{LeafType, decode_value};
 use crate::payload::{
     PayloadReader,
     write_string,
@@ -49,6 +50,33 @@ impl UserValue {
     }
 }
 
+pub fn decode_user_value(bytes: &[u8]) -> Result<UserValue, Error> { decode_value(bytes) }
+
+impl LeafType for UserValue {
+    const ID: u32 = TYPE_USER;
+    const MIN_LEN: usize = 18;
+
+    fn encode_body(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        write_u16(out, self.id);
+        write_string(out, self.name(), USER_NAME_MAX, "user name")?;
+        write_string(out, self.display_name(), USER_DISPLAY_NAME_MAX, "display name")?;
+        write_string(out, self.first_name(), USER_DISPLAY_NAME_MAX, "first name")?;
+        write_string(out, self.last_name(), USER_DISPLAY_NAME_MAX, "last name")
+    }
+
+    fn decode_body(reader: &mut PayloadReader<'_>) -> Result<Self, Error> {
+        Ok(Self {
+            id: reader.read_u16()?,
+            name: reader.read_string(USER_NAME_MAX, "user name")?,
+            display_name: reader.read_string(USER_DISPLAY_NAME_MAX, "display name")?,
+            first_name: reader.read_string(USER_DISPLAY_NAME_MAX, "first name")?,
+            last_name: reader.read_string(USER_DISPLAY_NAME_MAX, "last name")?,
+        })
+    }
+
+    fn format(&self, out: &mut String) { out.push_str(&user_display(self).style(UserDisplayStyle::Username).to_string()); }
+}
+
 pub fn user_value(id: u16) -> UserValue {
     UserValue { id, name: String::new(), display_name: String::new(), first_name: String::new(), last_name: String::new() }
 }
@@ -56,41 +84,8 @@ pub fn user_value(id: u16) -> UserValue {
 pub fn encode_user_value(value: &UserValue) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
     write_u32(&mut bytes, TYPE_USER);
-    encode_user_body(&mut bytes, value)?;
+    value.encode_body(&mut bytes)?;
     Ok(bytes)
-}
-
-pub fn decode_user_value(bytes: &[u8]) -> Result<UserValue, Error> {
-    let mut reader = PayloadReader::new(bytes);
-    if reader.read_u32()? != TYPE_USER {
-        return Err(Error::invalid_encoding("expected user value".into()));
-    }
-
-    let value = decode_user_body(&mut reader)?;
-    reader.finish()?;
-    Ok(value)
-}
-
-pub(crate) fn user_body_len(value: &UserValue) -> usize {
-    20 + value.name.len() + value.display_name.len() + value.first_name.len() + value.last_name.len()
-}
-
-pub(crate) fn encode_user_body(bytes: &mut Vec<u8>, value: &UserValue) -> Result<(), Error> {
-    write_u16(bytes, value.id);
-    write_string(bytes, value.name(), USER_NAME_MAX, "user name")?;
-    write_string(bytes, value.display_name(), USER_DISPLAY_NAME_MAX, "display name")?;
-    write_string(bytes, value.first_name(), USER_DISPLAY_NAME_MAX, "first name")?;
-    write_string(bytes, value.last_name(), USER_DISPLAY_NAME_MAX, "last name")
-}
-
-pub(crate) fn decode_user_body(reader: &mut PayloadReader<'_>) -> Result<UserValue, Error> {
-    Ok(UserValue {
-        id: reader.read_u16()?,
-        name: reader.read_string(USER_NAME_MAX, "user name")?,
-        display_name: reader.read_string(USER_DISPLAY_NAME_MAX, "display name")?,
-        first_name: reader.read_string(USER_DISPLAY_NAME_MAX, "first name")?,
-        last_name: reader.read_string(USER_DISPLAY_NAME_MAX, "last name")?,
-    })
 }
 
 #[derive(Debug, Clone, Copy, Default)]

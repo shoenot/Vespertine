@@ -1,25 +1,6 @@
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt::Write as _;
-use std::str;
-use std::task::Poll;
-
-use vespertine_abi::tag::CAP_LOGGER;
-use vespertine_abi::{
-    MAX_LOG_PAYLOAD_BYTES,
-    ProcInfo,
-};
-use vespertine_common::datetime::epoch_to_datetime;
-use vstd::fs::resolve;
-use vstd::log::LogMessage;
-use vstd::packet::ServicePacketReader;
-use vstd::{prelude::*, provider};
-use vstd::proc::Waiter;
-use vstd::time::get_monotonic_time;
-use vstd::{
-    Process,
-    Write,
-};
-use vsys::sys_close;
 use std::fs::{
     self,
     File,
@@ -31,21 +12,24 @@ use std::time::{
     UNIX_EPOCH,
 };
 
-const LOG_ROOT: &str = "/System/Logs";
+use vespertine_abi::tag::CAP_LOG_READER;
+use vespertine_abi::{
+    LogHeader,
+    LogRecord,
+};
+use vespertine_common::datetime::epoch_to_datetime;
+use vstd::Write;
+use vstd::fs::resolve;
+use vstd::prelude::*;
+use vstd::time::get_monotonic_time;
+use vsys::{
+    NO_DEADLINE,
+    sys_take,
+};
+
 const LOG_BOOT_ROOT: &str = "/System/Logs/Boots";
 const RETAIN_BOOT_COUNT: usize = 8;
-
-fn publish_log() -> Result<Socket, Error> {
-    let accept = provider::serve(CAP_LOGGER, AccessRights::WRITE)?;
-    vstd::ready::announce()?;
-    Ok(accept)
-}
-
-struct Client {
-    socket: Socket,
-    caller: ProcInfo,
-    reader: ServicePacketReader,
-}
+const BATCH: usize = 16;
 
 fn open_log(path: &str) -> Result<File, Error> {
     File::options()
@@ -64,7 +48,9 @@ fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 
 fn run() -> Result<(), Error> {
     println!("vlog starting");
-    let boot_id = boot_id();
+    let reader = env::capability(CAP_LOG_READER).ok_or_else(|| Error::not_found("missing the log reader capability".into()))?;
+    let boot = boot_time()?;
+    let boot_id = boot_id(boot);
     let boot_dir = format!("{}/{}", LOG_BOOT_ROOT, boot_id);
     let process_dir = format!("{}/processes", boot_dir);
 
@@ -85,80 +71,59 @@ fn run() -> Result<(), Error> {
         },
     };
 
-    let accept = publish_log()?;
-    let mut clients = Vec::<Client>::new();
+    vstd::ready::announce()?;
 
+    let mut records = vec![LogRecord::zeroed(); BATCH];
+    let mut unsaved = 0;
     loop {
-        let mut waiter = Waiter::new().readable(accept.handle());
-        for client in &clients {
-            waiter = waiter.readable(client.socket.handle());
-        }
-        waiter.wait()?;
+        let count = sys_take(reader.id, &mut records, NO_DEADLINE)?;
+        for record in &records[..count] {
+            let name = String::from_utf8_lossy(record.name());
+            unsaved += record.header.dropped;
 
-        for i in (0..clients.len()).rev() {
-            if !waiter.ready(i + 1) {
-                continue;
-            }
-
-            let client = &mut clients[i];
-            let frame = client.reader.poll_packet(&client.socket.try_reader(), |error| error.is_would_block());
-            match frame {
-                Ok(Poll::Pending) => {},
-                Ok(Poll::Ready(Some(frame))) => {
-                    let Ok(LogMessage { level, message }) = LogMessage::decode(frame.kind, &frame.payload) else {
-                        clients.swap_remove(i);
-                        continue;
-                    };
-                    let monotonic_time = get_monotonic_time()?;
-                    let levelstr = level.as_str();
-                    let record = build_record(&client.caller, levelstr, message);
-
-                    index.write_all(record.as_bytes())?;
-
-                    let path = format!("{}/{}-{}.vlog", process_dir, client.caller.pid, sanitize_name(client.caller.name()),);
-                    if !processes.contains_key(&path) {
-                        let file = open_log(&path)?;
-                        processes.insert(path.clone(), file);
+            let line = build_record(boot, record, &name, unsaved);
+            let path = format!("{}/{}-{}.vlog", process_dir, record.header.pid, sanitize_name(&name));
+            match save(&mut index, &mut processes, path, line.as_bytes()) {
+                Ok(()) => unsaved = 0,
+                Err(error) => {
+                    if unsaved == record.header.dropped {
+                        println!("[WARN] [vlog] Could not save logs: {error:?}");
                     }
-                    if let Some(file) = processes.get_mut(&path) {
-                        file.write_all(record.as_bytes())?;
-                    }
-
-                    if let Some(sink) = serial.as_ref() {
-                        let name = client.caller.name().escape_debug();
-                        let pid = client.caller.pid;
-                        let message = String::from_utf8_lossy(message);
-                        let message = message.trim_end_matches(['\r', '\n']).escape_debug();
-                        let line = format!("[{monotonic_time}][{levelstr}] [{name} (PID: {pid})] {message}\r\n");
-
-                        if let Err(e) = sink.write_all(line.as_bytes()) {
-                            println!("[WARN] [vlog] Serial mirror stopped: {:?}", e);
-                            serial = None;
-                        }
-                    }
-                },
-                Ok(Poll::Ready(None)) | Err(_) => {
-                    clients.swap_remove(i);
+                    unsaved += 1;
                 },
             }
-        }
 
-        if waiter.ready(0) {
-            let mut bytes = [0u8; 8];
-            accept.read_exact(&mut bytes)?;
-            let session = HandleID(u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize);
-            let process = HandleID(u32::from_le_bytes(bytes[4..].try_into().unwrap()) as usize);
-
-            let socket = Socket::from_handle(session);
-            let process = Process::from_handle(process);
-
-            if clients.len() < 63 &&
-                let Ok(caller) = process.info()
+            if let Some(sink) = serial.as_ref()
+                && let Err(e) = sink.write_all(serial_line(record, &name).as_bytes())
             {
-                clients.push(Client { socket, caller, reader: ServicePacketReader::new(MAX_LOG_PAYLOAD_BYTES) });
+                println!("[WARN] [vlog] Serial mirror stopped: {:?}", e);
+                serial = None;
             }
         }
     }
+}
+
+fn save(index: &mut File, processes: &mut BTreeMap<String, File>, path: String, line: &[u8]) -> Result<(), Error> {
+    index.write_all(line)?;
+    let file = match processes.entry(path) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => {
+            let file = open_log(entry.key())?;
+            entry.insert(file)
+        },
+    };
+    file.write_all(line)?;
+    Ok(())
+}
+
+fn serial_line(record: &LogRecord, name: &str) -> String {
+    let LogHeader { uptime_ns, level, pid, dropped, .. } = record.header;
+    let level = level.as_str();
+    let name = name.escape_debug();
+    let message = String::from_utf8_lossy(record.message());
+    let message = message.trim_end_matches(['\r', '\n']).escape_debug();
+    let lost = if dropped == 0 { String::new() } else { format!("[{dropped} records lost]\r\n") };
+    format!("{lost}[{uptime_ns}][{level}] [{name} (PID: {pid})] {message}\r\n")
 }
 
 fn push_json_string(dst: &mut String, value: &str) {
@@ -203,19 +168,26 @@ fn push_json_escaped(dst: &mut String, value: &[u8]) {
 
 fn since_epoch() -> Duration { SystemTime::now().duration_since(UNIX_EPOCH).expect("clock is before 1970") }
 
-fn build_record(caller: &ProcInfo, level: &str, message: &[u8]) -> String {
-    let now = since_epoch();
-    let (ts_sec, ts_nsec) = (now.as_secs(), now.subsec_nanos());
-    let mut record = format!("{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{},\"user\":{},\"process\":", caller.pid, caller.user.0,);
-    push_json_string(&mut record, caller.name());
-    record.push_str(&format!(",\"level\":\"{level}\",\"dropped\":0,\"message\":"));
-    push_json_bytes(&mut record, message);
-    record.push_str("}\n");
-    record
+fn build_record(boot: Duration, record: &LogRecord, name: &str, dropped: u64) -> String {
+    let LogHeader { uptime_ns, pid, user, level, .. } = record.header;
+    let time = boot + Duration::from_nanos(uptime_ns);
+    let (ts_sec, ts_nsec) = (time.as_secs(), time.subsec_nanos());
+    let mut line = format!("{{\"ts_sec\":{ts_sec},\"ts_nsec\":{ts_nsec},\"pid\":{pid},\"user\":{},\"process\":", user.0);
+    push_json_string(&mut line, name);
+    line.push_str(&format!(",\"level\":\"{}\",\"dropped\":{dropped},\"message\":", level.as_str()));
+    push_json_bytes(&mut line, record.message());
+    line.push_str("}\n");
+    line
 }
 
-fn boot_id() -> String {
-    let dt = epoch_to_datetime(since_epoch().as_secs() as i64);
+/// read uptime first, so the difference never lands in the second before boot
+fn boot_time() -> Result<Duration, Error> {
+    let uptime = Duration::from_nanos(get_monotonic_time()? as u64);
+    Ok(since_epoch().saturating_sub(uptime))
+}
+
+fn boot_id(boot: Duration) -> String {
+    let dt = epoch_to_datetime(boot.as_secs() as i64);
     format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 }
 

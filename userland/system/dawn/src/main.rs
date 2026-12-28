@@ -10,20 +10,28 @@ mod launch;
 mod plan;
 mod session;
 mod manager;
+mod mailbox;
+mod service;
+mod control;
 
+use std::rc::Rc;
 use std::sync::Arc;
 use vespertine_abi::LogLevel;
+use vstd::exec::Namespace;
 use vstd::log::SystemLog;
 use vstd::prelude::*;
 
 use crate::boot::{
     BootCaps,
+    BootVolumes,
     NETWORK,
     PROVIDERS,
     Running,
-    Service,
 };
+use crate::handle::Owned;
 use crate::launch::Launcher;
+use crate::manager::Manager;
+use crate::service::Service;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +47,8 @@ struct StartupProgram {
 
 // arbitrary limit 
 const BINDINGS: usize = 256;
+const MAX_STARTUP_PROGRAMS: usize = BINDINGS / 2;
+const LAUNCH_STACK: usize = 1024 * 1024;
 
 pub fn write_both(log: &SystemLog, log_level: LogLevel, message: &str) {
     let _ = log.log(log_level, message.as_bytes());
@@ -54,50 +64,67 @@ fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 
 async fn boot_system(handle: vasync::Handle) -> Result<(), Error> {
     let caps = BootCaps::take()?;
+    let log = Arc::new(SystemLog::from_handle(vsys::sys_duplicate(caps.log, AccessRights::WRITE, AccessRights::new())?));
     let vol_inventory = vstd::volume::VolumeInventory::borrow_handle(caps.vol_inventory);
     let volumes = boot::BootVolumes::discover(vol_inventory)?;
 
     let root = volumes.root();
-    let view = boot::management_view(&caps, root.handle.id())?;
+    let view = Arc::new(boot::management_view(&caps, root.handle.id())?);
     let sysinfo = crate::handle::Owned::new(vol_inventory.create_system_info(root.info.attachment)?);
     boot::publish_kernel_objects(&caps, sysinfo.id())?;
 
-    let services = PROVIDERS.iter().map(|provider| Service::publish(&caps, provider)).collect::<Result<Vec<_>, _>>()?;
-    let network = Service::publish(&caps, &NETWORK)?;
-
-    let mut running = manager::bootstrap(&handle, &caps, &view, &services).await?;
-
-    let log = Arc::new(boot::connect_log(&view)?);
-    let drivers = drivers::start_drivers(&caps, &view, &log)?;
-    let networked = !drivers.is_empty();
-    running.extend(drivers);
-    if networked {
-        match manager::start(&handle, &caps, &view, &network).await {
-            Ok(process) => {
-                running.push(process.commit());
-                write_both(&log, LogLevel::Info, &format!("{} ready", NETWORK.name));
-            },
-            Err(error) => {
-                write_both(&log, LogLevel::Warn, &format!("{error:?}"));
-            }
-        }
+    let mut services = Vec::new();
+    for provider in PROVIDERS {
+        services.push(Rc::new(Service::publish(&caps, provider)?));
     }
+    let network = Rc::new(Service::publish(&caps, &NETWORK)?);
+
+    let manager = Manager { handle: handle.clone(), caps, view: view.clone(), log: log.clone() };
+    for service in &services {
+        manager.supervise(service.clone());
+        manager.start(service)?;
+    }
+    manager.supervise(network.clone());
+    services.push(network.clone());
+    let service_control = control::servce(&handle, services, log.clone())?;
+
+    let drivers = drivers::start_drivers(&manager).await?;
+    if !drivers.is_empty() {
+        manager.start(&network)?;
+    }
+    for driver in drivers {
+        manager.watch_in_background(driver);
+    }
+
+    let desktop = manager::on_thread(&handle, LAUNCH_STACK, {
+        let log = log.clone();
+        move || start_desktop(caps, view, volumes, service_control, log)
+    })
+    .await?;
+    for program in desktop {
+        manager.watch_in_background(program);
+    }
+    write_both(&log, LogLevel::Info, "boot complete");
+
+    std::future::pending().await
+}
+
+fn start_desktop(caps: BootCaps, view: Arc<Namespace>, volumes: BootVolumes, service_control: Owned, log: Arc<SystemLog>) -> Result<Vec<Running>, Error> {
     let account = issue::default_account(&view).map_err(|error| error.context("issuing the desktop account"))?;
-    let launcher = Arc::new(Launcher { caps, view, account, volumes, log: log.clone(), adapters: Default::default() });
+    let launcher = Arc::new(Launcher { caps, view, account, volumes, service_control, log: log.clone(), adapters: Default::default() });
 
     let config = launcher.read("/System/Policy/Startup.toml")?;
     let startup: Startup =
         toml::from_str(&config).map_err(|e| Error::invalid_encoding(format!("invalid Startup.toml: {}", e.message())))?;
 
-    if running.len() + startup.program.len() > BINDINGS {
-        return Err(Error::invalid_argument("Dawn supervision port capacity exceeded".into()));
+    if startup.program.len() > MAX_STARTUP_PROGRAMS {
+        return Err(Error::invalid_argument(format!("Startup.toml lists more than {MAX_STARTUP_PROGRAMS} programs")));
     }
 
+    let mut running = Vec::new();
     for StartupProgram { name } in startup.program {
         let process = launcher.launch_local(&name, &log).map_err(|error| error.context(format_args!("starting '{name}'")))?;
         running.push(Running { name, process });
     }
-    write_both(&log, LogLevel::Info, "boot complete");
-
-    manager::supervise(&handle, running, &log).await
+    Ok(running)
 }

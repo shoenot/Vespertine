@@ -1,5 +1,7 @@
 use alloc::format;
 use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::string::ToString;
 use core::fmt;
 
 use vespertine_abi::packet::TYPE_DATETIME;
@@ -10,6 +12,10 @@ use vespertine_common::datetime::{
 };
 
 use crate::Error;
+use crate::packet::types::{
+    LeafType,
+    decode_value,
+};
 use crate::payload::PayloadReader;
 
 pub const DATETIME_HAS_OFFSET: u32 = 1 << 0;
@@ -48,6 +54,34 @@ pub struct DateTimeValue {
     pub reserved: u16,
 }
 
+impl LeafType for DateTimeValue {
+    const ID: u32 = TYPE_DATETIME;
+    const MIN_LEN: usize = 24;
+
+    fn encode_body(&self, out: &mut Vec<u8>) -> Result<(), Error> {
+        validate(*self)?;
+        out.extend_from_slice(&encode_body(*self));
+        Ok(())
+    }
+
+    fn decode_body(reader: &mut PayloadReader<'_>) -> Result<Self, Error> {
+        let value = Self {
+            unix_seconds: reader.read_u64()? as i64,
+            nanos: reader.read_u32()?,
+            offset_minutes: reader.read_u32()? as i32,
+            flags: reader.read_u32()?,
+            calendar: reader.read_u16()?,
+            reserved: reader.read_u16()?,
+        };
+        validate(value)?;
+        Ok(value)
+    }
+
+    fn format(&self, out: &mut String) { out.push_str(&datetime_display(*self).to_string()); }
+}
+
+pub fn decode_datetime_value(bytes: &[u8]) -> Result<DateTimeValue, Error> { decode_value(bytes) }
+
 pub fn encode_datetime_value(value: DateTimeValue) -> [u8; 28] {
     let mut bytes = [0; 28];
 
@@ -64,37 +98,6 @@ fn encode_body(value: DateTimeValue) -> [u8; 24] {
     bytes[16..20].copy_from_slice(&value.flags.to_le_bytes());
     bytes[20..22].copy_from_slice(&value.calendar.to_le_bytes());
     bytes
-}
-
-pub(crate) fn encode_datetime_body(value: DateTimeValue) -> Result<[u8; 24], Error> {
-    validate(value)?;
-    Ok(encode_body(value))
-}
-
-pub fn decode_datetime_value(bytes: &[u8]) -> Result<DateTimeValue, Error> {
-    let mut reader = PayloadReader::new(bytes);
-    let type_id = reader.read_u32()?;
-    if type_id != TYPE_DATETIME {
-        return Err(Error::invalid_encoding(format!("expected datetime value, got type {type_id}")));
-    }
-
-    let value = decode_datetime_body(&mut reader)?;
-    reader.finish()?;
-    Ok(value)
-}
-
-pub(crate) fn decode_datetime_body(reader: &mut PayloadReader<'_>) -> Result<DateTimeValue, Error> {
-    let value = DateTimeValue {
-        unix_seconds: reader.read_u64()? as i64,
-        nanos: reader.read_u32()?,
-        offset_minutes: reader.read_u32()? as i32,
-        flags: reader.read_u32()?,
-        calendar: reader.read_u16()?,
-        reserved: reader.read_u16()?,
-    };
-
-    validate(value)?;
-    Ok(value)
 }
 
 fn validate(value: DateTimeValue) -> Result<(), Error> {

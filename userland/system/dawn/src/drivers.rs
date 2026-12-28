@@ -8,15 +8,13 @@ use vespertine_abi::{
     Delegation,
     DeviceNodeFlags,
     DeviceNodeId,
+    LogLevel,
     ProcSignalSet,
 };
-use vstd::Process;
 use vstd::device::{
     DeviceInventory,
     DeviceNodeExt,
 };
-use vstd::exec::Namespace;
-use vstd::log::SystemLog;
 use vstd::prelude::*;
 use vsys::{
     sys_device_acquire,
@@ -24,9 +22,7 @@ use vsys::{
 };
 
 use crate::boot::{
-    BootCaps,
     Running,
-    await_ready,
     create_pool,
     readiness,
     service_binding,
@@ -42,6 +38,8 @@ use crate::construct::{
 };
 use crate::handle::Owned;
 use crate::issue;
+use crate::manager::Manager;
+use crate::write_both;
 const MIB: usize = 1024 * 1024;
 
 struct DriverMatch {
@@ -54,8 +52,8 @@ struct DriverMatch {
 // this is a temp shim until devicemanager is built
 const DRIVERS: &[DriverMatch] = &[DriverMatch { vendor: 0x8086, device: 0x10d3, driver: "e1000e", memory: 16 * MIB }];
 
-pub fn start_drivers(caps: &BootCaps, view: &Namespace, log: &SystemLog) -> Result<Vec<Running>, Error> {
-    let inventory = DeviceInventory::borrow_handle(caps.dev_inventory);
+pub async fn start_drivers(manager: &Manager) -> Result<Vec<Running>, Error> {
+    let inventory = DeviceInventory::borrow_handle(manager.caps.dev_inventory);
     let mut running = Vec::new();
     for node in inventory.nodes()? {
         if node.flags.contains(DeviceNodeFlags::KERNEL_OWNED) {
@@ -65,19 +63,19 @@ pub fn start_drivers(caps: &BootCaps, view: &Namespace, log: &SystemLog) -> Resu
         let Some(entry) = DRIVERS.iter().find(|d| d.vendor == vendor && d.device == device) else { continue };
 
         let link = format!("Link{}", running.len());
-        match start_driver(caps, view, entry, node.id, &link) {
-            Ok(process) => running.push(Running { name: format!("{}@{:x}", entry.driver, node.id.0), process }),
+        match start_driver(manager, entry, node.id, &link).await {
+            Ok(driver) => running.push(driver),
             Err(error) => {
-                let message = format!("dawn: driver '{}' for {vendor:04x}:{device:04x} failed: {error:?}", entry.driver);
-                println!("[WARN] {message}");
-                let _ = log.warn(&message);
+                let message = format!("driver '{}' for {vendor:04x}:{device:04x} failed: {error:?}", entry.driver);
+                write_both(&manager.log, LogLevel::Warn, &message);
             },
         }
     }
     Ok(running)
 }
 
-fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: DeviceNodeId, link: &str) -> Result<Process, Error> {
+async fn start_driver(manager: &Manager, entry: &DriverMatch, node: DeviceNodeId, link: &str) -> Result<Running, Error> {
+    let Manager { caps, view, .. } = manager;
     let device = Owned::new(sys_device_acquire(caps.dev_inventory, node)?);
     let publisher = Owned::new(sys_duplicate(caps.device_publish, R::CREATE, R::new())?);
 
@@ -121,6 +119,6 @@ fn start_driver(caps: &BootCaps, view: &Namespace, entry: &DriverMatch, node: De
             task_group: None,
         },
     )?;
-    await_ready(&event, &process)?;
-    Ok(process)
+    let child = Running { name: format!("{}@{:x}", entry.driver, node.0), process };
+    manager.await_ready(child, event).await
 }

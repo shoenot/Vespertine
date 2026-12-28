@@ -41,6 +41,7 @@ pub const CATALOG: &[CapSpec] = &[
     CapSpec { name: "launch-unrestricted", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
     CapSpec { name: "spawn", supplier: Supplier::Dawn, slots: &[(CAP_SPAWNER_CONNECT, R::READ)] },
     CapSpec { name: "launch", supplier: Supplier::Dawn, slots: &[(CAP_LAUNCHER_CONNECT, R::READ)] },
+    CapSpec { name: "service-control", supplier: Supplier::Dawn, slots: &[(CAP_SERVICE_CONTROL, R::READ)] },
 ];
 
 #[derive(Debug)]

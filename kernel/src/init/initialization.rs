@@ -39,6 +39,7 @@ use crate::object::fs::directory::Directory;
 use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
 use crate::object::ipc::socket::init_ipc_pipeline;
+use crate::object::log::LogRing;
 use crate::object::memman::MemoryManager;
 use crate::object::mempool::MemPool;
 use crate::object::namespace::resolver::adapter::BackingGrant;
@@ -225,6 +226,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
         boot_grant(CAP_SERVICE_PUBLISH, HandleEntry::direct(services, R::CREATE), Delegation::Inheritable),
         boot_grant(CAP_DEVICE_PUBLISH, HandleEntry::direct(devices, R::CREATE | R::REMOVE), Delegation::Inheritable),
         boot_grant(CAP_PROCMAN, HandleEntry::direct(procman, R::READ | R::LIST | R::CREATE | R::MUTATE), Delegation::Inheritable),
+        boot_grant(CAP_LOGGER, HandleEntry::direct(Arc::new(LogRing::new()), R::READ | R::WRITE), Delegation::Explicit),
         boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE), Delegation::Inheritable),
         boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE), Delegation::Inheritable),
     ]

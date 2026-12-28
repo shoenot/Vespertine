@@ -9,6 +9,7 @@ use vespertine_abi::packet::{
 use vespertine_abi::HandleID;
 use vpacket::packet::ServiceClient as PacketClient;
 pub use vpacket::packet::*;
+pub use vpacket::packet_enum;
 pub use vespertine_base::ServiceDescriptor;
 use vespertine_base::fs::PathBase;
 
@@ -84,26 +85,6 @@ pub(crate) fn kernel_reply_error(error: CallError) -> Error {
     match error {
         CallError::Remote { code, message } => Error::from(vsys::SysError::from_raw(code.get() as usize)).context(message),
         error => error.into(),
-    }
-}
-
-pub struct ServiceSender(Option<Socket>);
-
-impl ServiceSender {
-    pub fn connect(service: ServiceDescriptor) -> Result<Self, Error> { Ok(Self(Some(open_service(service, env::root(), env::cwd())?))) }
-
-    pub fn from_handle(handle: vespertine_abi::HandleID) -> Self { Self(Some(Socket::from_handle(handle))) }
-
-    pub fn handle(&self) -> Option<vespertine_abi::HandleID> { self.0.as_ref().map(Socket::handle) }
-
-    pub fn send(&mut self, kind: u16, payload: &[u8]) -> Result<(), Error> {
-        let socket = self.0.as_ref().ok_or_else(|| Error::end_of_stream("service connection closed".into()))?;
-
-        let result = write_packet(socket, PacketRef::new(kind, payload));
-        if result.is_err() {
-            self.0 = None
-        }; // a partial frame may already have reached
-        Ok(result?)
     }
 }
 

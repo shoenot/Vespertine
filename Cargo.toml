@@ -25,6 +25,7 @@ members = [
 	"userland/libraries/liner",
     "userland/libraries/libnyx",
     "userland/libraries/link",
+    "userland/libraries/system",
 
 	"userland/system/auth",
     "userland/system/dawn", 
@@ -43,6 +44,7 @@ members = [
 	"userland/programs/nyx",
 	"userland/programs/select",
 	"userland/programs/stream",
+	"userland/programs/svc",
 	"userland/programs/sys",
     "userland/programs/gloam",
 	"userland/programs/table",
@@ -76,6 +78,7 @@ vdriver = { package = "vespertine-driver", path = "userland/libraries/driver" }
 vliner = { package = "vespertine-liner", path = "userland/libraries/liner" }
 libnyx    = { package = "libnyx", path = "userland/libraries/libnyx" }
 vlink    = { package = "vespertine-link", path = "userland/libraries/link" }
+vsystem    = { package = "vespertine-system", path = "userland/libraries/system" }
 
 [profile.dev]
 panic = "abort"

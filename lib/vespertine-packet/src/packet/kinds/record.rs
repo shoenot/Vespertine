@@ -6,39 +6,18 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use vespertine_abi::packet::{
-    KIND_TYPE_DESCRIPTION,
-    MAX_SERVICE_PAYLOAD,
-    TYPE_BYTES,
-    TYPE_DATETIME,
-    TYPE_FILESIZE,
-    TYPE_FIRST_RECORD,
-    TYPE_LIST,
-    TYPE_STRING,
-    TYPE_U64,
-    TYPE_USER,
+    KIND_TYPE_DESCRIPTION, MAX_SERVICE_PAYLOAD, TYPE_BYTES, TYPE_ENUM, TYPE_FIRST_RECORD, TYPE_LIST, TYPE_STRING, TYPE_U64,
 };
-
+use crate::packet::types::enumtype::EnumValue;
 use crate::Error;
 use crate::io::{
     IoError,
     Write,
 };
-use crate::packet::types::datetime::{
-    DateTimeValue,
-    decode_datetime_body,
-    encode_datetime_body,
-};
-use crate::packet::types::filesize::{
-    FileSizeValue,
-    decode_filesize_body,
-    encode_filesize_body,
-};
-use crate::packet::types::user::{
-    UserValue,
-    decode_user_body,
-    encode_user_body,
-    user_body_len,
-};
+use crate::packet::types::LeafType;
+use crate::packet::types::datetime::DateTimeValue;
+use crate::packet::types::filesize::FileSizeValue;
+use crate::packet::types::user::UserValue;
 use crate::packet::{
     PacketRef,
     RecordDescriptor,
@@ -60,9 +39,10 @@ pub const MAX_SCHEMAS: usize = 64;
 pub const TEXT: FieldType = FieldType::named(TYPE_STRING);
 pub const BYTES: FieldType = FieldType::named(TYPE_BYTES);
 pub const NUMBER: FieldType = FieldType::named(TYPE_U64);
-pub const DATETIME: FieldType = FieldType::named(TYPE_DATETIME);
-pub const FILESIZE: FieldType = FieldType::named(TYPE_FILESIZE);
-pub const USER: FieldType = FieldType::named(TYPE_USER);
+pub const ENUM: FieldType = FieldType::named(TYPE_ENUM);
+pub const DATETIME: FieldType = FieldType::of::<DateTimeValue>();
+pub const FILESIZE: FieldType = FieldType::of::<FileSizeValue>();
+pub const USER: FieldType = FieldType::of::<UserValue>();
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FieldType {
@@ -81,13 +61,58 @@ impl FieldType {
     pub const fn element(self) -> Option<Self> {
         if self.lists == 0 { None } else { Some(Self { leaf: self.leaf, lists: self.lists - 1 }) }
     }
+
+    pub const fn of<T: LeafType>() -> Self { Self::named(T::ID) }
 }
 
-pub enum Field<'a> {
-    Text(&'a str),
-    Bytes(&'a [u8]),
-    Number(u64),
-    List(Vec<Field<'a>>),
+macro_rules! leaf_types {
+    ($($variant:ident($value:ty)),+ $(,)?) => {
+        pub enum Field<'a> {
+            Text(&'a str),
+            Bytes(&'a [u8]),
+            Number(u64),
+            Enum(EnumValue<'a>),
+            List(Vec<Field<'a>>),
+            $($variant($value),)+
+        }
+
+        fn min_len(id: u32) -> Option<usize> {
+            match id {
+                TYPE_STRING | TYPE_BYTES => Some(4),
+                TYPE_U64 | TYPE_ENUM => Some(8),
+                $(<$value as LeafType>::ID => Some(<$value as LeafType>::MIN_LEN),)+
+                _ => None,
+            }
+        }
+
+        fn encode_leaf(bytes: &mut Vec<u8>, id: u32, value: &Field<'_>) -> Result<(), Error> {
+            match (id, value) {
+                $((<$value as LeafType>::ID, Field::$variant(value)) => value.encode_body(bytes),)+
+                _ => Err(invalid("field does not match its declared type")),
+            }
+        }
+
+        fn decode_leaf<'a>(reader: &mut PayloadReader<'a>, id: u32) -> Result<Field<'a>, Error> {
+            match id {
+                $(<$value as LeafType>::ID => <$value as LeafType>::decode_body(reader).map(Field::$variant),)+
+                _ => Err(invalid("unsupported record field type")),
+            }
+        }
+
+        impl Field<'_> {
+            pub(crate) fn format_leaf(&self, out: &mut String) {
+                match self {
+                    $(Self::$variant(value) => value.format(out),)+
+                    Self::Text(_) | Self::Bytes(_) | Self::Number(_) | Self::Enum(_) | Self::List(_) => {
+                        unreachable!("format_field handles these")
+                    },
+                }
+            }
+        }
+    };
+}
+
+leaf_types! {
     DateTime(DateTimeValue),
     FileSize(FileSizeValue),
     User(UserValue),
@@ -97,10 +122,7 @@ fn validate_field_type(ty: FieldType) -> Result<(), Error> {
     if ty.lists > MAX_LIST_DEPTH {
         return Err(invalid("field type exceeds maximum list depth"));
     }
-    match ty.leaf {
-        TYPE_STRING | TYPE_BYTES | TYPE_U64 | TYPE_DATETIME | TYPE_FILESIZE | TYPE_USER => Ok(()),
-        _ => Err(invalid("unsupported record field type")),
-    }
+    min_len(ty.leaf).map(|_| ()).ok_or_else(|| invalid("unsupported record field type"))
 }
 
 pub(crate) fn write_field_type(bytes: &mut Vec<u8>, ty: FieldType) -> Result<(), Error> {
@@ -211,7 +233,7 @@ where
 }
 
 fn ensure_room(bytes: &[u8], additional: usize) -> Result<(), Error> {
-    if additional > RECORD_LIMIT.saturating_sub(bytes.len()) {
+    if bytes.len().saturating_add(additional) > RECORD_LIMIT {
         return Err(invalid("record too large"));
     }
     Ok(())
@@ -275,23 +297,10 @@ pub(crate) fn encode_field(bytes: &mut Vec<u8>, ty: FieldType, value: &Field<'_>
             ensure_room(bytes, 8)?;
             write_u64(bytes, *number);
         },
-        (TYPE_DATETIME, Field::DateTime(value)) => {
-            let body = encode_datetime_body(*value)?;
-            ensure_room(bytes, body.len())?;
-            bytes.extend_from_slice(&body);
-        },
-        (TYPE_FILESIZE, Field::FileSize(value)) => {
-            let body = encode_filesize_body(*value);
-            ensure_room(bytes, body.len())?;
-            bytes.extend_from_slice(&body);
-        },
-        (TYPE_USER, Field::User(value)) => {
-            ensure_room(bytes, user_body_len(value))?;
-            encode_user_body(bytes, value)?;
-        },
-        _ => return Err(invalid("field does not match its declared type")),
+        (TYPE_ENUM, Field::Enum(value)) => value.encode_body(bytes)?,
+        (id, value) => encode_leaf(bytes, id, value)?,
     }
-    Ok(())
+    ensure_room(bytes, 0)
 }
 
 pub fn decode_fields<'a>(schema: &RecordSchema, bytes: &'a [u8]) -> Result<Vec<Field<'a>>, Error> {
@@ -337,13 +346,7 @@ pub(crate) fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, re
         }
 
         // reject an impossible count before allocating from it
-        let min_item_bytes = match (element_type.lists, element_type.leaf) {
-            (0, TYPE_U64) => 8,
-            (0, TYPE_DATETIME) => 24,
-            (0, TYPE_FILESIZE) => 16,
-            (0, TYPE_USER) => 20,
-            _ => 4,
-        };
+        let min_item_bytes = if element_type.lists == 0 { min_len(element_type.leaf).unwrap_or(4) } else { 4 };
         let available = reader.bytes.len() - reader.offset;
         if count > available / min_item_bytes || count > *remaining_items {
             return Err(invalid("list count exceeds record payload"));
@@ -364,9 +367,16 @@ pub(crate) fn decode_field<'a>(reader: &mut PayloadReader<'a>, ty: FieldType, re
             Ok(Field::Bytes(reader.take(len)?))
         },
         TYPE_U64 => Ok(Field::Number(reader.read_u64()?)),
-        TYPE_DATETIME => Ok(Field::DateTime(decode_datetime_body(reader)?)),
-        TYPE_FILESIZE => Ok(Field::FileSize(decode_filesize_body(reader)?)),
-        TYPE_USER => Ok(Field::User(decode_user_body(reader)?)),
-        _ => Err(invalid("unsupported record field type")),
+        TYPE_ENUM => Ok(Field::Enum(EnumValue::decode_body(reader)?)),
+        id => decode_leaf(reader, id),
     }
+}
+
+pub(crate) fn decode_field_value(bytes: &[u8]) -> Result<Field<'_>, Error> {
+    let mut reader = PayloadReader::new(bytes);
+    let ty = read_field_type(&mut reader)?;
+    let mut remaining_items = (bytes.len() - reader.offset) / 4;
+    let value = decode_field(&mut reader, ty, &mut remaining_items)?;
+    reader.finish()?;
+    Ok(value)
 }

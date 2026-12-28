@@ -1,62 +1,27 @@
-use vespertine_abi::packet::KIND_LOG;
-use vespertine_abi::tag::CAP_LOGGER;
 use vespertine_abi::{
     AccessRights,
     HandleID,
     LogLevel,
-    MAX_LOG_MESSAGE_BYTES,
-    MAX_LOG_PAYLOAD_BYTES,
-    MIN_LOG_PAYLOAD_BYTES,
 };
-use std::sync::nonpoison::Mutex;
+use vsys::sys_log_append;
 
-use crate::packet::{
-    ServiceDescriptor,
-    ServiceSender,
-};
+use crate::fs::resolve;
 use crate::{
     Error,
+    Handle,
     Write,
 };
 
-pub struct SystemLog(Mutex<ServiceSender>);
+const LOG_PATH: &str = "/Services/Log";
 
-pub const LOG_SERVICE: ServiceDescriptor = ServiceDescriptor { path: "/Services/Log", capability: CAP_LOGGER, rights: AccessRights::WRITE };
-
-pub struct LogMessage<'a> {
-    pub level: LogLevel,
-    pub message: &'a [u8],
-}
-
-impl<'a> LogMessage<'a> {
-    fn encode(self, out: &mut [u8; MAX_LOG_PAYLOAD_BYTES]) -> Result<&[u8], Error> {
-        if !(1..=MAX_LOG_MESSAGE_BYTES).contains(&self.message.len()) {
-            return Err(Error::invalid_argument("invalid log message length".into()));
-        }
-
-        let len = 1 + self.message.len();
-        out[0] = self.level as u8;
-        out[1..len].copy_from_slice(self.message);
-        Ok(&out[..len])
-    }
-
-    pub fn decode(kind: u16, payload: &'a [u8]) -> Result<Self, Error> {
-        if kind != KIND_LOG || !(MIN_LOG_PAYLOAD_BYTES..=MAX_LOG_PAYLOAD_BYTES).contains(&payload.len()) {
-            return Err(Error::invalid_encoding("invalid log packet".into()));
-        }
-
-        Ok(Self { level: LogLevel::from_raw(payload[0]), message: &payload[1..] })
-    }
-}
+pub struct SystemLog(Handle);
 
 impl SystemLog {
-    pub fn try_connect() -> Result<Self, Error> { Ok(Self(Mutex::new(ServiceSender::connect(LOG_SERVICE)?))) }
+    pub fn try_connect() -> Result<Self, Error> { Ok(Self::from_handle(resolve(LOG_PATH, AccessRights::WRITE)?)) }
 
     pub fn connect() -> Self { Self::try_connect().expect("Could not find logger") }
 
-    pub fn from_handle(handle: HandleID) -> Self { Self(Mutex::new(ServiceSender::from_handle(handle))) }
-
-    pub fn handle(&self) -> HandleID { self.0.lock().handle().expect("Log connection closed") }
+    pub fn from_handle(handle: HandleID) -> Self { Self(Handle::from_id(handle)) }
 
     pub fn info(&self, message: &str) -> Result<(), Error> { self.log(LogLevel::Info, message.as_bytes()) }
 
@@ -70,9 +35,8 @@ impl SystemLog {
         if message.is_empty() {
             return Ok(());
         };
-        let mut buffer = [0; MAX_LOG_PAYLOAD_BYTES];
-        let payload = LogMessage { level, message }.encode(&mut buffer)?;
-        self.0.lock().send(KIND_LOG, payload)
+        sys_log_append(self.0.id(), level, message)?;
+        Ok(())
     }
 }
 

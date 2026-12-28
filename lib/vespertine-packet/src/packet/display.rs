@@ -8,37 +8,21 @@ use core::fmt::Write as _;
 use vespertine_abi::packet::{
     KIND_ITEM,
     KIND_VALUE,
-    TYPE_BYTES,
-    TYPE_DATETIME,
-    TYPE_FILESIZE,
     TYPE_FIRST_RECORD,
     TYPE_LIST,
     TYPE_STRING,
-    TYPE_U64,
-    TYPE_USER,
 };
 
-use super::types::datetime::datetime_display;
-use super::types::filesize::{
-    decode_filesize_value,
-    format_filesize,
-};
 use super::types::list::decode_list;
 use super::types::string::decode_text;
-use super::types::user::{
-    decode_user_value,
-    user_display,
-};
+use super::types::user::user_display;
 use super::{
     PacketRef,
-    decode_datetime_value,
     decode_item,
-    decode_u64_value,
     record,
 };
 use crate::Error;
 use crate::packet::record::RecordSchema;
-use crate::packet::types::user::UserDisplayStyle;
 
 /// format the payload of a packet that has no explicit display
 pub fn format_packet_value(packet: PacketRef<'_>, schemas: &record::SchemaTable, text_limit: usize) -> Result<String, Error> {
@@ -62,18 +46,6 @@ fn format_value(payload: &[u8], schemas: &record::SchemaTable, text_limit: usize
 
     match tag {
         TYPE_STRING => decode_text(payload, text_limit),
-        TYPE_U64 => Ok(decode_u64_value(payload)?.to_string()),
-        TYPE_DATETIME => Ok(datetime_display(decode_datetime_value(payload)?).to_string()),
-        TYPE_FILESIZE => Ok(format_filesize(decode_filesize_value(payload)?, Default::default())),
-        TYPE_USER => Ok(user_display(&decode_user_value(payload)?).to_string()),
-        TYPE_BYTES => {
-            let mut reader = crate::payload::PayloadReader::new(&payload[4..]);
-            let field = record::decode_field(&mut reader, record::BYTES, &mut 0)?;
-            reader.finish()?;
-            let mut text = String::new();
-            format_field(&mut text, &field);
-            Ok(text)
-        },
         TYPE_LIST => {
             let field = decode_list(payload)?;
             let mut text = String::new();
@@ -99,7 +71,14 @@ fn format_value(payload: &[u8], schemas: &record::SchemaTable, text_limit: usize
             text.push('}');
             Ok(text)
         },
-        _ => Err(Error::invalid_encoding(format!("unknown value type {tag}"))),
+        _ => {
+            let mut text = String::new();
+            match record::decode_field_value(payload)? {
+                record::Field::User(user) => text.push_str(&user_display(&user).to_string()),
+                field => format_field(&mut text, &field),
+            }
+            Ok(text)
+        },
     }
 }
 
@@ -136,15 +115,8 @@ pub fn format_field(out: &mut String, field: &record::Field<'_>) {
             }
             out.push(']');
         },
-        record::Field::DateTime(value) => {
-            write!(out, "{}", datetime_display(*value)).unwrap();
-        },
-        record::Field::FileSize(value) => {
-            out.push_str(&format_filesize(*value, Default::default()));
-        },
-        record::Field::User(value) => {
-            write!(out, "{}", user_display(value).style(UserDisplayStyle::Username)).unwrap();
-        },
+        record::Field::Enum(value) => out.extend(value.variant.escape_debug()),
+        leaf => leaf.format_leaf(out),
     }
 }
 

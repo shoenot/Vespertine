@@ -409,3 +409,11 @@ pub enum DeviceOp {
         direction: DmaDirection,
     },
 }
+
+#[repr(C)]
+#[derive(Debug, Wire, Invoke)]
+pub enum LogOp {
+    /// never blocks. a full log drops its oldest records
+    #[rights(WRITE)]
+    Append { level: LogLevel, message_ptr: usize, message_len: usize },
+}

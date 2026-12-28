@@ -101,9 +101,10 @@ pub struct Launcher {
     pub adapters: Adapters,
     pub log: Arc<SystemLog>,
     pub caps: BootCaps,
-    pub view: Namespace,
+    pub view: Arc<Namespace>,
     pub account: Account,
     pub volumes: BootVolumes,
+    pub service_control: Owned,
 }
 
 pub struct Inputs {
@@ -477,7 +478,7 @@ impl Launcher {
         bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new("/Volumes/Root")?, source: alias });
         trees.push(("/Volumes/Root".into(), rights));
 
-        let (here, below) = (R::TRAVERSE | R::LIST, R::READ);
+        let (here, below) = (R::TRAVERSE | R::LIST, R::READ | R::WRITE);
         let services = Owned::new(vsys::sys_duplicate(self.caps.services_tree, here, below)?);
         bindings.push(Binding {
             delegation: Delegation::Inheritable,
@@ -550,6 +551,7 @@ impl Launcher {
                 }
                 sys_duplicate(self.caps.procman, rights, R::new())?
             },
+            CAP_SERVICE_CONTROL => sys_duplicate(self.service_control.id(), rights, R::new())?,
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))

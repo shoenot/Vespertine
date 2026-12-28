@@ -11,6 +11,7 @@ pub mod invoke;
 pub mod io_queue;
 pub mod ipc;
 pub mod local;
+pub mod log;
 pub mod memman;
 pub mod mempool;
 pub mod namespace;
