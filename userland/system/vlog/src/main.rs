@@ -47,10 +47,9 @@ fn publish_log() -> Result<Socket, Error> {
         env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("vlog requires a service publication handle".into()))?;
 
     let (portal, accept) = create_portal(CAP_LOGGER, AccessRights::WRITE)?;
-    let linked = link_object(publisher.id, "Log", portal.handle());
+    link_object(publisher.id, "Log", portal.handle()).map_err(|e| e.context("publishing /Services/Log"))?;
     vstd::ready::announce()?;
     drop(portal);
-    linked.map_err(|e| e.context("publishing /Services/Log"))?;
     Ok(accept)
 }
 

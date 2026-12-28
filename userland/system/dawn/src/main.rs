@@ -9,6 +9,7 @@ mod issue;
 mod launch;
 mod plan;
 mod session;
+mod manager;
 
 use std::sync::Arc;
 use vespertine_abi::Signal;

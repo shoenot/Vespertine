@@ -48,12 +48,10 @@ use crate::construct::{
 use crate::handle::Owned;
 use crate::issue;
 
-const DISK: R =
-    R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
-
+const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
 const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
-const READY_TIMEOUT_NS: usize = 10_000_000_000;
+pub const READY_TIMEOUT_NS: usize = 10_000_000_000;
 const MIB: usize = 1024 * 1024;
 
 pub struct Attached {
@@ -187,6 +185,7 @@ pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), 
 /// trees are volume paths bound at the same path, objects are management-view paths bound at the same path
 pub struct Provider {
     pub name: &'static str,
+    pub requires: &'static [&'static str],
     pub memory: usize,
     pub trees: &'static [(&'static str, R)],
     pub services: &'static [&'static str],
@@ -195,10 +194,25 @@ pub struct Provider {
 
 /// started in order so each provider may bind what the providers before it published
 pub const PROVIDERS: &[Provider] = &[
-    Provider { name: "vlog", memory: 16 * MIB, trees: &[("/System/Logs", WRITE_TREE)], services: &[], devices: &[("Serial", R::WRITE)] },
-    Provider { name: "auth", memory: 16 * MIB, trees: &[("/System/Accounts", READ_TREE)], services: &["Log"], devices: &[] },
+    Provider { 
+        name: "vlog", 
+        requires: &[],
+        memory: 16 * MIB, 
+        trees: &[("/System/Logs", WRITE_TREE)], 
+        services: &[], 
+        devices: &[("Serial", R::WRITE)] },
+    Provider { 
+        name: "auth",
+        requires: &["vlog"],
+		memory: 16 * MIB,
+		trees: &[("/System/Accounts",
+		READ_TREE)],
+		services: &["Log"],
+		devices: &[] ,
+    },
     Provider {
         name: "vreg",
+        requires: &["vlog"],
         memory: 16 * MIB,
         trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
         services: &["Log"],
@@ -206,7 +220,15 @@ pub const PROVIDERS: &[Provider] = &[
     },
 ];
 
-pub const NETWORK: Provider = Provider { name: "vnet", memory: 64 * MIB, trees: &[], services: &["Log"], devices: &[("Link0", R::READ)] };
+pub const NETWORK: Provider = Provider { 
+    name: "vnet",
+    requires: &["vlog"],
+	memory: 64 * MIB,
+	trees: &[],
+	services: &["Log"],
+	devices: &[("Link0",
+	R::READ)] 
+};
 
 pub struct Running {
     pub name: String,
@@ -217,6 +239,14 @@ pub fn readiness() -> Result<(Owned, Owned), Error> {
     let event = Owned::new(HandleID(sys_create_event()?));
     let grant = Owned::new(sys_duplicate(event.id(), R::MUTATE, R::new())?);
     Ok((event, grant))
+}
+
+pub fn begin(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<(Process, Owned), Error> {
+    let context = |error: Error| error.context(format_args!("starting provider '{}'", provider.name));
+    let (event, ready) = readiness().map_err(context)?;
+    let spec = provider_spec(caps, view, provider, ready).map_err(context)?;
+    let process = construct(caps.procman, spec).map_err(context)?;
+    Ok((process, event))
 }
 
 pub fn start(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<Running, Error> {

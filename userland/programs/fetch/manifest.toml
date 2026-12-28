@@ -1,0 +1,13 @@
+[application]
+name = "fetch"
+id = "core.vespertine.fetch"
+version = "0.1.5"
+
+[entrypoints.main]
+binary = "fetch"
+
+[arguments]
+rights = ["read", "write", "create"]
+
+[[bind]]
+service = "Network"

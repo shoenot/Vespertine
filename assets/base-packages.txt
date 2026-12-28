@@ -2,6 +2,7 @@ core.vespertine.ctest
 core.vespertine.details
 core.vespertine.dt
 core.vespertine.envprobe
+core.vespertine.fetch
 core.vespertine.libvespertine
 core.vespertine.ns
 core.vespertine.nyx

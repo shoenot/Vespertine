@@ -1,0 +1,16 @@
+[package]   
+name = "fetch"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "fetch"
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vstd = { workspace = true }
+vcli = { workspace = true }
+ureq = { version = "3.6.1", default-features = false }
+clap = { version = "4.6.10", features = ["derive"] }

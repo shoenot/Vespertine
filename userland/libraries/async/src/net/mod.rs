@@ -1,6 +1,3 @@
-use std::io;
-use std::task::{Context, Poll};
-
 use vespertine_abi::Signal;
 use vstd::net::{Network, TcpStream};
 use vstd::net::protocol::{
@@ -12,7 +9,6 @@ use vstd::{
     StdResult,
 };
 
-use crate::poll::{PollIo, Wait, io_error, poll_io};
 use crate::readiness::{
     Readiness,
     would_block,
@@ -62,42 +58,4 @@ impl AsyncRead for AsyncTcpStream {
 
 impl AsyncWrite for AsyncTcpStream {
     async fn write(&self, buf: &[u8]) -> StdResult<usize> { self.io(WRITABLE, || self.stream.try_write(buf)).await }
-}
-
-pub struct TcpIo {
-    stream: TcpStream,
-    handle: Handle,
-    reading: Option<Wait>,
-    writing: Option<Wait>,
-}
-
-/// done when signal is raised or the service goes away. trying again tells which
-fn wait_for(stream: &TcpStream, handle: &Handle, signal: Signal) -> Wait {
-    let (stream, handle) = (stream.clone(), handle.clone());
-    Box::pin(async move {
-        let [(a, sa), (b, sb)] = stream.session_failure_sources();
-        let lost = race(handle.ready(a, sa), handle.ready(b, sb));
-        race(handle.ready(stream.event().handle(), signal), lost).await
-    })
-}
-
-impl PollIo for TcpIo {
-    fn poll_read(&mut self, cx: &mut Context<'_>, buf: &mut [u8]) -> Poll<io::Result<usize>> {
-        let Self { stream, handle, reading, .. } = self;
-        poll_io(reading, cx, || wait_for(stream, handle, READABLE), || Ok(stream.try_read(buf)?))
-    }
-
-    fn poll_write(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        let Self { stream, handle, writing, .. } = self;
-        poll_io(writing, cx, || wait_for(stream, handle, WRITABLE), || Ok(stream.try_write(buf)?))
-    }
-
-    /// every write already rings vnet
-    fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-
-    fn poll_finish(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(self.stream.finish().map_err(|e| io_error(e.into())))
-    }
 }

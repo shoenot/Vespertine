@@ -9,7 +9,6 @@ mod reactor;
 mod readiness;
 pub mod socket;
 mod time;
-pub mod poll;
 
 pub use executor::{
     Handle,

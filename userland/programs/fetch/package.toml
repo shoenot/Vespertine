@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.fetch"
+name = "fetch"
+version = "0.1.0"
+
+[bundle]
