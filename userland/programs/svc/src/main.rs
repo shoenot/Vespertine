@@ -1,8 +1,9 @@
 use std::process::ExitCode;
 
 use vcli::args::{Command, Opt};
-use vstd::{Error, StdResult, packet::{PacketOutput, PacketRef}};
-use vsystem::service::{Operation, Outcome, ServiceOperation};
+use vespertine_abi::packet::KIND_ERROR;
+use vstd::{Error, StdResult, packet::{PacketOutput, PacketRef}, typed::datetime_display};
+use vsystem::service::{OperateRequest, Operation, Outcome, SERVICE_OPERATION, SERVICE_SUMMARY, ServiceOperation, ServiceSummary};
 
 use crate::client::ServiceManager;
 

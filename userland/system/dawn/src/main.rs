@@ -86,7 +86,7 @@ async fn boot_system(handle: vasync::Handle) -> Result<(), Error> {
     }
     manager.supervise(network.clone());
     services.push(network.clone());
-    let service_control = control::servce(&handle, services, log.clone())?;
+    let service_control = control::serve(&handle, services, log.clone())?;
 
     let drivers = drivers::start_drivers(&manager).await?;
     if !drivers.is_empty() {
