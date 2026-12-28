@@ -105,5 +105,6 @@ pub async fn invoke(op: LocalOp, ctx: InvokeContext<'_>) -> InvocationResult<usi
             drop(replaced);
             Ok(0)
         },
+        LocalOp::CreateServicePortal => Ok(process.handles.write().insert(Portal::unserved(), R::READ | R::WRITE | R::MUTATE).0),
     }
 }

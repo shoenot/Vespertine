@@ -32,7 +32,9 @@ pub enum LocalOp {
     #[rights()]
     SetThreadName { name_ptr: usize, name_len: usize },
     #[rights()]
-    ReplaceHandle { target: HandleID, source: HandleID } // closes target 
+    ReplaceHandle { target: HandleID, source: HandleID }, // closes target 
+    #[rights()]
+    CreateServicePortal,
 }
 
 #[repr(C)]
@@ -319,6 +321,10 @@ pub enum PortalOp {
     /// Zero means this entry is not inheritable. Invalid handles and excess rights are errors.
     #[rights(WRITE)]
     OfferInherited { handle: HandleID, max_rights: AccessRights, max_descendant_rights: AccessRights },
+    #[rights(MUTATE)]
+    Serve { capability: CapabilityID, max_rights: AccessRights },
+    #[rights(WRITE)]
+    SetActivatable { activatable: bool },
 }
 
 #[repr(C)]

@@ -1,4 +1,5 @@
 use alloc::sync::Arc;
+use core::pin::pin;
 use core::task::{
     Context,
     Poll,
@@ -11,11 +12,13 @@ use vespertine_abi::{
     HandleID,
     Invocation,
     PortalOp,
+    Signal,
 };
 
 use super::{
     Portal,
     PortalSession,
+    Server,
     SocketEndpoint,
     current_process,
 };
@@ -42,11 +45,13 @@ fn assert_connect_rolls_back(drop_reader: bool, expected: InvocationError) {
     let filler = alloc::vec![0xa5; queued];
     assert_eq!(bus.inner.lock().buffer.push_slice(&filler), queued);
 
-    let portal = Portal { owner: Arc::downgrade(caller), accept_tx: writer, capability: CapabilityID(1), max_rights: AccessRights::READ };
+    let portal = Portal::unserved();
+    portal.state.lock().server =
+        Some(Server { owner: Arc::downgrade(caller), accept_tx: writer, capability: CapabilityID(1), max_rights: AccessRights::READ });
     let token = TerminationToken::new();
     let initial_handles = caller.handles.read().entries.len();
     let mut connect = portal.invoke(
-        Invocation::Portal(PortalOp::Connect { capability: portal.capability, requested_rights: AccessRights::READ }),
+        Invocation::Portal(PortalOp::Connect { capability: CapabilityID(1), requested_rights: AccessRights::READ }),
         HandleAuthority::local(AccessRights::READ),
         InvokeContext::for_thread(&token),
     );
@@ -95,9 +100,47 @@ fn assert_descendant_attenuation() {
     handles.close(source).unwrap();
 }
 
+fn assert_server_replacement() {
+    let process = current_process().expect("test process");
+    let portal = Portal::unserved();
+    let serve = || portal.serve(process, CapabilityID(1), AccessRights::READ);
+
+    let first = serve().unwrap();
+    assert_eq!(serve().unwrap_err(), InvocationError::ResourceBusy);
+    drop(first);
+    serve().unwrap();
+}
+
+fn assert_activation() {
+    let process = current_process().expect("test process");
+    let portal = Portal::unserved();
+    let (counter, waker) = counting_waker();
+    let mut cx = Context::from_waker(&waker);
+    assert!(matches!(pin!(portal.live_server()).poll(&mut cx), Poll::Ready(Err(InvocationError::BrokenPipe))));
+
+    portal.set_activatable(true);
+    let mut connecting = pin!(portal.live_server());
+    assert!(connecting.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(portal.current_signals(), Signal::READABLE);
+
+    let accept = portal.serve(process, CapabilityID(1), AccessRights::READ).unwrap();
+    assert_eq!(counter.count(), 1);
+    assert_eq!(portal.current_signals(), Signal(0));
+    assert!(matches!(connecting.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));
+    drop(accept);
+
+    let mut refused = pin!(portal.live_server());
+    assert!(refused.as_mut().poll(&mut cx).is_pending());
+    portal.set_activatable(false);
+    assert_eq!(counter.count(), 2);
+    assert!(matches!(refused.as_mut().poll(&mut cx), Poll::Ready(Err(InvocationError::BrokenPipe))));
+}
+
 pub(super) fn run() {
     crate::klogln!(Info, "Test/Portal", "Blocked connect rolls back on kill and accept-reader closure");
     assert_descendant_attenuation();
     assert_connect_rolls_back(false, InvocationError::Terminating);
-    assert_connect_rolls_back(true, InvocationError::UnsupportedOperation);
+    assert_connect_rolls_back(true, InvocationError::BrokenPipe);
+    assert_server_replacement();
+    assert_activation();
 }

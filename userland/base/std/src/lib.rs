@@ -23,6 +23,7 @@ pub mod time;
 pub mod typed;
 pub mod volume;
 pub mod vreg;
+pub mod provider;
 
 pub mod socket {
     pub use vespertine_base::{

@@ -161,6 +161,10 @@ pub fn sys_create_portal(capability: CapabilityID, max_rights: AccessRights) -> 
     Ok((HandleID(packed & 0xffff_ffff), HandleID(packed >> 32)))
 }
 
+pub fn sys_create_service_portal() -> SyscallResult<HandleID> {
+    sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateServicePortal)).map(HandleID)
+}
+
 pub fn sys_create_event() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::CreateEvent)) }
 
 pub fn sys_get_monotonic_time() -> SyscallResult<usize> { sys_invoke(HandleID::LOCAL, &Invocation::Local(LocalOp::GetMonotonicTime)) }

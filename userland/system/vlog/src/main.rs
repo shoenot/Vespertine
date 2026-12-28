@@ -3,23 +3,16 @@ use std::fmt::Write as _;
 use std::str;
 use std::task::Poll;
 
-use vespertine_abi::tag::{
-    CAP_LOGGER,
-    CAP_SERVICE_PUBLISH,
-};
+use vespertine_abi::tag::CAP_LOGGER;
 use vespertine_abi::{
     MAX_LOG_PAYLOAD_BYTES,
     ProcInfo,
 };
 use vespertine_common::datetime::epoch_to_datetime;
-use vstd::fs::{
-    link_object,
-    resolve,
-};
+use vstd::fs::resolve;
 use vstd::log::LogMessage;
 use vstd::packet::ServicePacketReader;
-use vstd::portal::create_portal;
-use vstd::prelude::*;
+use vstd::{prelude::*, provider};
 use vstd::proc::Waiter;
 use vstd::time::get_monotonic_time;
 use vstd::{
@@ -43,13 +36,8 @@ const LOG_BOOT_ROOT: &str = "/System/Logs/Boots";
 const RETAIN_BOOT_COUNT: usize = 8;
 
 fn publish_log() -> Result<Socket, Error> {
-    let publisher =
-        env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("vlog requires a service publication handle".into()))?;
-
-    let (portal, accept) = create_portal(CAP_LOGGER, AccessRights::WRITE)?;
-    link_object(publisher.id, "Log", portal.handle()).map_err(|e| e.context("publishing /Services/Log"))?;
+    let accept = provider::serve(CAP_LOGGER, AccessRights::WRITE)?;
     vstd::ready::announce()?;
-    drop(portal);
     Ok(accept)
 }
 

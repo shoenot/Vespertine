@@ -1,6 +1,5 @@
 use std::sync::Arc;
-use vstd::portal::create_portal;
-use vstd::prelude::*;
+use vstd::{prelude::*, provider};
 
 mod accounts;
 
@@ -8,17 +7,13 @@ use std::num::NonZeroU32;
 
 use vespertine_abi::UserID;
 use vespertine_abi::app::auth::*;
-use vespertine_abi::tag::{
-    CAP_AUTH_CONNECT,
-    CAP_SERVICE_PUBLISH,
-};
+use vespertine_abi::tag::CAP_AUTH_CONNECT;
 use vstd::auth::{
     ACCOUNT_RECORD,
     AccountInfo,
     MAX_USER_NAME,
     status_from_error,
 };
-use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
 use vstd::packet::{
@@ -92,9 +87,7 @@ fn spawn_auth_session(handle: HandleID, accounts: Arc<AccountStore>) -> Result<(
     .map_err(Error::from)
 }
 fn publish_service() -> Result<Socket, Error> {
-    let publisher = env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
-    let (portal, accept) = create_portal(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    link_object(publisher.id, "Auth", portal.handle())?;
+    let accept = provider::serve(CAP_AUTH_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     vstd::ready::announce()?;
     Ok(accept)
 }

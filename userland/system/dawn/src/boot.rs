@@ -20,6 +20,10 @@ use vstd::fs::{
     open_directory_from,
 };
 use vstd::log::SystemLog;
+use vstd::portal::{
+    self,
+    create_service_portal,
+};
 use vstd::prelude::*;
 use vstd::proc::Waiter;
 use vstd::time::get_monotonic_time;
@@ -185,25 +189,24 @@ pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), 
 /// trees are volume paths bound at the same path, objects are management-view paths bound at the same path
 pub struct Provider {
     pub name: &'static str,
-    pub requires: &'static [&'static str],
+    pub publishes: &'static str,
     pub memory: usize,
     pub trees: &'static [(&'static str, R)],
     pub services: &'static [&'static str],
     pub devices: &'static [(&'static str, R)],
 }
 
-/// started in order so each provider may bind what the providers before it published
 pub const PROVIDERS: &[Provider] = &[
     Provider { 
-        name: "vlog", 
-        requires: &[],
+        name: "vlog",
+        publishes: "Log",
         memory: 16 * MIB, 
         trees: &[("/System/Logs", WRITE_TREE)], 
         services: &[], 
         devices: &[("Serial", R::WRITE)] },
     Provider { 
         name: "auth",
-        requires: &["vlog"],
+        publishes: "Auth",
 		memory: 16 * MIB,
 		trees: &[("/System/Accounts",
 		READ_TREE)],
@@ -212,7 +215,7 @@ pub const PROVIDERS: &[Provider] = &[
     },
     Provider {
         name: "vreg",
-        requires: &["vlog"],
+        publishes: "VRegistry",
         memory: 16 * MIB,
         trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
         services: &["Log"],
@@ -222,13 +225,30 @@ pub const PROVIDERS: &[Provider] = &[
 
 pub const NETWORK: Provider = Provider { 
     name: "vnet",
-    requires: &["vlog"],
+    publishes: "Network",
 	memory: 64 * MIB,
 	trees: &[],
 	services: &["Log"],
 	devices: &[("Link0",
 	R::READ)] 
 };
+
+pub struct Service {
+    pub provider: &'static Provider,
+    pub portal: Owned,
+}
+
+impl Service {
+    pub fn publish(caps: &BootCaps, provider: &'static Provider) -> Result<Self, Error> {
+        let context = |error: Error| error.context(format_args!("publishing /Services/{}", provider.publishes));
+        let portal = Owned::from(create_service_portal().map_err(|error| context(error.into()))?);
+        let connect_only = Owned::new(sys_duplicate(portal.id(), R::READ, R::new())?);
+        link_object(caps.service_publish, provider.publishes, connect_only.id()).map_err(context)?;
+        Ok(Self { provider, portal })
+    }
+
+    pub fn set_activatable(&self, activatable: bool) -> Result<(), Error> { Ok(portal::set_activatable(self.portal.id(), activatable)?) }
+}
 
 pub struct Running {
     pub name: String,
@@ -241,26 +261,16 @@ pub fn readiness() -> Result<(Owned, Owned), Error> {
     Ok((event, grant))
 }
 
-pub fn begin(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<(Process, Owned), Error> {
-    let context = |error: Error| error.context(format_args!("starting provider '{}'", provider.name));
+pub fn begin(caps: &BootCaps, view: &Namespace, service: &Service) -> Result<(Process, Owned), Error> {
+    let context = |error: Error| error.context(format_args!("starting provider '{}'", service.provider.name));
     let (event, ready) = readiness().map_err(context)?;
-    let spec = provider_spec(caps, view, provider, ready).map_err(context)?;
+    let spec = provider_spec(caps, view, service, ready).map_err(context)?;
     let process = construct(caps.procman, spec).map_err(context)?;
     Ok((process, event))
 }
 
-pub fn start(caps: &BootCaps, view: &Namespace, provider: &Provider) -> Result<Running, Error> {
-    let context = |error: Error| error.context(format_args!("starting provider '{}'", provider.name));
-
-    let (event, ready) = readiness().map_err(context)?;
-    let spec = provider_spec(caps, view, provider, ready).map_err(context)?;
-    let process = construct(caps.procman, spec).map_err(context)?;
-
-    await_ready(&event, &process).map_err(context)?;
-    Ok(Running { name: provider.name.into(), process })
-}
-
-fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: Owned) -> Result<ChildSpec, Error> {
+fn provider_spec(caps: &BootCaps, view: &Namespace, service: &Service, ready: Owned) -> Result<ChildSpec, Error> {
+    let provider = service.provider;
     let mut bindings = Vec::with_capacity(provider.trees.len() + provider.services.len() + provider.devices.len());
     for &(path, ceiling) in provider.trees {
         bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(path)?, source: export_tree(view, path, ceiling)? });
@@ -275,7 +285,7 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
     let executable = format!("/Volumes/Root/System/Core/{}", provider.name);
     let executable = Owned::open(view, &executable, R::READ | R::EXECUTE)?;
 
-    let publisher = Owned::new(sys_duplicate(caps.service_publish, R::CREATE, R::new())?);
+    let serve = Owned::new(sys_duplicate(service.portal.id(), R::MUTATE, R::new())?);
 
     Ok(ChildSpec {
         name: provider.name.into(),
@@ -286,11 +296,11 @@ fn provider_spec(caps: &BootCaps, view: &Namespace, provider: &Provider, ready: 
         view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
         slots: vec![
             Slot {
-                delegation: Delegation::Inheritable,
-                tag: CAP_SERVICE_PUBLISH,
-                handle: publisher,
-                rights: R::CREATE,
-                descendant_rights: R::new()
+                delegation: Delegation::Local,
+                tag: CAP_SERVICE_SERVE,
+                handle: serve,
+                rights: R::MUTATE,
+                descendant_rights: R::new(),
             },
             Slot { delegation: Delegation::Inheritable, tag: CAP_READY, handle: ready, rights: R::MUTATE, descendant_rights: R::new() },
         ],

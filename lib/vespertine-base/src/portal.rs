@@ -6,9 +6,7 @@ use vespertine_abi::{
     PortalOp,
 };
 use vsys::{
-    SyscallResult,
-    sys_create_portal,
-    sys_invoke,
+    SyscallResult, sys_create_portal, sys_create_service_portal, sys_invoke,
 };
 
 use crate::{
@@ -78,3 +76,15 @@ pub fn revoke_offer(session: HandleID, offer_id: PortalOfferId) -> Result<(), Er
 fn invoke(target: HandleID, op: PortalOp) -> SyscallResult<usize> { sys_invoke(target, &Invocation::Portal(op)) }
 
 fn owned(id: usize) -> Handle { Handle::from_id(HandleID(id)) }
+
+pub fn create_service_portal() -> Result<Handle, Error> { Ok(Handle::from_id(sys_create_service_portal()?)) }
+
+/// become the server behind the portal
+pub fn serve(portal: HandleID, capability: CapabilityID, max_rights: AccessRights) -> Result<Socket, Error> {
+    Ok(Socket::from_handle(HandleID(invoke(portal, PortalOp::Serve { capability, max_rights })?)))
+}
+
+pub fn set_activatable(portal: HandleID, activatable: bool) -> Result<(), Error> {
+    invoke(portal, PortalOp::SetActivatable { activatable })?;
+    Ok(())
+}

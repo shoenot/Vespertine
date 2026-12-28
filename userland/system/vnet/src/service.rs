@@ -6,16 +6,11 @@ use vasync::{
     Handle,
 };
 use vespertine_abi::HandleID;
-use vespertine_abi::tag::CAP_SERVICE_PUBLISH;
-use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::net::protocol::NETWORK_SERVICE;
-use vstd::portal::create_portal;
 use vstd::socket::Socket;
 use vstd::{
-    Error,
-    StdResult,
-    env,
+    Error, StdResult, provider,
 };
 use vsys::sys_close;
 
@@ -26,10 +21,7 @@ use crate::stack::Stack;
 const ACCEPT_LEN: usize = 8;
 
 pub fn publish(handle: &Handle) -> StdResult<AsyncSocket> {
-    let publisher =
-        env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("launched without a service publisher".into()))?;
-    let (portal, accept) = create_portal(NETWORK_SERVICE.capability, NETWORK_SERVICE.rights)?;
-    link_object(publisher.id, "Network", portal.handle())?;
+    let accept = provider::serve(NETWORK_SERVICE.capability, NETWORK_SERVICE.rights)?;
     Ok(AsyncSocket::new(accept, handle))
 }
 

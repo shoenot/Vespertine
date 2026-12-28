@@ -12,11 +12,7 @@ use vespertine_abi::app::vreg::{
     VREG_RESOLVE_APP_REQUEST,
     VREG_RESOLVE_REQUEST,
 };
-use vespertine_abi::tag::{
-    CAP_SERVICE_PUBLISH,
-    CAP_VREG_CONNECT,
-};
-use vstd::fs::link_object;
+use vespertine_abi::tag::CAP_VREG_CONNECT;
 use vstd::log::SystemLog;
 use vstd::packet::types::string::decode_text;
 use vstd::packet::{
@@ -26,8 +22,7 @@ use vstd::packet::{
     decode_request,
     encode_u64_value,
 };
-use vstd::portal::create_portal;
-use vstd::prelude::*;
+use vstd::{prelude::*, provider};
 use vstd::proc::Waiter;
 use std::sync::nonpoison::RwLock;
 use vstd::vreg::{
@@ -141,9 +136,7 @@ fn spawn_vreg_session(handle: HandleID, registry: SharedRegistry) -> Result<(), 
 }
 
 fn publish_service() -> Result<Socket, Error> {
-    let publisher = env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("service publisher was not granted".into()))?;
-    let (portal, accept) = create_portal(CAP_VREG_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
-    link_object(publisher.id, "VRegistry", portal.handle())?;
+    let accept = provider::serve(CAP_VREG_CONNECT, AccessRights::READ | AccessRights::WRITE)?;
     vstd::ready::announce()?;
     Ok(accept)
 }

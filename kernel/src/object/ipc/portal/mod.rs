@@ -4,7 +4,13 @@ use alloc::sync::{
     Arc,
     Weak,
 };
-use core::task::Waker;
+use alloc::vec::Vec;
+use core::pin::Pin;
+use core::task::{
+    Context,
+    Poll,
+    Waker,
+};
 
 use async_trait::async_trait;
 use vespertine_abi::{
@@ -16,8 +22,12 @@ use vespertine_abi::{
     Signal,
 };
 
-use crate::executor::waiter::AsyncWaiter;
-use crate::object::HandleAuthority;
+use crate::executor::waiter::{
+    AsyncWaiter,
+    WaiterList,
+    wake_all,
+};
+use crate::object::{HandleAuthority, InvocationResult};
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::{
     InvocationError,
@@ -37,8 +47,8 @@ use crate::sync::Mutex;
 
 const MAX_SESSION_OFFERS: usize = 384;
 
-#[derive(Debug)]
-pub struct Portal {
+#[derive(Debug, Clone)]
+pub struct Server {
     /// weak so a published portal cannot keep a dead server's pcb alive
     owner: Weak<ProcessControlBlock>,
     accept_tx: Arc<SocketEndpoint>,
@@ -46,12 +56,151 @@ pub struct Portal {
     max_rights: AccessRights,
 }
 
+impl Server {
+    fn is_live(&self) -> bool {
+        // TERMINATED is visible before the handle table is emptied, so the socket alone isn't enough
+        self.owner.upgrade().is_some_and(|owner| !owner.is_terminating()) &&
+            !self.accept_tx.current_signals().contains(Signal::PEER_CLOSED)
+    }
+}
+
+#[derive(Debug)]
+struct PortalState {
+    server: Option<Server>,
+    activatable: bool,
+    waiting: usize,
+    clients: WaiterList,
+    demand: WaiterList,
+}
+
+impl PortalState {
+    fn live_server(&self) -> Option<&Server> { self.server.as_ref().filter(|server| server.is_live()) }
+}
+
+#[derive(Debug)]
+pub struct Portal {
+    state: Mutex<PortalState>,
+}
+
+struct LiveServer<'a> {
+    portal: &'a Portal,
+    waiter: Arc<AsyncWaiter>,
+    waiting: bool,
+}
+
+impl Future for LiveServer<'_> {
+    type Output = InvocationResult<Server>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        let mut state = this.portal.state.lock();
+        if let Some(server) = state.live_server() {
+            return Poll::Ready(Ok(server.clone()));
+        }
+        if !state.activatable {
+            return Poll::Ready(Err(InvocationError::BrokenPipe));
+        }
+
+        state.clients.register(&this.waiter, cx.waker());
+        if !this.waiting {
+            this.waiting = true;
+            state.waiting += 1;
+            let wakers = state.demand.take_wakers();
+            drop(state);
+            wake_all(wakers);
+        }
+        Poll::Pending
+    }
+}
+
+impl Drop for LiveServer<'_> {
+    fn drop(&mut self) {
+        self.waiter.deactivate();
+        if self.waiting {
+            self.portal.state.lock().waiting -= 1;
+        }
+    }
+}
+
 impl Portal {
-    pub(crate) fn create(
-        owner: &Process, capability: CapabilityID, max_rights: AccessRights,
-    ) -> Result<(Arc<Self>, Arc<SocketEndpoint>), InvocationError> {
+    pub fn unserved() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(PortalState {
+                server: None,
+                activatable: false,
+                waiting: 0,
+                clients: WaiterList::new(),
+                demand: WaiterList::new(),
+            }),
+        })
+    }
+
+    fn live_server(&self) -> LiveServer<'_> { LiveServer { portal: self, waiter: AsyncWaiter::new(), waiting: false } }
+
+    fn set_activatable(&self, activatable: bool) {
+        let mut state = self.state.lock();
+        state.activatable = activatable;
+        let wakers = if activatable { Vec::new() } else { state.clients.take_wakers() };
+        drop(state);
+        wake_all(wakers);
+    }
+
+    pub fn create(owner: &Process, capability: CapabilityID, max_rights: AccessRights) -> InvocationResult<(Arc<Self>, Arc<SocketEndpoint>)> {
+        let portal = Self::unserved();
+        let accept = portal.serve(owner, capability, max_rights)?;
+        Ok((portal, accept))
+    }
+
+    pub fn serve(&self, owner: &Process, capability: CapabilityID, max_rights: AccessRights) -> InvocationResult<Arc<SocketEndpoint>> {
         let (accept_rx, accept_tx) = SocketEndpoint::new_pair(Some(owner.default_pool.state()))?;
-        Ok((Arc::new(Self { owner: Arc::downgrade(owner), accept_tx, capability, max_rights }), accept_rx))
+        let mut state = self.state.lock();
+        if state.live_server().is_some() {
+            return Err(InvocationError::ResourceBusy);
+        }
+        let old = state.server.replace(Server { owner: Arc::downgrade(owner), accept_tx, capability, max_rights });
+        let wakers = state.clients.take_wakers();
+        drop(state);
+        drop(old);
+        wake_all(wakers);
+        Ok(accept_rx)
+    }
+
+    async fn connect(&self, capability: CapabilityID, requested_rights: AccessRights, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        let server = ctx.wait(self.live_server()).await?;
+        if capability != server.capability {
+            return Err(InvocationError::InvalidArgument);
+        }
+        let granted_rights = requested_rights & server.max_rights;
+        if granted_rights.is_empty() {
+            return Err(InvocationError::AccessDenied);
+        }
+        let owner = server.owner.upgrade().ok_or(InvocationError::BrokenPipe)?;
+        let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
+        let (client_endpoint, server_endpoint) = SocketEndpoint::new_pair(Some(caller.default_pool.state()))?;
+        let (client_session, server_session) = PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), owner.clone());
+
+        let (server_handle, caller_process_handle) = {
+            let mut handles = owner.handles.write();
+            if handles.sealed() {
+                return Err(InvocationError::BrokenPipe);
+            }
+            let server = handles.insert_with_authority(server_session, HandleAuthority::local(AccessRights::READ | AccessRights::WRITE));
+            let process = handles.insert_with_authority(caller.clone(), HandleAuthority::local(AccessRights::READ));
+
+            (server, process)
+        };
+        let client_handle = caller.handles.write().insert_with_authority(client_session, authority.derived_object(granted_rights));
+
+        if let Err(error) = write_accept_message(&server.accept_tx, server_handle, caller_process_handle, ctx).await {
+            let client = caller.handles.write().remove(client_handle);
+            let (server, caller_process) = {
+                let mut handles = owner.handles.write();
+                (handles.remove(server_handle), handles.remove(caller_process_handle))
+            };
+            drop((client, server, caller_process));
+            return Err(error);
+        }
+        Ok(client_handle.0)
     }
 }
 
@@ -208,59 +357,48 @@ impl PortalSession {
 impl KernelObject for Portal {
     fn type_name(&self) -> &'static str { "Portal" }
 
-    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> Result<usize, InvocationError> {
-        let Invocation::Portal(PortalOp::Connect { capability, requested_rights }) = invocation else {
+    async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
+        match invocation {
+            Invocation::Portal(PortalOp::Connect { capability, requested_rights }) => {
+                self.connect(capability, requested_rights, authority, ctx).await
+            },
+            Invocation::Portal(PortalOp::Serve { capability, max_rights }) => {
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let accept = self.serve(process, capability, max_rights)?;
+                Ok(process.handles.write().insert_with_authority(accept, HandleAuthority::local(AccessRights::READ)).0)
+            },
+            Invocation::Portal(PortalOp::SetActivatable { activatable }) => {
+                self.set_activatable(activatable);
+                Ok(0)
+            },
+            _ => Err(InvocationError::UnsupportedOperation),
+        }
+    }
+
+    fn current_signals(&self) -> Signal {
+        let state = self.state.lock();
+        if state.waiting != 0 && state.live_server().is_none() { Signal::READABLE } else { Signal(0) }
+    }
+
+    fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> InvocationResult<()> {
+        if requested != Signal::READABLE {
             return Err(InvocationError::UnsupportedOperation);
-        };
-
-        if capability != self.capability {
-            return Err(InvocationError::InvalidArgument);
         }
-
-        let granted_rights = requested_rights & self.max_rights;
-        if granted_rights.is_empty() {
-            return Err(InvocationError::AccessDenied);
-        }
-
-        let owner = self.owner.upgrade().ok_or(InvocationError::BrokenPipe)?;
-        let caller = current_process().ok_or(InvocationError::InvalidHandle)?;
-        let (client_endpoint, server_endpoint) = SocketEndpoint::new_pair(Some(caller.default_pool.state()))?;
-        let (client_session, server_session) = PortalSession::new_pair(client_endpoint, server_endpoint, caller.clone(), owner.clone());
-
-        let (server_handle, caller_process_handle) = {
-            let mut handles = owner.handles.write();
-            if handles.sealed() {
-                return Err(InvocationError::BrokenPipe);
-            }
-            let server = handles.insert_with_authority(server_session, HandleAuthority::local(AccessRights::READ | AccessRights::WRITE));
-            let process = handles.insert_with_authority(caller.clone(), HandleAuthority::local(AccessRights::READ));
-
-            (server, process)
-        };
-        let client_handle = caller.handles.write().insert_with_authority(client_session, authority.derived_object(granted_rights));
-
-        if let Err(error) = write_accept_message(&self.accept_tx, server_handle, caller_process_handle, ctx).await {
-            let client = caller.handles.write().remove(client_handle);
-            let (server, caller_process) = {
-                let mut handles = owner.handles.write();
-                (handles.remove(server_handle), handles.remove(caller_process_handle))
-            };
-            drop((client, server, caller_process));
-            return Err(error);
-        }
-        Ok(client_handle.0)
+        self.state.lock().demand.register(waiter, waker);
+        Ok(())
     }
 }
 
-async fn write_accept_message(
-    socket: &SocketEndpoint, session: HandleID, caller_process: HandleID, ctx: InvokeContext<'_>,
-) -> Result<(), InvocationError> {
+async fn write_accept_message(socket: &SocketEndpoint, session: HandleID, caller_process: HandleID, ctx: InvokeContext<'_>) -> InvocationResult<()> {
     let mut bytes = [0u8; 8];
 
     bytes[0..4].copy_from_slice(&(session.0 as u32).to_le_bytes());
     bytes[4..8].copy_from_slice(&(caller_process.0 as u32).to_le_bytes());
 
-    socket.write_record(&bytes, ctx).await
+    socket.write_record(&bytes, ctx).await.map_err(|error| match error {
+        InvocationError::UnsupportedOperation => InvocationError::BrokenPipe,
+        error => error,
+    })
 }
 
 #[async_trait]

@@ -1,17 +1,6 @@
-use std::collections::BTreeMap;
-
 use futures_util::stream::{
     FuturesUnordered,
     StreamExt,
-};
-
-use petgraph::{
-    Direction::Incoming,
-    algo::toposort,
-    graph::{
-        DiGraph,
-        NodeIndex,
-    },
 };
 
 use vasync::{
@@ -20,43 +9,16 @@ use vasync::{
 };
 
 use vespertine_abi::{
-    ProcState,
-    Signal,
+    LogLevel, ProcState, Signal,
 };
 
 use vstd::{
-    Error, StdResult, Write, exec::Namespace, log::SystemLog, ready,
+    Error, StdResult, exec::Namespace, log::SystemLog, ready,
 };
 
-use crate::boot::{
-    self, BootCaps, PROVIDERS, Provider, READY_TIMEOUT_NS, Running,
-};
-
-fn graph(providers: &[Provider]) -> StdResult<DiGraph<&Provider, ()>> {
-    let mut graph = DiGraph::new();
-    let mut ids = BTreeMap::new();
-
-    for provider in providers {
-        let node = graph.add_node(provider);
-        if ids.insert(provider.name, node).is_some() {
-            return Err(Error::invalid_argument(format!("duplicate provider '{}'", provider.name)));
-        }
-    }
-
-    for provider in providers {
-        for &name in provider.requires {
-            let &dependency = ids.get(name)
-                .ok_or_else(|| Error::invalid_argument(format!("'{}' requires unknown provider '{}'", provider.name, name)))?;
-            graph.update_edge(dependency, ids[provider.name], ());
-        }
-    }
-
-    toposort(&graph, None).map_err(|cycle| {
-        Error::invalid_argument(format!("dependency cycle at '{}'", graph[cycle.node_id()].name))?;
-    });
-
-    Ok(graph)
-}
+use crate::{boot::{
+    self, BootCaps, READY_TIMEOUT_NS, Running, Service,
+}, write_both};
 
 pub struct Pending(Option<Running>);
 
@@ -76,8 +38,9 @@ impl Drop for Pending {
     }
 }
 
-pub async fn start(handle: &Handle, caps: &BootCaps, view: &Namespace, provider: &Provider) -> StdResult<Pending> {
-    let (process, event) = boot::begin(caps, view, provider)?;
+pub async fn start(handle: &Handle, caps: &BootCaps, view: &Namespace, service: &Service) -> StdResult<Pending> {
+    let provider = service.provider;
+    let (process, event) = boot::begin(caps, view, service)?;
     let id = process.handle();
     let pending = Pending(Some(Running { name: provider.name.into(), process }));
     
@@ -102,41 +65,24 @@ pub async fn start(handle: &Handle, caps: &BootCaps, view: &Namespace, provider:
     Ok(pending)
 }
 
-pub async fn bootstrap(handle: &Handle, caps: &BootCaps, view: &Namespace) -> StdResult<Vec<Running>> {
-    let graph = graph(PROVIDERS)?;
-    let mut remaining: Vec<_> = graph.node_indices()
-        .map(|node| graph.neighbors_directed(node, Incoming).count()).collect();
-
-    let launch = |node: NodeIndex| {
-        let provider = graph[node];
-        async move {
-            let result = start(handle, caps, view, provider).await;
-            (node, result)
-        }
-    };
-
-    let mut starts = FuturesUnordered::new();
-
-    for node in graph.node_indices() {
-        if remaining[node.index()] == 0 {
-            starts.push(launch(node));
-        }
+pub async fn bootstrap(handle: &Handle, caps: &BootCaps, view: &Namespace, services: &[Service]) -> StdResult<Vec<Running>> {
+    for service in services {
+        service.set_activatable(true)?;
     }
 
-    let mut running = Vec::new();
+    let mut starts: FuturesUnordered<_> = services.iter().map(|service| async move {
+        let started = start(handle, caps, view, service).await;
+        service.set_activatable(false)?;
+        let child = started?;
+        println!("[INFO] [dawn] {} ready", service.provider.name);
+        Ok::<_, Error>(child)
+    }).collect();
 
-    while let Some((node, result)) = starts.next().await {
-        let child = result?;
-        println!("[INFO] [dawn] {} ready", graph[node].name);
-        running.push(child);
-        for dependent in graph.neighbors(node) {
-            let count = &mut remaining[dependent.index()];
-            *count -= 1;
-            if *count == 0 { starts.push(launch(dependent)) };
-        }
+    let mut pending = Vec::new();
+    while let Some(child) = starts.next().await {
+        pending.push(child?);
     }
-
-    Ok(running.into_iter().map(Pending::commit).collect())
+    Ok(pending.into_iter().map(Pending::commit).collect())
 }
 
 pub async fn supervise(handle: &Handle, running: Vec<Running>, log: &SystemLog) -> StdResult<()> {
@@ -153,11 +99,12 @@ pub async fn supervise(handle: &Handle, running: Vec<Running>, log: &SystemLog) 
 
         let status = match child.process.info() {
             Ok(info) => format!("{} (status {})", info.short_status(), info.status_code()),
-            Err(e) => format!("{error:?}")
+            Err(error) => format!("{error:?}"),
         };
 
         let message = format!("dawn: '{}' terminated {status}", child.name);
-        println!("[WARN] {message}");
-        let _ = log.warn(&message);
+        write_both(&log, LogLevel::Info, &message);
     }
+
+    Err(Error::application("all supervised processes exited".into()))
 }

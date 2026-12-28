@@ -16,7 +16,6 @@ vstd    = { workspace = true }
 vsys = { workspace = true }
 vconfig = { workspace = true }
 vasync = { workspace = true }
-petgraph = { version = "0.8", default-features = false, features = ["std"] }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 
 [lints]
