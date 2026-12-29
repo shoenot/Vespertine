@@ -494,8 +494,15 @@ impl Ext2Directory {
         }
         match (&replaced, replaced_inode) {
             (Some(RenameInode::File(file)), Some(inode)) => self.publish_unlinked_file(file, inode),
-            (Some(RenameInode::Directory(dir)), Some(inode)) => *dir.inode_data.write() = inode,
+            (Some(RenameInode::Directory(dir)), Some(inode)) => {
+                *dir.inode_data.write() = inode;
+                dir.changes.advance();
+            },
             _ => {},
+        }
+        self.changes.advance();
+        if !same_parent {
+            destination.changes.advance();
         }
         Ok(())
     }

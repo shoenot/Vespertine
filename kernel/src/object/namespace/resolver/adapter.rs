@@ -18,10 +18,12 @@ use vespertine_abi::{
 use super::*;
 use crate::object::fs::directory::{
     Filename,
+    publishable,
     start_backing_list,
     start_directory_list,
     validate_child_name,
 };
+use crate::object::fs::watch::DirectoryWatch;
 use crate::object::invoke::output::{
     encode_file_stat,
     encode_fs_stat,
@@ -432,6 +434,18 @@ impl KernelObject for DirectoryLocation {
                 let cap = DirectoryCap { location: self.0.clone(), held: Authority::new(rights, descendants) };
                 let opened = cap.open_beneath(RelativePath::new(&name.name)?, OpenRequest::exact(None, Authority::new(NONE, NONE))).await?;
                 Ok(process.handles.write().insert_entry(opened_entry(opened, authority.delegation)?).0)
+            },
+            Invocation::Directory(DirectoryOp::Link { name, name_len, handle_id }) => {
+                let dir = backing.ok_or(InvocationError::AccessDenied)?;
+                let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
+                dir.publish(Name::new(&filename.name)?, held, publishable(ctx, handle_id)?).await?;
+                Ok(0)
+            },
+            Invocation::Directory(DirectoryOp::Watch) => {
+                let dir = backing.ok_or(InvocationError::UnsupportedOperation)?;
+                let watch = DirectoryWatch::new(dir.clone(), process.default_pool.state()).await?;
+                let authority = authority.derived_object(DirectoryWatch::RIGHTS);
+                Ok(process.handles.write().insert_with_authority(Arc::new(watch), authority).0)
             },
             Invocation::Directory(DirectoryOp::Unlink { name, name_len } | DirectoryOp::RemoveDir { name, name_len }) => {
                 let dir = backing.ok_or(InvocationError::AccessDenied)?;

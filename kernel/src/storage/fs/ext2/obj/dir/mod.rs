@@ -28,6 +28,7 @@ use vespertine_abi::{
 use super::file::Ext2File;
 use crate::klogln;
 use crate::memory::PhysBuffer;
+use crate::object::fs::watch::Changes;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError;
 use crate::object::obj::InvocationResult;
@@ -54,6 +55,7 @@ pub struct Ext2Directory {
     pub fs: Arc<Ext2FileSystem>,
     pub inode_num: u32,
     pub inode_data: RwLock<DiskInode>,
+    pub changes: Arc<Changes>,
 }
 
 enum Ext2Entry {
@@ -130,6 +132,7 @@ impl Ext2Directory {
 
         *self.inode_data.write() = parent;
         self.publish_unlinked_file(&file, inode);
+        self.changes.advance();
         Ok(())
     }
 
@@ -165,6 +168,8 @@ impl Ext2Directory {
 
         *self.inode_data.write() = parent;
         *child.inode_data.write() = inode;
+        self.changes.advance();
+        child.changes.advance();
         Ok(())
     }
 
@@ -320,7 +325,9 @@ impl Ext2Directory {
         Ok(new_dir)
     }
 
-    pub fn new(fs: Arc<Ext2FileSystem>, inode_num: u32, inode: DiskInode) -> Self { Self { fs, inode_num, inode_data: RwLock::new(inode) } }
+    pub fn new(fs: Arc<Ext2FileSystem>, inode_num: u32, inode: DiskInode) -> Self {
+        Self { fs, inode_num, inode_data: RwLock::new(inode), changes: Changes::new() }
+    }
 
     async fn lookup_entry_locked(&self, name: &str) -> InvocationResult<Ext2Entry> {
         let parent = *self.inode_data.read();
@@ -452,6 +459,7 @@ impl Ext2Directory {
             let next = self.fs.append_directory_block(self.inode_num, parent, &buffer).await?;
             *self.inode_data.write() = next;
         }
+        self.changes.advance();
         Ok(())
     }
 

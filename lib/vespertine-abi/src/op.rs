@@ -106,6 +106,9 @@ pub enum DirectoryOp {
     Symlink { start: HandleID, target_ptr: usize, target_len: usize, path_ptr: usize, path_len: usize },
     #[rights(TRAVERSE)]
     Canonicalize { start: HandleID, path_ptr: usize, path_len: usize, buffer_ptr: usize, buffer_len: usize },
+    /// Returns a watch that is readable while names have changed since it was last listed from offset 0.
+    #[rights(LIST)]
+    Watch,
 }
 
 #[repr(u8)]

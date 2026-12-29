@@ -1,13 +1,16 @@
 use vespertine_abi::View;
 
+use crate::object::fs::watch::Changes;
 use crate::object::{
     HandleAuthority,
+    HandleEntry,
     InvocationResult,
     reply,
 };
 use crate::storage::fs::backing::{
     CommitAt,
     Identity,
+    RemoveKind,
 };
 mod backing;
 use alloc::boxed::Box;
@@ -17,7 +20,6 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::str;
-use core::sync::atomic::AtomicU64;
 
 use async_trait::async_trait;
 use vespertine_abi::op::DirectoryOp;
@@ -34,6 +36,7 @@ use vespertine_abi::{
     FilesystemFlags,
     FilesystemKind,
     FsStats,
+    HandleID,
     Invocation,
     ObjectType,
     STAT_DEVICE_INITRD,
@@ -70,7 +73,10 @@ use crate::storage::fs::backing::{
     NAME_MAX,
     Name,
 };
-use crate::sync::RwLock;
+use crate::sync::{
+    RwLock,
+    RwLockWriteGuard,
+};
 
 const DIR_ENTRY: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD,
@@ -87,10 +93,49 @@ struct Published {
     id: Identity,
 }
 
+impl Published {
+    fn new(entry: HandleEntry) -> Self {
+        Self { object: entry.object, rights: entry.authority.rights, delegation: entry.authority.delegation, id: Arc::new(()) }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Child {
+    Directory(Arc<Directory>),
+    Object(Published),
+}
+
+#[derive(Debug)]
+struct Entries {
+    names: BTreeMap<Filename, Child>,
+    removed: bool,
+}
+
+impl Entries {
+    fn check_live(&self) -> InvocationResult<()> { if self.removed { Err(InvocationError::PathNotFound) } else { Ok(()) } }
+}
+
+/// one epoch for a whole tree, held for writing during an edit so a reader cannot sample a partial one
+#[derive(Debug)]
+struct TreeClock(RwLock<u64>);
+
+impl TreeClock {
+    fn begin_edit(&self, at: CommitAt) -> InvocationResult<RwLockWriteGuard<'_, u64>> {
+        let epoch = self.0.write();
+        if let CommitAt::Epoch(expected) = at &&
+            *epoch != expected
+        {
+            return Err(InvocationError::StalePrecondition);
+        }
+        Ok(epoch)
+    }
+}
+
 #[derive(Debug)]
 pub struct Directory {
-    tree: RwLock<BTreeMap<Filename, Published>>,
-    epoch: AtomicU64,
+    clock: Arc<TreeClock>,
+    entries: RwLock<Entries>,
+    changes: Arc<Changes>,
 }
 
 #[derive(Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -130,37 +175,18 @@ impl KernelObject for Directory {
         match invocation {
             Invocation::Directory(DirectoryOp::Link { name, name_len, handle_id }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                let published = {
-                    let source = ctx.handle(handle_id)?;
-                    let entry = source.transferred(source.authority.rights, AccessRights::new())?;
-                    if matches!(entry.object.object_type(), ObjectType::Directory | ObjectType::Symlink) {
-                        return Err(InvocationError::UnsupportedOperation);
-                    }
-                    Published {
-                        object: entry.object.clone(),
-                        rights: entry.authority.rights,
-                        delegation: entry.authority.delegation,
-                        id: Arc::new(()),
-                    }
-                };
-
-                Name::new(&filename.name)?;
-                let mut tree = self.tree.write();
-                if tree.contains_key(&filename) {
-                    return Err(InvocationError::InvalidArgument);
-                }
-                tree.insert(filename, published);
-                self.advance_epoch();
+                let entry = publishable(ctx, handle_id)?;
+                self.insert(Name::new(&filename.name)?, Child::Object(Published::new(entry)), CommitAt::HeldDirectory)?;
                 Ok(0)
             },
             Invocation::Directory(DirectoryOp::Unlink { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                self.remove(Name::new(&filename.name)?, CommitAt::HeldDirectory)?;
+                self.remove(Name::new(&filename.name)?, RemoveKind::File, CommitAt::HeldDirectory)?;
                 Ok(0)
             },
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                let item = self.published(Name::new(&filename.name)?)?;
+                let Child::Object(item) = self.child(Name::new(&filename.name)?)? else { return Err(InvocationError::IsDirectory) };
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let granted = HandleAuthority::direct(item.rights, item.delegation.min(authority.delegation));
                 Ok(proc.handles.write().insert_with_authority(item.object, granted).0)
@@ -190,20 +216,66 @@ impl KernelObject for Directory {
     fn object_type(&self) -> ObjectType { ObjectType::Directory }
 }
 
+pub(crate) fn publishable(ctx: InvokeContext<'_>, handle: HandleID) -> InvocationResult<HandleEntry> {
+    let source = ctx.handle(handle)?;
+    let entry = source.transferred(source.authority.rights, AccessRights::new())?;
+    if matches!(entry.object.object_type(), ObjectType::Directory | ObjectType::Symlink) {
+        return Err(InvocationError::UnsupportedOperation);
+    }
+    Ok(entry)
+}
+
 impl Directory {
-    fn published(&self, name: Name<'_>) -> InvocationResult<Published> {
-        self.tree.read().get(name.as_str()).cloned().ok_or(InvocationError::PathNotFound)
+    pub fn new() -> Self { Self::in_tree(Arc::new(TreeClock(RwLock::new(0)))) }
+
+    fn in_tree(clock: Arc<TreeClock>) -> Self {
+        Self { clock, entries: RwLock::new(Entries { names: BTreeMap::new(), removed: false }), changes: Changes::new() }
     }
 
-    fn remove(&self, name: Name<'_>, at: CommitAt) -> InvocationResult<()> {
-        let mut tree = self.tree.write();
-        if let CommitAt::Epoch(expected) = at &&
-            self.epoch.load(core::sync::atomic::Ordering::Relaxed) != expected
+    fn check_live(&self) -> InvocationResult<()> { self.entries.read().check_live() }
+
+    fn child(&self, name: Name<'_>) -> InvocationResult<Child> {
+        self.entries.read().names.get(name.as_str()).cloned().ok_or(InvocationError::PathNotFound)
+    }
+
+    fn insert(&self, name: Name<'_>, child: Child, at: CommitAt) -> InvocationResult<()> {
         {
-            return Err(InvocationError::StalePrecondition);
+            let mut epoch = self.clock.begin_edit(at)?;
+            let mut entries = self.entries.write();
+            entries.check_live()?;
+            if entries.names.contains_key(name.as_str()) {
+                return Err(InvocationError::AlreadyExists);
+            }
+            entries.names.insert(Filename { name: Box::from(name.as_str()) }, child);
+            *epoch += 1;
         }
-        tree.remove(name.as_str()).ok_or(InvocationError::PathNotFound)?;
-        self.advance_epoch();
+        self.changes.advance();
+        Ok(())
+    }
+
+    fn remove(&self, name: Name<'_>, kind: RemoveKind, at: CommitAt) -> InvocationResult<()> {
+        let removed = {
+            let mut epoch = self.clock.begin_edit(at)?;
+            let mut entries = self.entries.write();
+            match (entries.names.get(name.as_str()).ok_or(InvocationError::PathNotFound)?, kind) {
+                (Child::Object(_), RemoveKind::File) => {},
+                (Child::Directory(dir), RemoveKind::Directory) => {
+                    let mut inner = dir.entries.write();
+                    if !inner.names.is_empty() {
+                        return Err(InvocationError::DirectoryNotEmpty);
+                    }
+                    inner.removed = true;
+                },
+                (Child::Directory(_), RemoveKind::File) => return Err(InvocationError::IsDirectory),
+                (Child::Object(_), RemoveKind::Directory) => return Err(InvocationError::NotDirectory),
+            }
+            *epoch += 1;
+            entries.names.remove(name.as_str())
+        };
+        self.changes.advance();
+        if let Some(Child::Directory(dir)) = removed {
+            dir.changes.advance();
+        }
         Ok(())
     }
 
@@ -228,35 +300,27 @@ impl Directory {
         }
     }
 
-    pub const fn new() -> Self { Self { tree: RwLock::new(BTreeMap::new()), epoch: core::sync::atomic::AtomicU64::new(0) } }
-
-    // Call with the tree locked so a reader cannot sample a partial edit.
-    fn advance_epoch(&self) { self.epoch.fetch_add(1, core::sync::atomic::Ordering::Relaxed); }
-
-    pub(crate) fn namespace_epoch(&self) -> u64 {
-        let _tree = self.tree.read();
-        self.epoch.load(core::sync::atomic::Ordering::Relaxed)
-    }
-
     async fn list_contents(&self, offset: usize, endpoint: crate::object::KObj, request_id: u32) -> Result<usize, InvocationError> {
-        start_directory_list(endpoint, request_id, self.list_entries(offset))
+        start_directory_list(endpoint, request_id, self.list_entries(offset)?)
     }
 
-    pub(crate) fn list_entries(&self, offset: usize) -> Vec<ListedEntry> {
-        self.tree
-            .read()
+    fn list_entries(&self, offset: usize) -> InvocationResult<Vec<ListedEntry>> {
+        let entries = self.entries.read();
+        entries.check_live()?;
+        Ok(entries
+            .names
             .iter()
             .enumerate()
             .skip(offset)
-            .map(|(index, (name, object))| {
-                let kind = match object.object.object_type() {
-                    ObjectType::Directory => DirEntryType::Directory,
-                    ObjectType::File => DirEntryType::File,
-                    _ => DirEntryType::Object,
+            .map(|(index, (name, child))| {
+                let kind = match child {
+                    Child::Directory(_) => DirEntryType::Directory,
+                    Child::Object(published) if published.object.object_type() == ObjectType::File => DirEntryType::File,
+                    Child::Object(_) => DirEntryType::Object,
                 };
                 ListedEntry { name: name.name.to_string(), kind, next: index + 1 }
             })
-            .collect()
+            .collect())
     }
 }
 

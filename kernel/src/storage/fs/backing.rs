@@ -19,9 +19,11 @@ use vespertine_abi::{
     accept_bit,
 };
 
+use crate::object::fs::watch::Changes;
 use crate::object::invoke::InvocationError;
 use crate::object::{
     FileMetadataChange,
+    HandleEntry,
     InvocationResult,
     KObj,
 };
@@ -180,6 +182,8 @@ pub trait BackingDirectory: Debug + Send + Sync {
 
     fn clock(&self) -> ClockRef;
 
+    fn changes(&self) -> Option<Arc<Changes>> { None }
+
     async fn check_live(&self) -> InvocationResult<()>;
 
     async fn authorize_directory(&self, available: Rights, request: OpenRequest) -> InvocationResult<Rights>;
@@ -203,6 +207,10 @@ pub trait BackingDirectory: Debug + Send + Sync {
     async fn create(
         &self, name: Name<'_>, parent: Rights, kind: CreateKind, owner: UserID, at: CommitAt,
     ) -> InvocationResult<BackingOpened>;
+
+    async fn publish(&self, _name: Name<'_>, _parent: Rights, _object: HandleEntry) -> InvocationResult<()> {
+        Err(InvocationError::UnsupportedOperation)
+    }
 
     async fn symlink(&self, _name: Name<'_>, _parent: Rights, _target: &str, _owner: UserID, _at: CommitAt) -> InvocationResult<()> {
         Err(InvocationError::UnsupportedOperation)

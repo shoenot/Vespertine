@@ -12,10 +12,19 @@ use vespertine_abi::{
     UserID,
 };
 
-use super::Directory;
-use crate::object::InvocationResult;
+use super::{
+    Child,
+    Directory,
+    Published,
+    TreeClock,
+};
+use crate::object::fs::watch::Changes;
 use crate::object::help::RightsWrapper;
 use crate::object::invoke::InvocationError;
+use crate::object::{
+    HandleEntry,
+    InvocationResult,
+};
 use crate::storage::fs::backing::*;
 
 #[derive(Debug)]
@@ -26,26 +35,36 @@ impl RootIssuer for Arc<Directory> {
 }
 
 #[async_trait]
-impl AncestryClock for Directory {
-    async fn epoch(&self) -> InvocationResult<u64> { Ok(self.namespace_epoch()) }
+impl AncestryClock for TreeClock {
+    async fn epoch(&self) -> InvocationResult<u64> { Ok(*self.0.read()) }
 }
 
 #[async_trait]
 impl BackingDirectory for ServiceBackingDir {
     fn as_any(&self) -> &dyn Any { self }
-    fn clock(&self) -> ClockRef { self.0.clone() }
-    async fn check_live(&self) -> InvocationResult<()> { Ok(()) }
+    fn clock(&self) -> ClockRef { self.0.clock.clone() }
+    fn changes(&self) -> Option<Arc<Changes>> { Some(self.0.changes.clone()) }
+    async fn check_live(&self) -> InvocationResult<()> { self.0.check_live() }
     async fn authorize_directory(&self, available: Rights, request: OpenRequest) -> InvocationResult<Rights> {
+        self.0.check_live()?;
         request.authorize(ObjectType::Directory, available)
     }
     async fn lookup(&self, name: Name<'_>, parent: Rights) -> InvocationResult<Entry> {
         parent.here.err_if_no(AccessRights::TRAVERSE)?;
-        let published = self.0.published(name)?;
-        Ok(Entry::Object { id: published.id, kind: published.object.object_type() })
+        Ok(match self.0.child(name)? {
+            Child::Directory(dir) => Entry::Directory { id: dir.clone(), dir: Arc::new(Self(dir)) },
+            Child::Object(published) => Entry::Object { id: published.id, kind: published.object.object_type() },
+        })
     }
     async fn open_child(&self, name: Name<'_>, parent: Rights, request: OpenRequest) -> InvocationResult<BackingOpened> {
         parent.here.err_if_no(AccessRights::TRAVERSE)?;
-        let published = self.0.published(name)?;
+        let published = match self.0.child(name)? {
+            Child::Directory(dir) => {
+                let rights = request.authorize(ObjectType::Directory, Rights::new(parent.below, parent.below))?;
+                return Ok(BackingOpened { value: OpenValue::Directory { id: dir.clone(), dir: Arc::new(Self(dir)) }, rights });
+            },
+            Child::Object(published) => published,
+        };
         let available = Rights::new(parent.below & published.rights, AccessRights::new());
         let rights = request.authorize(published.object.object_type(), available)?;
         Ok(BackingOpened {
@@ -57,17 +76,25 @@ impl BackingDirectory for ServiceBackingDir {
     /// everything at once: services can't be told apart by position if one goes away between pages
     async fn list(&self, held: Rights, offset: usize, _: NonZeroUsize) -> InvocationResult<Page> {
         held.here.err_if_no(AccessRights::LIST)?;
-        Ok(Page { entries: self.0.list_entries(offset), more: false })
+        Ok(Page { entries: self.0.list_entries(offset)?, more: false })
     }
     async fn unlink(&self, name: Name<'_>, held: Rights, kind: RemoveKind, at: CommitAt) -> InvocationResult<()> {
         held.here.err_if_no(AccessRights::REMOVE)?;
-        match kind {
-            RemoveKind::File => self.0.remove(name, at),
-            RemoveKind::Directory => Err(InvocationError::UnsupportedOperation),
-        }
+        self.0.remove(name, kind, at)
     }
-    async fn create(&self, _: Name<'_>, _: Rights, _: CreateKind, _: UserID, _: CommitAt) -> InvocationResult<BackingOpened> {
-        Err(InvocationError::UnsupportedOperation)
+    async fn create(&self, name: Name<'_>, parent: Rights, kind: CreateKind, _: UserID, at: CommitAt) -> InvocationResult<BackingOpened> {
+        parent.here.err_if_no(AccessRights::CREATE)?;
+        let CreateKind::Directory = kind else { return Err(InvocationError::UnsupportedOperation) };
+        let dir = Arc::new(Directory::in_tree(self.0.clock.clone()));
+        self.0.insert(name, Child::Directory(dir.clone()), at)?;
+        Ok(BackingOpened {
+            value: OpenValue::Directory { id: dir.clone(), dir: Arc::new(Self(dir)) },
+            rights: Rights::new(parent.below, AccessRights::new()),
+        })
+    }
+    async fn publish(&self, name: Name<'_>, parent: Rights, object: HandleEntry) -> InvocationResult<()> {
+        parent.here.err_if_no(AccessRights::CREATE)?;
+        self.0.insert(name, Child::Object(Published::new(object)), CommitAt::HeldDirectory)
     }
     async fn rename(
         &self, _: Name<'_>, _: Rights, _: &dyn BackingDirectory, _: Name<'_>, _: Rights, _: RenameOptions, _: CommitAt,

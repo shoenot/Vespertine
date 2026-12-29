@@ -68,6 +68,7 @@ impl AncestryClock for Ext2FileSystem {
 impl BackingDirectory for Ext2BackingDir {
     fn as_any(&self) -> &dyn Any { self }
     fn clock(&self) -> ClockRef { self.dir.fs.clone() }
+    fn changes(&self) -> Option<Arc<Changes>> { Some(self.dir.changes.clone()) }
 
     async fn check_live(&self) -> InvocationResult<()> { self.dir.check_live() }
 

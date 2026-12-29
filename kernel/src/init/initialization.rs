@@ -213,8 +213,10 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
         .await
         .expect("boot services tree");
-    let devices_tree =
-        BackingGrant::issued(&devices, None, Rights::new(directory_ops, R::READ | R::WRITE)).await.expect("boot devices tree");
+    let device_edits = directory_ops | R::CREATE | R::REMOVE;
+    let devices_tree = BackingGrant::issued(&devices, None, Rights::new(device_edits, device_edits | R::READ | R::WRITE))
+        .await
+        .expect("boot devices tree");
 
     alloc::vec![
         boot_grant(CAP_BOOT_VOLUME_INVENTORY, HandleEntry::direct(vol_inventory, R::READ | R::CREATE), Delegation::Inheritable),

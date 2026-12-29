@@ -2,6 +2,7 @@
 //! Subsystem tests that need private internals live beside their implementation.
 
 mod devices;
+mod directories;
 mod file_cache;
 mod futex;
 mod interrupts;
@@ -39,6 +40,7 @@ pub(crate) async fn run_post_vfs_tests() {
     crate::klogln!(Info, "Tests", "Starting post-VFS diagnostics");
     objects::run().await;
     devices::run().await;
+    directories::run().await;
     crate::object::log::run_diagnostic_tests();
     crate::object::namespace::resolver::tests::run().await;
     file_cache::run().await;
