@@ -1,0 +1,22 @@
+[application]
+name = "auth"
+id = "os.vespertine.auth"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "auth"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+tree = "/System/Accounts"
+rights = ["traverse", "list", "read"]
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

@@ -1,0 +1,33 @@
+[application]
+name = "svcmgr"
+id = "os.vespertine.svcmgr"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "svcmgr"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+capability = "launch-unrestricted"
+
+[[bind]]
+capability = "service-publisher"
+delegation = "local"
+
+[[bind]]
+tree = "/System/Core"
+rights = ["traverse", "list", "read"]
+
+[[bind]]
+tree = "/System/Policy"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

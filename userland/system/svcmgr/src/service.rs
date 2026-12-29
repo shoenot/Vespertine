@@ -8,15 +8,21 @@ use std::time::SystemTime;
 
 use vasync::race;
 use vespertine_abi::AccessRights as R;
+use vespertine_abi::tag::CAP_SERVICE_PUBLISH;
 use vstd::fs::link_object;
 use vstd::portal::{
     self,
     create_service_portal,
 };
-use vstd::prelude::*;
 use vstd::typed::datetime_value;
+use vstd::{
+    Error,
+    Handle,
+    env,
+};
 use vsys::sys_duplicate;
 use vsystem::service::{
+    Enablement,
     Operation,
     Outcome,
     ServiceOperation,
@@ -24,11 +30,7 @@ use vsystem::service::{
     ServiceSummary,
 };
 
-use crate::boot::{
-    BootCaps,
-    Provider,
-};
-use crate::handle::Owned;
+use crate::definition::Definition;
 use crate::mailbox::Mailbox;
 
 #[derive(Clone)]
@@ -39,9 +41,10 @@ struct Report {
 }
 
 pub struct Service {
-    pub provider: &'static Provider,
-    pub portal: Option<Owned>,
+    pub definition: Definition,
+    pub portal: Option<Handle>,
     pub commands: Mailbox<Operation>,
+    enablement: Cell<Enablement>,
     state: Cell<ServiceState>,
     since: Cell<SystemTime>,
     pid: Cell<Option<usize>>,
@@ -50,12 +53,13 @@ pub struct Service {
 }
 
 impl Service {
-    pub fn publish(caps: &BootCaps, provider: &'static Provider) -> Result<Self, Error> {
-        let portal = provider.publishes.map(|name| publish_portal(caps, name)).transpose()?;
+    pub fn publish(definition: Definition, enablement: Enablement) -> Result<Self, Error> {
+        let portal = definition.publishes.as_deref().map(publish_portal).transpose()?;
         Ok(Self {
-            provider,
+            definition,
             portal,
             commands: Mailbox::new(),
+            enablement: Cell::new(enablement),
             state: Cell::new(ServiceState::Stopped),
             since: Cell::new(SystemTime::now()),
             pid: Cell::new(None),
@@ -73,12 +77,17 @@ impl Service {
 
     pub fn summary(&self) -> Result<ServiceSummary, Error> {
         Ok(ServiceSummary {
-            name: self.provider.name.into(),
+            name: self.definition.name.clone(),
             pid: self.pid.get().map(|pid| pid.to_string()).unwrap_or_default(),
             state: self.state.get(),
             since: datetime_value(self.since.get())?,
+            enablement: self.enablement.get(),
         })
     }
+
+    pub fn enabled(&self) -> bool { self.enablement.get() == Enablement::Enabled }
+
+    pub fn set_enablement(&self, enablement: Enablement) { self.enablement.set(enablement); }
 
     pub fn set_pid(&self, pid: Option<usize>) { self.pid.set(pid); }
 
@@ -107,7 +116,7 @@ impl Service {
         let previous = self.state.get();
         let report = self.request(operation, wait).await;
         ServiceOperation {
-            name: self.provider.name.into(),
+            name: self.definition.name.clone(),
             operation,
             outcome: report.outcome,
             previous,
@@ -120,8 +129,8 @@ impl Service {
         let state = self.state.get();
         let immediate = |outcome| Report { outcome, current: state, detail: String::new() };
 
-        if self.underway.get().is_none()
-            && matches!((operation, state), (Operation::Start, ServiceState::Running) | (Operation::Stop, ServiceState::Stopped))
+        if self.underway.get().is_none() &&
+            matches!((operation, state), (Operation::Start, ServiceState::Running) | (Operation::Stop, ServiceState::Stopped))
         {
             return immediate(Outcome::Unchanged);
         }
@@ -148,10 +157,11 @@ impl Service {
     }
 }
 
-fn publish_portal(caps: &BootCaps, name: &str) -> Result<Owned, Error> {
+fn publish_portal(name: &str) -> Result<Handle, Error> {
     let context = |error: Error| error.context(format_args!("publishing /Services/{name}"));
-    let portal = Owned::from(create_service_portal().map_err(|error| context(error.into()))?);
-    let connect_only = Owned::new(sys_duplicate(portal.id(), R::READ, R::new())?);
-    link_object(caps.service_publish, name, connect_only.id()).map_err(context)?;
+    let publisher = env::capability(CAP_SERVICE_PUBLISH).ok_or_else(|| Error::access_denied("no service publisher".into()))?;
+    let portal = create_service_portal().map_err(|error| context(error.into()))?;
+    let connect_only = Handle::from_id(sys_duplicate(portal.id(), R::READ, R::new())?);
+    link_object(publisher.id, name, connect_only.id()).map_err(context)?;
     Ok(portal)
 }

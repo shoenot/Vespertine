@@ -12,6 +12,11 @@ use vconfig::manifest::{
     validate_component,
 };
 use vconfig::policy::parse_policy;
+use vconfig::programs::{
+    SystemProgram,
+    bundle_path,
+    parse_program,
+};
 use vespertine_abi::packet::MAX_FRAME_BODY;
 use vespertine_abi::tag::*;
 use vespertine_abi::{
@@ -60,6 +65,7 @@ use crate::handle::Owned;
 use crate::issue::{
     self,
     Account,
+    Identity,
 };
 use crate::plan::{
     self,
@@ -70,7 +76,8 @@ use crate::plan::{
 };
 use crate::session::LaunchAuthority;
 
-const APP_MEMORY: usize = 2 * 1024 * 1024 * 1024;
+const MIB: usize = 1024 * 1024;
+const APP_MEMORY: usize = 2 * 1024 * MIB;
 
 const UNBUNDLED_POLICY: &str = "/System/Policy/Unbundled.toml";
 
@@ -80,7 +87,6 @@ const INTERPRETER: &str = "/System/Libraries/ld.so";
 const LIBRARIES: &str = "/System/Libraries";
 const LIBRARY_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
 const BUNDLE_RIGHTS: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
-const ADAPTER_MEMORY: usize = 8 * 1024 * 1024;
 
 struct Adapter {
     process: Process,
@@ -102,9 +108,10 @@ pub struct Launcher {
     pub log: Arc<SystemLog>,
     pub caps: BootCaps,
     pub view: Arc<Namespace>,
-    pub account: Account,
-    pub volumes: BootVolumes,
-    pub service_control: Owned,
+    pub volumes: Arc<BootVolumes>,
+    pub service_control: Arc<Owned>,
+    /// whose apps this launches. without one it launches system programs
+    pub account: Option<Account>,
 }
 
 pub struct Inputs {
@@ -148,10 +155,47 @@ impl Program {
 pub struct Prepared {
     pub program: Program,
     pub plan: LaunchPlan,
+    pub memory: usize,
 }
 
 impl Launcher {
+    pub fn for_account(&self, account: Account) -> Self {
+        Self {
+            adapters: Adapters::default(),
+            log: self.log.clone(),
+            caps: self.caps,
+            view: self.view.clone(),
+            volumes: self.volumes.clone(),
+            service_control: self.service_control.clone(),
+            account: Some(account),
+        }
+    }
+
+    pub fn identity(&self) -> Identity { self.account.as_ref().map_or(issue::system(), |account| account.identity) }
+
+    fn account(&self) -> Result<&Account, Error> {
+        self.account.as_ref().ok_or_else(|| Error::access_denied("a system launcher only starts system programs".into()))
+    }
+
+    fn system_program(&self, name: &str) -> Result<(SystemProgram, Owned), Error> {
+        validate_component(name, "program name").map_err(config_error)?;
+        let bundle = bundle_path(name);
+        let path = format!("{bundle}/manifest.toml");
+        let program = parse_program(&self.read(&path)?, &path).map_err(config_error)?;
+        let image = Owned::open(&self.view, &format!("/Volumes/Root{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
+        Ok((program, image))
+    }
+
+    fn prepare_program(&self, name: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        let (SystemProgram { memory, grants, .. }, image) = self.system_program(name)?;
+        let plan = plan::plan_grants(&grants, &grants, caller, None)?;
+        Ok(Prepared { program: Program::File { name: name.into(), image, path: None }, plan, memory })
+    }
+
     fn prepare_named(&self, name: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        if self.account.is_none() {
+            return self.prepare_program(name, caller);
+        }
         validate_component(name, "program name").map_err(config_error)?;
         let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name)?;
         self.prepare_app(app, None, caller)
@@ -166,6 +210,9 @@ impl Launcher {
     }
 
     pub fn prepare_application(&self, id: &str, entrypoint: Option<&str>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        if self.account.is_none() {
+            return self.prepare_program(id, caller);
+        }
         self.prepare_app(self.application(id, entrypoint)?, None, caller)
     }
 
@@ -176,6 +223,7 @@ impl Launcher {
         image: Option<Owned>,
         path: Option<String>,
     ) -> Result<Prepared, Error> {
+        self.account()?;
         let program = if let Some(image) = image {
             validate_component(name, "program name").map_err(config_error)?;
             Program::File { name: name.into(), image, path: path.map(AbsPath::new).transpose()? }
@@ -186,7 +234,7 @@ impl Launcher {
         };
         let plan =
             LaunchPlan { root: Root::Spawn, binds: Vec::new(), accepts: Vec::new(), cwd: R::new(), arguments: R::new(), run: R::new() };
-        Ok(Prepared { program, plan })
+        Ok(Prepared { program, plan, memory: APP_MEMORY })
     }
 
     pub fn prepare_file(
@@ -196,6 +244,7 @@ impl Launcher {
         caller: Option<&LaunchPlan>,
         bundle_only: bool,
     ) -> Result<Option<Prepared>, Error> {
+        let account = self.account()?;
         validate_component(name, "program name").map_err(config_error)?;
         if let Some(app) = self.owning_app(name, &image)? {
             return self.prepare_app(app, Some(image), caller).map(Some);
@@ -215,8 +264,8 @@ impl Launcher {
         if policy.grants.binds.iter().any(|rule| rule.independent || rule.capability.as_deref() == Some("launch-unrestricted")) {
             return Err(Error::access_denied("independent and unrestricted grants require a bundle manifest".into()));
         }
-        let plan = plan::plan_grants(&policy.grants, &policy.grants, caller, &self.account)?;
-        Ok(Some(Prepared { plan, program: Program::File { name: name.into(), image, path: None } }))
+        let plan = plan::plan_grants(&policy.grants, &policy.grants, caller, Some(account))?;
+        Ok(Some(Prepared { plan, program: Program::File { name: name.into(), image, path: None }, memory: APP_MEMORY }))
     }
 
     fn prepare_app(&self, app: ResolvedApplication, image: Option<Owned>, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
@@ -236,7 +285,7 @@ impl Launcher {
             text => parse_policy(&text?, &policy_path).map_err(config_error)?,
         };
 
-        let plan = plan::plan(&manifest, &policy, caller, &self.account)?;
+        let plan = plan::plan(&manifest, &policy, caller, Some(self.account()?))?;
         if plan.binds.iter().any(|bind| matches!(bind, PlannedBind::Capability { spec, .. } if spec.name == "launch-unrestricted")) {
             let path = format!("{}/bin/{}", app.bundle, app.binary);
             if caller.is_some() ||
@@ -247,7 +296,7 @@ impl Launcher {
                 return Err(Error::access_denied("unrestricted launcher requires a trusted installed entrypoint".into()));
             }
         }
-        Ok(Prepared { plan, program: Program::App { app, image } })
+        Ok(Prepared { plan, program: Program::App { app, image }, memory: APP_MEMORY })
     }
 
     fn owning_app(&self, name: &str, image: &Owned) -> Result<Option<ResolvedApplication>, Error> {
@@ -270,7 +319,7 @@ impl Launcher {
     }
 
     pub fn realize(self: &Arc<Self>, prepared: Prepared, mut inputs: Inputs) -> Result<ChildSpec, Error> {
-        let Prepared { program, plan } = prepared;
+        let Prepared { program, plan, memory } = prepared;
         let label = String::from(program.label());
         let (name, image, exec_path, bundle) = match program {
             Program::App { app, image } => {
@@ -339,14 +388,15 @@ impl Launcher {
                     trees.push((path.clone(), *rights));
                 },
                 PlannedBind::Home { rights } => {
-                    let source = issue::export_home(self.volumes.root().handle.id(), &self.view, &self.account, *rights)?;
-                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&self.account.home)?, source });
-                    trees.push((self.account.home.clone(), *rights));
+                    let account = self.account()?;
+                    let source = issue::export_home(self.volumes.root().handle.id(), &self.view, account, *rights)?;
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&account.home)?, source });
+                    trees.push((account.home.clone(), *rights));
                 },
                 PlannedBind::System { rights } => {
                     let mut keep = Vec::new();
                     if account_rights.is_some() {
-                        keep.push(self.account.root.as_str());
+                        keep.push(self.account()?.root.as_str());
                     }
                     if dynamic {
                         keep.push(LIBRARIES);
@@ -354,9 +404,10 @@ impl Launcher {
                     self.bind_system(*rights, &keep, &mut bindings, &mut trees)?;
                 },
                 PlannedBind::Account { rights } => {
-                    let source = issue::export(self.volumes.root().handle.id(), &self.view, &self.account.root, *rights)?;
-                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&self.account.root)?, source });
-                    trees.push((self.account.root.clone(), *rights));
+                    let root = &self.account()?.root;
+                    let source = issue::export(self.volumes.root().handle.id(), &self.view, root, *rights)?;
+                    bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(root)?, source });
+                    trees.push((root.clone(), *rights));
                 },
                 PlannedBind::Service(name) => {
                     bindings.push(boot::service_binding(&self.view, name)?);
@@ -427,8 +478,8 @@ impl Launcher {
             name,
             exec_path,
             image,
-            identity: self.account.identity,
-            pool: create_pool(self.caps.memory, APP_MEMORY)?,
+            identity: self.identity(),
+            pool: create_pool(self.caps.memory, memory)?,
             view,
             slots,
             stdio: Stdio { source: inputs.source, sink: inputs.sink, report: inputs.report },
@@ -442,18 +493,23 @@ impl Launcher {
         })
     }
 
-    pub fn launch_local(self: &Arc<Self>, name: &str, log: &Arc<SystemLog>) -> Result<Process, Error> {
+    pub fn launch_local(self: &Arc<Self>, name: &str, offered: Vec<Slot>) -> Result<Process, Error> {
         let prepared = self.prepare_named(name, None)?;
-        if prepared.plan.accepts.iter().any(|accept| !accept.optional) {
+        let supplied = |tag| offered.iter().any(|slot| slot.tag == tag);
+        if prepared.plan.accepts.iter().any(|accept| !accept.optional && !accept.spec.slots.iter().all(|&(tag, _)| supplied(tag))) {
             return Err(Error::invalid_argument(format!("'{name}' requires caller-supplied capabilities")));
         }
+        let report = match &self.account {
+            Some(_) => Some(report_to_log(name, self.log.clone())?),
+            None => Owned::duplicate(env::report(), R::WRITE)?,
+        };
         let inputs = Inputs {
             source: Owned::duplicate(env::source(), R::READ)?,
             sink: Owned::duplicate(env::sink(), R::WRITE)?,
-            report: Some(report_to_log(name, log.clone())?),
+            report,
             root: None,
             cwd: None,
-            offered: Vec::new(),
+            offered,
             invocation_name: name.into(),
             adapter_data: Vec::new(),
             runtime: String::new(),
@@ -537,10 +593,7 @@ impl Launcher {
         Ok(())
     }
 
-    pub fn read(&self, path: &str) -> Result<String, Error> {
-        let file = Owned::open(&self.view, &format!("/Volumes/Root{path}"), R::READ)?;
-        Ok(std::io::read_to_string(File::from(file))?)
-    }
+    pub fn read(&self, path: &str) -> Result<String, Error> { boot::read_root(&self.view, path) }
 
     fn system_capability(&self, tag: CapabilityID, rights: R) -> Result<Owned, Error> {
         let handle = match tag {
@@ -552,6 +605,8 @@ impl Launcher {
                 sys_duplicate(self.caps.procman, rights, R::new())?
             },
             CAP_SERVICE_CONTROL => sys_duplicate(self.service_control.id(), rights, R::new())?,
+            CAP_LOG_READER => sys_duplicate(self.caps.log, rights, R::new())?,
+            CAP_SERVICE_PUBLISH => sys_duplicate(self.caps.service_publish, rights, R::new())?,
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))
@@ -573,6 +628,7 @@ impl Launcher {
     }
 
     fn adapt(&self, helper: &str, app_id: &str, data: &[u8]) -> Result<Vec<u8>, Error> {
+        let account = self.account()?;
         let slot = {
             let mut sessions = self.adapters.sessions.lock();
             sessions.entry(helper.into()).or_insert_with(|| Arc::new(Mutex::new(None))).clone()
@@ -581,10 +637,10 @@ impl Launcher {
         let mut reused = session.is_some();
         loop {
             if session.is_none() {
-                *session = Some(self.start_adapter(helper)?);
+                *session = Some(self.start_adapter(helper, account)?);
             }
             let adapter = session.as_mut().unwrap();
-            match adapter.client.prepare(app_id, &self.account.name, &self.account.home, data) {
+            match adapter.client.prepare(app_id, &account.name, &account.home, data) {
                 Ok(env) => return Ok(env),
                 // A rejected request leaves the protocol synchronized.
                 Err(error) if error.kind == ErrorKind::Application => return Err(error),
@@ -602,8 +658,8 @@ impl Launcher {
         }
     }
 
-    fn start_adapter(&self, helper: &str) -> Result<Adapter, Error> {
-        let config = format!("{}/Config", self.account.root);
+    fn start_adapter(&self, helper: &str, account: &Account) -> Result<Adapter, Error> {
+        let config = format!("{}/Config", account.root);
         let rights = R::TRAVERSE | R::LIST | R::READ;
 
         let source = match issue::export(self.volumes.root().handle.id(), &self.view, &config, rights) {
@@ -613,16 +669,15 @@ impl Launcher {
         };
         let delegation = if matches!(&source, BindingSource::Directory) { Delegation::Inheritable } else { Delegation::Local };
 
-        let path = format!("/Volumes/Root/System/Core/{helper}");
         let (session, child) = Socket::new_pair()?;
-        let image = Owned::open(&self.view, &path, R::READ | R::EXECUTE)?;
+        let (program, image) = self.system_program(helper)?;
 
         let spec = ChildSpec {
             name: helper.into(),
             exec_path: None,
             image: Image::Static(image),
-            identity: self.account.identity,
-            pool: boot::create_pool(self.caps.memory, ADAPTER_MEMORY)?,
+            identity: account.identity,
+            pool: boot::create_pool(self.caps.memory, program.memory)?,
             view: View::Build {
                 bindings: vec![Binding { at: AbsPath::new("/Config")?, source, delegation }],
                 cwd: AbsPath::new("/")?,

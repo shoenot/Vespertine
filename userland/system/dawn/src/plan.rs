@@ -44,6 +44,14 @@ pub const CATALOG: &[CapSpec] = &[
     CapSpec { name: "service-control", supplier: Supplier::Dawn, slots: &[(CAP_SERVICE_CONTROL, R::READ)] },
 ];
 
+/// only for system programs
+pub const SYSTEM_CATALOG: &[CapSpec] = &[
+    CapSpec { name: "log-reader", supplier: Supplier::Dawn, slots: &[(CAP_LOG_READER, R::READ)] },
+    CapSpec { name: "service-publisher", supplier: Supplier::Dawn, slots: &[(CAP_SERVICE_PUBLISH, R::CREATE)] },
+    CapSpec { name: "service-portal", supplier: Supplier::Caller, slots: &[(CAP_SERVICE_SERVE, R::MUTATE)] },
+    CapSpec { name: "ready", supplier: Supplier::Caller, slots: &[(CAP_READY, R::MUTATE)] },
+];
+
 #[derive(Debug)]
 pub enum PlannedBind {
     Service(String),
@@ -110,19 +118,27 @@ pub fn config_error(error: ConfigError) -> Error {
     }
 }
 
-pub fn plan(manifest: &AppManifest, policy: &AppPolicy, caller: Option<&LaunchPlan>, account: &Account) -> Result<LaunchPlan, Error> {
+pub fn plan(
+    manifest: &AppManifest,
+    policy: &AppPolicy,
+    caller: Option<&LaunchPlan>,
+    account: Option<&Account>,
+) -> Result<LaunchPlan, Error> {
     if policy.app != manifest.application.id {
         return Err(Error::access_denied("launch policy names a different application".into()));
     }
     plan_grants(&manifest.grants, &policy.grants, caller, account)
 }
 
-pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>, account: &Account) -> Result<LaunchPlan, Error> {
+pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>, account: Option<&Account>) -> Result<LaunchPlan, Error> {
     // a tree or device may be placed at several paths, but never twice at the same one
     let mut placed: Vec<(BindKey, String)> = Vec::with_capacity(wants.binds.len());
     let mut binds = Vec::with_capacity(wants.binds.len());
     for want in &wants.binds {
         let key = want.key().map_err(config_error)?;
+        if account.is_none() && matches!(key, BindKey::Home | BindKey::Account | BindKey::System) {
+            return Err(Error::invalid_argument(format!("a system program cannot bind {key:?}")));
+        }
         let allow = match allowed_bind(&allows.binds, &key, want.independent) {
             Ok(rule) => rule,
             Err(_) if want.optional => continue,
@@ -160,7 +176,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
                 } else {
                     delegation(want.delegation.unwrap_or_default()).min(delegation(allow.delegation.unwrap_or_default()))
                 };
-                PlannedBind::Capability { spec: spec(name, Supplier::Dawn)?, scope, delegation }
+                PlannedBind::Capability { spec: spec(name, Supplier::Dawn, account)?, scope, delegation }
             },
             BindKey::Device(name) => {
                 validate_component(name, "device name").map_err(config_error)?;
@@ -232,7 +248,7 @@ pub fn plan_grants(wants: &Grants, allows: &Grants, caller: Option<&LaunchPlan>,
             return Err(Error::access_denied(format!("policy does not allow accepting '{}'", want.capability)));
         };
         accepts.push(PlannedAccept {
-            spec: spec(&want.capability, Supplier::Caller)?,
+            spec: spec(&want.capability, Supplier::Caller, account)?,
             optional: want.optional,
             delegation: delegation(want.delegation).min(delegation(allow.delegation)),
         });
@@ -286,8 +302,13 @@ fn allowed_bind<'a>(allows: &'a [BindRule], key: &BindKey, independent: bool) ->
         .ok_or_else(|| Error::access_denied(format!("policy does not allow binding {key:?} with independent={independent}").into()))
 }
 
-fn spec(name: &str, supplier: Supplier) -> Result<&'static CapSpec, Error> {
-    let spec = CATALOG.iter().find(|spec| spec.name == name).ok_or_else(|| Error::not_found(format!("unknown capability '{name}'")))?;
+fn spec(name: &str, supplier: Supplier, account: Option<&Account>) -> Result<&'static CapSpec, Error> {
+    let system = if account.is_none() { SYSTEM_CATALOG } else { &[] };
+    let spec = CATALOG
+        .iter()
+        .chain(system)
+        .find(|spec| spec.name == name)
+        .ok_or_else(|| Error::not_found(format!("unknown capability '{name}'")))?;
     if spec.supplier != supplier {
         let place = if supplier == Supplier::Dawn { "[[bind]]" } else { "[[accept]]" };
         return Err(Error::invalid_argument(format!("capability '{name}' cannot appear in {place}")));
@@ -339,15 +360,15 @@ pub fn rights(names: &[String]) -> Result<R, Error> {
 }
 
 impl LaunchPlan {
-    fn tree_limit(&self, path: &str, account: &Account) -> R {
+    fn tree_limit(&self, path: &str, account: Option<&Account>) -> R {
         let mut best: Option<(usize, R)> = None;
 
         for bind in &self.binds {
-            let (root, rights) = match bind {
-                PlannedBind::Tree { path, rights, scope: Scope::Shared, .. } => (path.as_str(), *rights),
-                PlannedBind::Account { rights } => (account.root.as_str(), *rights),
-                PlannedBind::Home { rights } => (account.home.as_str(), *rights),
-                PlannedBind::System { rights } => ("/", *rights),
+            let (root, rights) = match (bind, account) {
+                (PlannedBind::Tree { path, rights, scope: Scope::Shared, .. }, _) => (path.as_str(), *rights),
+                (PlannedBind::Account { rights }, Some(account)) => (account.root.as_str(), *rights),
+                (PlannedBind::Home { rights }, Some(account)) => (account.home.as_str(), *rights),
+                (PlannedBind::System { rights }, _) => ("/", *rights),
                 _ => continue,
             };
 
@@ -365,12 +386,12 @@ impl LaunchPlan {
         best.map_or(R::new(), |(_, rights)| rights)
     }
 
-    fn permits(&self, child: &mut PlannedBind, account: &Account) -> bool {
+    fn permits(&self, child: &mut PlannedBind, account: Option<&Account>) -> bool {
         match child {
             PlannedBind::Tree { scope: Scope::Independent, .. } | PlannedBind::Capability { scope: Scope::Independent, .. } => true,
             PlannedBind::Tree { path, rights, .. } => narrow_tree(rights, self.tree_limit(path, account)),
-            PlannedBind::Home { rights } => narrow_tree(rights, self.tree_limit(&account.home, account)),
-            PlannedBind::Account { rights } => narrow_tree(rights, self.tree_limit(&account.root, account)),
+            PlannedBind::Home { rights } => account.is_some_and(|home| narrow_tree(rights, self.tree_limit(&home.home, account))),
+            PlannedBind::Account { rights } => account.is_some_and(|root| narrow_tree(rights, self.tree_limit(&root.root, account))),
             PlannedBind::System { rights } => {
                 let limit = self.binds.iter().find_map(|bind| match bind {
                     PlannedBind::System { rights } => Some(*rights),

@@ -1,0 +1,7 @@
+[package]
+id = "os.vespertine.auth"
+name = "auth"
+version = "@git"
+
+[bundle]
+kind = "system"

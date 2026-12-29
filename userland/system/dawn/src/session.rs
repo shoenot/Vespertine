@@ -111,8 +111,8 @@ fn serve(bytes: [u8; 8], endpoint: Arc<Endpoint>) -> Result<(), Error> {
         .stack_size(SESSION_STACK)
         .spawn(move || {
             let serve = || -> Result<(), Error> {
-                if caller.info()?.user != launcher.account.identity.user() {
-                    return Err(Error::access_denied("launcher caller is outside the desktop account".into()));
+                if caller.info()?.user != launcher.identity().user() {
+                    return Err(Error::access_denied("launcher caller has a different identity".into()));
                 }
                 drop(caller);
                 let mut replies = ReplyWriter::new(&socket);

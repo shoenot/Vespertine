@@ -7,8 +7,10 @@ use vespertine_abi::{
     HandleID,
     ObjectType,
 };
-pub use vespertine_base::fs::OpenRequest;
-use vespertine_base::fs::PathBase;
+pub use vespertine_base::fs::{
+    OpenRequest,
+    PathBase,
+};
 use vsys::sys_view_path;
 
 use crate::{

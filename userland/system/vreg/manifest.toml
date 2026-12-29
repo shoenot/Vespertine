@@ -1,0 +1,26 @@
+[application]
+name = "vreg"
+id = "os.vespertine.vreg"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "vreg"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+tree = "/System/Registry"
+rights = ["traverse", "list", "read"]
+
+[[bind]]
+tree = "/Programs"
+rights = ["traverse", "list", "read"]
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

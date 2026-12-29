@@ -1,0 +1,23 @@
+[application]
+name = "vlog"
+id = "os.vespertine.vlog"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "vlog"
+
+[[bind]]
+capability = "log-reader"
+delegation = "local"
+
+[[bind]]
+tree = "/System/Logs"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
+device = "Serial"
+rights = ["write"]
+
+[[accept]]
+capability = "ready"
+delegation = "local"

@@ -1,0 +1,7 @@
+[application]
+name = "posixer"
+id = "os.vespertine.posixer"
+memory_mib = 8
+
+[entrypoints.main]
+binary = "posixer"

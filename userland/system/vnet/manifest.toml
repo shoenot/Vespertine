@@ -1,0 +1,22 @@
+[application]
+name = "vnet"
+id = "os.vespertine.vnet"
+memory_mib = 64
+
+[entrypoints.main]
+binary = "vnet"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+device = "Link0"
+rights = ["read"]
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

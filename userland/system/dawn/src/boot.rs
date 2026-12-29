@@ -1,3 +1,5 @@
+use std::fs::File;
+
 use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
@@ -18,10 +20,6 @@ use vstd::fs::{
     link_object,
     open_directory_from,
 };
-use vstd::portal::{
-    self,
-    create_service_portal,
-};
 use vstd::prelude::*;
 use vstd::volume::{
     Volume,
@@ -38,22 +36,10 @@ use crate::construct::{
     AbsPath,
     Binding,
     BindingSource,
-    ChildSpec,
-    Image,
-    Slot,
-    Stdio,
-    View,
-    construct,
 };
 use crate::handle::Owned;
-use crate::issue;
-use crate::service::Service;
 
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
-const READ_TREE: R = R::READ.union(R::TRAVERSE).union(R::LIST);
-const WRITE_TREE: R = READ_TREE.union(R::WRITE).union(R::CREATE).union(R::REMOVE);
-pub const READY_TIMEOUT_NS: u64 = 10_000_000_000;
-const MIB: usize = 1024 * 1024;
 
 pub struct Attached {
     pub info: VolumeInfo,
@@ -186,69 +172,6 @@ pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), 
     Ok(())
 }
 
-/// a system service with a fixed view
-/// trees are volume paths bound at the same path, objects are management-view paths bound at the same path
-pub struct Provider {
-    pub name: &'static str,
-    pub publishes: Option<&'static str>,
-    pub reads_log: bool,
-    pub retry_forever: bool,
-    pub memory: usize,
-    pub trees: &'static [(&'static str, R)],
-    pub services: &'static [&'static str],
-    pub devices: &'static [(&'static str, R)],
-    pub required: bool,
-}
-
-pub const PROVIDERS: &[Provider] = &[
-    Provider { 
-        name: "vlog",
-        publishes: None,
-        reads_log: true,
-        retry_forever: true,
-        memory: 16 * MIB, 
-        trees: &[("/System/Logs", WRITE_TREE)], 
-        services: &[], 
-        devices: &[("Serial", R::WRITE)],
-        required: false,
-    },
-    Provider { 
-        name: "auth",
-        publishes: Some("Auth"),
-        reads_log: false,
-        retry_forever: true,
-		memory: 16 * MIB,
-		trees: &[("/System/Accounts",
-		READ_TREE)],
-		services: &["Log"],
-		devices: &[] ,
-        required: true,
-    },
-    Provider {
-        name: "vreg",
-        publishes: Some("VRegistry"),
-        reads_log: false,
-        retry_forever: true,
-        memory: 16 * MIB,
-        trees: &[("/System/Registry", READ_TREE), ("/Programs", READ_TREE)],
-        services: &["Log"],
-        devices: &[],
-        required: true,
-    },
-];
-
-pub const NETWORK: Provider = Provider { 
-    name: "vnet",
-    publishes: Some("Network"),
-    reads_log: false,
-    retry_forever: false,
-	memory: 64 * MIB,
-	trees: &[],
-	services: &["Log"],
-	devices: &[("Link0", R::READ)],
-    required: false,
-};
-
 pub struct Running {
     pub name: String,
     pub process: Process,
@@ -260,73 +183,9 @@ pub fn readiness() -> Result<(Owned, Owned), Error> {
     Ok((event, grant))
 }
 
-pub fn begin(caps: &BootCaps, view: &Namespace, service: &Service) -> Result<(Process, Owned), Error> {
-    let context = |error: Error| error.context(format_args!("starting provider '{}'", service.provider.name));
-    let (event, ready) = readiness().map_err(context)?;
-    let spec = provider_spec(caps, view, service, ready).map_err(context)?;
-    let process = construct(caps.procman, spec).map_err(context)?;
-    Ok((process, event))
-}
-
-fn provider_spec(caps: &BootCaps, view: &Namespace, service: &Service, ready: Owned) -> Result<ChildSpec, Error> {
-    let provider = service.provider;
-    let mut bindings = Vec::with_capacity(provider.trees.len() + provider.services.len() + provider.devices.len());
-    for &(path, ceiling) in provider.trees {
-        bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(path)?, source: export_tree(view, path, ceiling)? });
-    }
-    for &name in provider.services {
-        bindings.push(service_binding(view, name)?);
-    }
-    for &(name, rights) in provider.devices {
-        bindings.push(device_binding(view, name, &format!("/Devices/{name}"), rights)?);
-    }
-
-    let executable = format!("/Volumes/Root/System/Core/{}", provider.name);
-    let executable = Owned::open(view, &executable, R::READ | R::EXECUTE)?;
-
-    let mut slots = vec![Slot {
-        delegation: Delegation::Inheritable,
-        tag: CAP_READY,
-        handle: ready,
-        rights: R::MUTATE,
-        descendant_rights: R::new(),
-    }];
-    if let Some(portal) = &service.portal {
-        slots.push(Slot {
-            delegation: Delegation::Local,
-            tag: CAP_SERVICE_SERVE,
-            handle: Owned::new(sys_duplicate(portal.id(), R::MUTATE, R::new())?),
-            rights: R::MUTATE,
-            descendant_rights: R::new(),
-        });
-    }
-    if provider.reads_log {
-        slots.push(Slot {
-            delegation: Delegation::Local,
-            tag: CAP_LOG_READER,
-            handle: Owned::new(sys_duplicate(caps.log, R::READ, R::new())?),
-            rights: R::READ,
-            descendant_rights: R::new(),
-        });
-    }
-
-    Ok(ChildSpec {
-        name: provider.name.into(),
-        exec_path: None,
-        image: Image::Static(executable),
-        identity: issue::system(),
-        pool: create_pool(caps.memory, provider.memory)?,
-        view: View::Build { bindings, cwd: AbsPath::new("/")?, cwd_below: R::new() },
-        slots,
-        stdio: Stdio { source: None, sink: Owned::duplicate(env::sink(), R::WRITE)?, report: Owned::duplicate(env::report(), R::WRITE)? },
-        invocation_name: provider.name.into(),
-        args: Vec::new(),
-        image_env: Vec::new(),
-        startup: Vec::new(),
-        caught: vespertine_abi::ProcSignalSet::EMPTY,
-        suspended: false,
-        task_group: None,
-    })
+pub fn read_root(view: &Namespace, path: &str) -> Result<String, Error> {
+    let file = Owned::open(view, &format!("/Volumes/Root{path}"), R::READ)?;
+    Ok(std::io::read_to_string(File::from(file))?)
 }
 
 pub fn export_tree(view: &Namespace, path: &str, ceiling: R) -> Result<BindingSource, Error> {

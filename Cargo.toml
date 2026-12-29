@@ -29,6 +29,7 @@ members = [
 
 	"userland/system/auth",
     "userland/system/dawn", 
+    "userland/system/svcmgr",
     "userland/system/vlog",
 	"userland/system/vreg",
 	"userland/system/posixer",

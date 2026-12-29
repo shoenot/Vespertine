@@ -1,0 +1,7 @@
+[package]
+id = "os.vespertine.vnet"
+name = "vnet"
+version = "@git"
+
+[bundle]
+kind = "system"

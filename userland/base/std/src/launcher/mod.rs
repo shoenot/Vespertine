@@ -21,6 +21,7 @@ pub use vespertine_base::process::SuspendedProcess;
 pub use vpacket::launcher::*;
 use vsys::sys_close;
 
+use crate::event::Event;
 use crate::fs::{
     open_directory_from,
     resolve_from,

@@ -10,6 +10,7 @@ bench = false
 [dependencies]
 vespertine-abi = { workspace = true }
 vstd = { workspace = true }
+vasync = { workspace = true }
 
 [lints]
 workspace = true

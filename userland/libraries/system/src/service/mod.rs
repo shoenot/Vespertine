@@ -38,6 +38,13 @@ packet_enum! {
 }
 
 packet_enum! {
+    pub enum Enablement: "vespertine.service.Enablement" {
+        Disabled = "disabled",
+        Enabled = "enabled",
+    }
+}
+
+packet_enum! {
     pub enum Outcome: "vespertine.service.Outcome" {
         Completed = "completed",
         Unchanged = "unchanged",
@@ -50,8 +57,8 @@ packet_enum! {
 pub const SERVICE_SUMMARY: RecordDescriptor = RecordDescriptor {
     id: TYPE_FIRST_RECORD,
     name: "vespertine.service.Summary",
-    version: 1,
-    fields: &[("name", TEXT), ("pid", TEXT), ("state", ENUM), ("since", DATETIME)],
+    version: 2,
+    fields: &[("name", TEXT), ("pid", TEXT), ("state", ENUM), ("since", DATETIME), ("enablement", ENUM)],
 };
 
 pub const SERVICE_OPERATION: RecordDescriptor = RecordDescriptor {
@@ -68,9 +75,17 @@ pub const OPERATE_REQUEST: RecordDescriptor = RecordDescriptor {
     fields: &[("name", TEXT), ("operation", ENUM), ("wait", NUMBER)],
 };
 
+pub const ENABLEMENT_REQUEST: RecordDescriptor = RecordDescriptor {
+    id: TYPE_FIRST_RECORD,
+    name: "vespertine.service.EnablementRequest",
+    version: 1,
+    fields: &[("name", TEXT), ("enablement", ENUM)],
+};
+
 pub const OP_LIST: u32 = 0x4C00;
 pub const OP_STATUS: u32 = 0x4C01;
 pub const OP_OPERATE: u32 = 0x4C02;
+pub const OP_SET_ENABLEMENT: u32 = 0x4C03;
 
 pub const NOT_FOUND: NonZeroU32 = NonZeroU32::new(1).unwrap();
 pub const INVALID_REQUEST: NonZeroU32 = NonZeroU32::new(2).unwrap();
@@ -87,21 +102,28 @@ pub struct ServiceSummary {
     pub pid: String,
     pub state: ServiceState,
     pub since: DateTimeValue,
+    pub enablement: Enablement,
 }
 
 impl ServiceSummary {
-    pub fn fields(&self) -> [Field<'_>; 4] {
-        [Field::Text(&self.name), Field::Text(&self.pid), self.state.field(), Field::DateTime(self.since)]
+    pub fn fields(&self) -> [Field<'_>; 5] {
+        [Field::Text(&self.name), Field::Text(&self.pid), self.state.field(), Field::DateTime(self.since), self.enablement.field()]
     }
 
     pub fn encode(&self) -> Result<Vec<u8>, Error> { Ok(encode_record(SERVICE_SUMMARY, &self.fields())?) }
 
     pub fn decode(value: &CallResult) -> Result<Self, Error> {
         let fields = SERVICE_SUMMARY.decode_result(value)?;
-        let [Field::Text(name), Field::Text(pid), state, Field::DateTime(since)] = fields.as_slice() else {
+        let [Field::Text(name), Field::Text(pid), state, Field::DateTime(since), enablement] = fields.as_slice() else {
             return Err(invalid("invalid service summary"));
         };
-        Ok(Self { name: (*name).into(), pid: (*pid).into(), state: ServiceState::from_field(state)?, since: *since })
+        Ok(Self {
+            name: (*name).into(),
+            pid: (*pid).into(),
+            state: ServiceState::from_field(state)?,
+            since: *since,
+            enablement: Enablement::from_field(enablement)?,
+        })
     }
 }
 
@@ -164,5 +186,25 @@ impl OperateRequest {
             return Err(invalid("invalid service operation request"));
         };
         Ok(Self { name: (*name).into(), operation: Operation::from_field(operation)?, wait: *wait == 1 })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct EnablementRequest {
+    pub name: String,
+    pub enablement: Enablement,
+}
+
+impl EnablementRequest {
+    pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        Ok(encode_record(ENABLEMENT_REQUEST, &[Field::Text(&self.name), self.enablement.field()])?)
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let fields = ENABLEMENT_REQUEST.decode_argument(bytes)?;
+        let [Field::Text(name), enablement] = fields.as_slice() else {
+            return Err(invalid("invalid service enablement request"));
+        };
+        Ok(Self { name: (*name).into(), enablement: Enablement::from_field(enablement)? })
     }
 }

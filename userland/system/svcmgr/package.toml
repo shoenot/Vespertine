@@ -1,0 +1,7 @@
+[package]
+id = "os.vespertine.svcmgr"
+name = "svcmgr"
+version = "@git"
+
+[bundle]
+kind = "system"

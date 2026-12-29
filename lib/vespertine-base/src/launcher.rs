@@ -61,6 +61,8 @@ pub enum Program<'a, H = HandleID> {
     Application(LaunchTarget),
     /// `path` is where the file was found, canonical in the caller's root. only spawn takes one
     File { name: &'a str, file: H, path: Option<&'a str> },
+    /// a system program, by the name of its definition. only system launchers have these
+    System(&'a str),
 }
 
 impl<'a, H> From<LaunchTarget> for Program<'a, H> {
@@ -222,6 +224,7 @@ impl<H: Into<HandleID>> Program<'_, H> {
                 let executable = offers.offer(file.into(), AccessRights::READ | AccessRights::EXECUTE)?;
                 Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: Some(executable), path: path.map(String::from) })
             },
+            Self::System(name) => Ok(ProgramOffer { name: name.into(), entrypoint: None, executable: None, path: None }),
         }
     }
 }

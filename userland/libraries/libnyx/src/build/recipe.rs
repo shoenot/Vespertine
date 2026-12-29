@@ -11,6 +11,11 @@ use std::path::{
 
 use serde::Deserialize;
 use vconfig::manifest::parse_manifest;
+use vconfig::programs::{
+    bundle_path,
+    parse_program,
+};
+use vconfig::services::parse_definition;
 
 use super::{
     flatten_links,
@@ -52,7 +57,18 @@ pub struct Build {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Bundle {}
+struct Bundle {
+    #[serde(default)]
+    kind: BundleKind,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum BundleKind {
+    #[default]
+    App,
+    System,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -148,12 +164,19 @@ impl Recipe {
         flatten_links(artifacts).map_err(Error::Invalid)?;
         let mut layout = Layout::default();
 
-        if self.bundle.is_some() {
+        if let Some(Bundle { kind }) = self.bundle {
             let manifest = source_dir.join("manifest.toml");
             let text = fs::read_to_string(&manifest).map_err(|e| host_err(&manifest, e))?;
-            let app = parse_manifest(&text, &manifest.display().to_string())?;
+            let description = manifest.display().to_string();
+            let app = parse_manifest(&text, &description)?;
 
-            let bundle = PathBuf::from("Programs").join(format!("{}.app", self.package.name));
+            let bundle = match kind {
+                BundleKind::App => PathBuf::from("Programs").join(format!("{}.app", self.package.name)),
+                BundleKind::System => {
+                    parse_program(&text, &description)?;
+                    PathBuf::from(&bundle_path(&self.package.name)[1..])
+                },
+            };
             layout.add(&bundle.join("manifest.toml"), Some(&manifest), "[bundle]")?;
 
             let binaries: BTreeSet<_> = app.entrypoints.values().map(|entry| &entry.binary).collect();
@@ -161,6 +184,13 @@ impl Recipe {
             for binary in binaries {
                 let path = Path::new("bin").join(binary);
                 layout.add(&bundle.join(&path), Some(&artifacts.join(path)), "[bundle]")?;
+            }
+
+            let service = source_dir.join("service.toml");
+            if kind == BundleKind::System && service.is_file() {
+                let text = fs::read_to_string(&service).map_err(|e| host_err(&service, e))?;
+                parse_definition(&text, &service.display().to_string())?;
+                layout.add(&bundle.join("service.toml"), Some(&service), "[bundle]")?;
             }
         }
 

@@ -70,14 +70,6 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
     compile(root, &all)?;
     let release = root.join("target").join(USERLAND_TARGET).join("release");
 
-    let staged = packages::RecipeStage::new(root, &system.join("package.toml"))?;
-    let bin = staged.artifacts.join("bin");
-    create_dir(&bin)?;
-    for name in &services {
-        copy_file(&release.join(name), &bin.join(name))?;
-    }
-    staged.finish(root, &system)?;
-
     let staged = packages::RecipeStage::new(root, &drivers.join("package.toml"))?;
     let bin = staged.artifacts.join("bin");
     create_dir(&bin)?;
@@ -86,12 +78,14 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
     }
     staged.finish(root, &drivers)?;
 
-    for name in apps {
-        let source = programs.join(&name);
+    // dawn boots from the ISO
+    let bundled = services.iter().filter(|name| *name != "dawn").map(|name| system.join(name));
+    for source in bundled.chain(apps.iter().map(|name| programs.join(name))) {
+        let name = source.file_name().expect("a crate directory has a name");
         let staged = packages::RecipeStage::new(root, &source.join("package.toml"))?;
         create_dir(&staged.artifacts.join("bin"))?;
         copy_file(
-            &release.join(&name),
+            &release.join(name),
             &staged.artifacts.join("bin").join(name),
         )?;
         staged.finish(root, &source)?;

@@ -1,6 +1,6 @@
 use vespertine_abi::{AccessRights, tag::CAP_SERVICE_CONTROL};
 use vstd::{Error, StdResult, env, packet::{ServiceClient, types::string::encode_text}, portal, socket::Socket};
-use vsystem::service::{MAX_SERVICE_NAME, OP_LIST, OP_OPERATE, OP_STATUS, OperateRequest, ServiceOperation, ServiceSummary};
+use vsystem::service::{EnablementRequest, MAX_SERVICE_NAME, OP_LIST, OP_OPERATE, OP_SET_ENABLEMENT, OP_STATUS, OperateRequest, ServiceOperation, ServiceSummary};
 
 
 pub struct ServiceManager(ServiceClient<Socket>);
@@ -25,6 +25,10 @@ impl ServiceManager {
     pub fn status(&mut self, name: &str) -> StdResult<ServiceSummary> {
         let name = encode_text(name, MAX_SERVICE_NAME)?;
         ServiceSummary::decode(&self.0.call(OP_STATUS, Some(&name))?)
+    }
+
+    pub fn set_enablement(&mut self, request: &EnablementRequest) -> StdResult<ServiceSummary> {
+        ServiceSummary::decode(&self.0.call(OP_SET_ENABLEMENT, Some(&request.encode()?))?)
     }
 
     pub fn operate(&mut self, request: &OperateRequest) -> StdResult<ServiceOperation> {

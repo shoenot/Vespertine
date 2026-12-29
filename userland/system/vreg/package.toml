@@ -1,0 +1,7 @@
+[package]
+id = "os.vespertine.vreg"
+name = "vreg"
+version = "@git"
+
+[bundle]
+kind = "system"

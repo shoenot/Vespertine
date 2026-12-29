@@ -26,7 +26,7 @@ macro_rules! impl_as_handle {
     };
 }
 
-impl_as_handle!(Socket, Process, TaskGroup,);
+impl_as_handle!(Socket, Process, TaskGroup, Event);
 
 impl AsHandle for Handle {
     fn as_handle(&self) -> HandleID { self.id() }

@@ -21,6 +21,10 @@ pub struct AppMetadata {
 
     #[serde(default)]
     pub version: Option<String>,
+
+    /// system programs only
+    #[serde(default)]
+    pub memory_mib: Option<usize>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
