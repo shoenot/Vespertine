@@ -2,6 +2,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use vasync::Handle;
+use vconfig::programs::bundle_path;
 use vconfig::services::RestartPolicy;
 use vespertine_abi::tag::{
     CAP_READY,
@@ -41,8 +42,9 @@ struct Child {
 
 impl Child {
     fn launch(service: &Service) -> StdResult<Self> {
+        let bundle = bundle_path(&service.definition.name);
         let (group, ready) = (TaskGroup::create()?, Event::create()?);
-        let mut exec = Exec::new(Program::System(&service.definition.name)).inherit_sink().inherit_report().task_group(&group).offer(
+        let mut exec = Exec::new(Program::System(&bundle)).inherit_sink().inherit_report().task_group(&group).offer(
             CAP_READY,
             &ready,
             R::MUTATE,

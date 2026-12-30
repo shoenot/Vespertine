@@ -8,16 +8,41 @@ pub struct DeviceMatch {
     pub device: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DeviceClass {
+    Network,
+}
+
+impl DeviceClass {
+    pub const ALL: &[Self] = &[Self::Network];
+
+    pub fn directory(self) -> &'static str {
+        match self {
+            Self::Network => "Network",
+        }
+    }
+
+    pub fn entry_prefix(self) -> &'static str {
+        match self {
+            Self::Network => "Link",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DriverDefinition {
-    pub executable: String,
-    pub publishes: String,
-    pub memory_mib: usize,
+    pub class: DeviceClass,
     #[serde(rename = "match")]
     pub matches: Vec<DeviceMatch>,
 }
 
 pub fn parse_driver(text: &str, description: &str) -> Result<DriverDefinition, ConfigError> {
-    toml::from_str(text).map_err(|error| ConfigError::parse(format!("invalid driver definition {description}: {error}")))
+    let driver: DriverDefinition =
+        toml::from_str(text).map_err(|error| ConfigError::parse(format!("invalid driver definition {description}: {error}")))?;
+    if driver.matches.is_empty() {
+        return Err(ConfigError::invalid(format!("{description} matches no devices")));
+    }
+    Ok(driver)
 }

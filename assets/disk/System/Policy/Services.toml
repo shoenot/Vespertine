@@ -1,3 +1,4 @@
 [enabled]
 vlog = true
 vnet = true
+devmgr = true

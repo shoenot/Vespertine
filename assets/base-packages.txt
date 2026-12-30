@@ -16,6 +16,7 @@ core.vespertine.dusk
 core.vespertine.gloam
 os.vespertine.auth
 os.vespertine.posixer
+os.vespertine.devmgr
 os.vespertine.svcmgr
 os.vespertine.vlog
 os.vespertine.vnet

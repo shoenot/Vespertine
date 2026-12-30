@@ -7,6 +7,12 @@ use crate::policy::Grants;
 
 const MIB: usize = 1024 * 1024;
 
+pub const DRIVERS: &str = "/System/Drivers";
+
+pub fn driver_path(name: &str) -> String { format!("{DRIVERS}/{name}.sys") }
+
+pub fn bundle_name(path: &str) -> Option<&str> { path.rsplit('/').next()?.strip_suffix(".sys") }
+
 /// what a `.sys` bundle's manifest says about launching it. being installed is its approval
 #[derive(Debug, Clone)]
 pub struct SystemProgram {

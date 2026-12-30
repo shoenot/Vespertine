@@ -83,6 +83,7 @@ async fn boot_system(handle: Handle) -> Result<(), Error> {
     let view = Arc::new(boot::management_view(&caps, root.handle.id())?);
     let sysinfo = Owned::new(vol_inventory.create_system_info(root.info.attachment)?);
     boot::publish_kernel_objects(&caps, sysinfo.id())?;
+    boot::create_device_classes(&view)?;
 
     for driver in drivers::start_drivers(&handle, &caps, &view, &log).await? {
         watch(&handle, &log, LogLevel::Info, driver);

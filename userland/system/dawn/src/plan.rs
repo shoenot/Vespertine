@@ -50,6 +50,8 @@ pub const SYSTEM_CATALOG: &[CapSpec] = &[
     CapSpec { name: "service-publisher", supplier: Supplier::Dawn, slots: &[(CAP_SERVICE_PUBLISH, R::CREATE)] },
     CapSpec { name: "service-portal", supplier: Supplier::Caller, slots: &[(CAP_SERVICE_SERVE, R::MUTATE)] },
     CapSpec { name: "ready", supplier: Supplier::Caller, slots: &[(CAP_READY, R::MUTATE)] },
+    CapSpec { name: "device-inventory", supplier: Supplier::Dawn, slots: &[(CAP_BOOT_DEVICE_INVENTORY, R::READ.union(R::CREATE))] },
+    CapSpec { name: "driver-device", supplier: Supplier::Caller, slots: &[(CAP_DRIVER_DEVICE, R::READ.union(R::WRITE).union(R::MUTATE))], },
 ];
 
 #[derive(Debug)]
@@ -329,8 +331,13 @@ fn device_rights(want: &BindRule, allow: &BindRule) -> Result<R, Error> {
     if approved.is_empty() {
         return Err(Error::access_denied("no device rights were approved".into()));
     }
-    if !(R::READ | R::WRITE | R::MUTATE).contains(approved) {
-        return Err(Error::invalid_argument("device rights are some of read, write and mutate".into()));
+    let allowed = if approved.contains(R::TRAVERSE) {
+        R::TRAVERSE | R::LIST | R::READ | R::WRITE | R::CREATE | R::REMOVE
+    } else {
+        R::READ | R::WRITE | R::MUTATE
+    };
+    if !allowed.contains(approved) {
+        return Err(Error::invalid_argument("unsupported rights for a device or device directory".into()));
     }
     Ok(approved)
 }
@@ -422,12 +429,13 @@ impl LaunchPlan {
                 for bind in &self.binds {
                     match bind {
                         PlannedBind::Device { name: held, rights, .. } if held == name => limit = limit | *rights,
-                        PlannedBind::System { .. } => limit = limit | R::READ | R::WRITE,
+                        PlannedBind::System { .. } => limit = limit | R::READ | R::WRITE | R::TRAVERSE | R::LIST,
                         _ => {},
                     }
                 }
+                let directory = rights.contains(R::TRAVERSE);
                 *rights = *rights & limit;
-                !rights.is_empty()
+                !rights.is_empty() && rights.contains(R::TRAVERSE) == directory
             },
         }
     }

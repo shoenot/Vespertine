@@ -13,9 +13,7 @@ use vconfig::manifest::{
 };
 use vconfig::policy::parse_policy;
 use vconfig::programs::{
-    SystemProgram,
-    bundle_path,
-    parse_program,
+    SystemProgram, bundle_name, bundle_path, parse_program,
 };
 use vespertine_abi::packet::MAX_FRAME_BODY;
 use vespertine_abi::tag::*;
@@ -177,24 +175,26 @@ impl Launcher {
         self.account.as_ref().ok_or_else(|| Error::access_denied("a system launcher only starts system programs".into()))
     }
 
-    fn system_program(&self, name: &str) -> Result<(SystemProgram, Owned), Error> {
+    fn system_program(&self, bundle: &str) -> Result<(String, SystemProgram, Owned), Error> {
+        let bundle = AbsPath::new(bundle)?;
+        let bundle = bundle.as_str();
+        let name = bundle_name(bundle).ok_or_else(|| Error::invalid_argument(format!("'{bundle}' is not a system bundle")))?;
         validate_component(name, "program name").map_err(config_error)?;
-        let bundle = bundle_path(name);
         let path = format!("{bundle}/manifest.toml");
         let program = parse_program(&self.read(&path)?, &path).map_err(config_error)?;
         let image = Owned::open(&self.view, &format!("/Volumes/Root{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
-        Ok((program, image))
+        Ok((name.into(), program, image))
     }
 
-    fn prepare_program(&self, name: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
-        let (SystemProgram { memory, grants, .. }, image) = self.system_program(name)?;
+    fn prepare_program(&self, bundle: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
+        let (name, SystemProgram { memory, grants, .. }, image) = self.system_program(bundle)?;
         let plan = plan::plan_grants(&grants, &grants, caller, None)?;
-        Ok(Prepared { program: Program::File { name: name.into(), image, path: None }, plan, memory })
+        Ok(Prepared { program: Program::File { name, image, path: None }, plan, memory })
     }
 
     fn prepare_named(&self, name: &str, caller: Option<&LaunchPlan>) -> Result<Prepared, Error> {
         if self.account.is_none() {
-            return self.prepare_program(name, caller);
+            return self.prepare_program(&bundle_path(name), caller);
         }
         validate_component(name, "program name").map_err(config_error)?;
         let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name)?;
@@ -543,7 +543,7 @@ impl Launcher {
         });
         trees.push(("/Services".into(), below));
 
-        let (here, below) = (R::TRAVERSE | R::LIST, R::READ | R::WRITE);
+        let (here, below) = (R::TRAVERSE | R::LIST, R::TRAVERSE | R::LIST | R::READ | R::WRITE);
         let devices = Owned::new(vsys::sys_duplicate(self.caps.devices_tree, here, below)?);
         bindings.push(Binding {
             delegation: Delegation::Inheritable,
@@ -607,6 +607,7 @@ impl Launcher {
             CAP_SERVICE_CONTROL => sys_duplicate(self.service_control.id(), rights, R::new())?,
             CAP_LOG_READER => sys_duplicate(self.caps.log, rights, R::new())?,
             CAP_SERVICE_PUBLISH => sys_duplicate(self.caps.service_publish, rights, R::new())?,
+            CAP_BOOT_DEVICE_INVENTORY => sys_duplicate(self.caps.dev_inventory, rights, R::new())?,
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))
@@ -670,7 +671,7 @@ impl Launcher {
         let delegation = if matches!(&source, BindingSource::Directory) { Delegation::Inheritable } else { Delegation::Local };
 
         let (session, child) = Socket::new_pair()?;
-        let (program, image) = self.system_program(helper)?;
+        let (_, program, image) = self.system_program(&bundle_path(helper))?;
 
         let spec = ChildSpec {
             name: helper.into(),

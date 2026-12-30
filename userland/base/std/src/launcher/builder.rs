@@ -10,6 +10,8 @@ use vespertine_base::launcher::{
 
 use super::*;
 
+use crate::device::Device;
+
 pub trait AsHandle {
     fn as_handle(&self) -> HandleID;
 }
@@ -26,7 +28,7 @@ macro_rules! impl_as_handle {
     };
 }
 
-impl_as_handle!(Socket, Process, TaskGroup, Event);
+impl_as_handle!(Socket, Process, TaskGroup, Event, Device);
 
 impl AsHandle for Handle {
     fn as_handle(&self) -> HandleID { self.id() }

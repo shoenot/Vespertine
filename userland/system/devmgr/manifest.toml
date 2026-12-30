@@ -1,0 +1,30 @@
+[application]
+name = "devmgr"
+id = "os.vespertine.devmgr"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "devmgr"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+capability = "launch"
+delegation = "local"
+
+[[bind]]
+capability = "device-inventory"
+delegation = "local"
+
+[[bind]]
+device = "Network"
+rights = ["traverse", "list", "create", "remove"]
+
+[[bind]]
+tree = "/System/Drivers"
+rights = ["traverse", "list", "read"]
+
+[[accept]]
+capability = "ready"
+delegation = "local"

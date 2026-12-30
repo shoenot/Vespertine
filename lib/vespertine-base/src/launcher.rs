@@ -61,7 +61,7 @@ pub enum Program<'a, H = HandleID> {
     Application(LaunchTarget),
     /// `path` is where the file was found, canonical in the caller's root. only spawn takes one
     File { name: &'a str, file: H, path: Option<&'a str> },
-    /// a system program, by the name of its definition. only system launchers have these
+    /// a system program, by bundle path. only system launchers have these
     System(&'a str),
 }
 

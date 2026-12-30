@@ -1,5 +1,6 @@
 use std::fs::File;
 
+use vconfig::drivers::DeviceClass;
 use vespertine_abi::tag::*;
 use vespertine_abi::{
     AccessRights as R,
@@ -17,8 +18,7 @@ use vstd::exec::{
     NamespaceSource,
 };
 use vstd::fs::{
-    link_object,
-    open_directory_from,
+    PathBase, link_object, open_directory_from,
 };
 use vstd::prelude::*;
 use vstd::volume::{
@@ -40,6 +40,7 @@ use crate::construct::{
 use crate::handle::Owned;
 
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
+const DEVICES: R = R::TRAVERSE.union(R::LIST).union(R::CREATE).union(R::REMOVE);
 
 pub struct Attached {
     pub info: VolumeInfo,
@@ -153,8 +154,8 @@ pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Err
             NamespaceBinding {
                 delegation: Delegation::Inheritable,
                 destination: "/Devices",
-                source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: R::READ | R::WRITE },
-                ceiling: R::TRAVERSE | R::LIST,
+                source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: DEVICES | R::READ | R::WRITE },
+                ceiling: DEVICES,
             },
         ],
     )
@@ -189,9 +190,12 @@ pub fn read_root(view: &Namespace, path: &str) -> Result<String, Error> {
 }
 
 pub fn export_tree(view: &Namespace, path: &str, ceiling: R) -> Result<BindingSource, Error> {
+    export_path(view, &format!("/Volumes/Root{path}"), ceiling)
+}
+
+fn export_path(view: &Namespace, path: &str, ceiling: R) -> Result<BindingSource, Error> {
     let (here, below) = (ceiling.directory_operations(), ceiling);
-    let source = format!("/Volumes/Root{path}");
-    let dir = Owned::new(open_directory_from(&source, view.handle(), HandleID::NONE, here, below)?);
+    let dir = Owned::new(open_directory_from(path, view.handle(), HandleID::NONE, here, below)?);
     export_dir(&dir, here, below)
 }
 
@@ -233,10 +237,23 @@ pub fn service_binding(view: &Namespace, name: &str) -> Result<Binding, Error> {
 
 pub fn device_binding(view: &Namespace, name: &str, at: &str, rights: R) -> Result<Binding, Error> {
     let path = format!("/Devices/{name}");
-    let handle = Owned::open(view, &path, rights).map_err(|error| error.context(format_args!("binding device '{name}'")))?;
+    let source = if rights.contains(R::TRAVERSE) {
+        export_path(view, &path, rights)
+    } else {
+        Owned::open(view, &path, rights).map(|handle| BindingSource::Object { handle, rights })
+    };
     Ok(Binding {
         delegation: Delegation::Inheritable,
         at: AbsPath::new(at)?,
-        source: BindingSource::Object { handle, rights },
+        source: source.map_err(|error| error.context(format_args!("binding device '{name}'")))?,
     })
+}
+
+pub fn create_device_classes(view: &Namespace) -> Result<(), Error> {
+    let base = PathBase { root: view.handle(), cwd: HandleID::NONE };
+    for class in DeviceClass::ALL {
+        let path = format!("/Devices/{}", class.directory());
+        base.create_dir(&path).map_err(|error| Error::from(error).context(format_args!("creating {path}")))?;
+    }
+    Ok(())
 }

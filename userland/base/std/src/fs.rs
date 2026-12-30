@@ -7,23 +7,28 @@ use vespertine_abi::{
     HandleID,
     ObjectType,
 };
+use vespertine_base::fs::{link, unlink};
 pub use vespertine_base::fs::{
     OpenRequest,
     PathBase,
+    read_dir,
+    watch,
 };
 use vsys::sys_view_path;
 
 use crate::{
-    Error,
-    env,
+    Error, StdResult, env,
 };
 
 const PATH_MAX: usize = 4096;
 
-pub fn resolve(path: &str, rights: AccessRights) -> Result<HandleID, Error> { resolve_from(path, env::root(), env::cwd(), rights) }
+pub fn resolve(path: &str, rights: AccessRights) -> StdResult<HandleID> { 
+    resolve_from(path, env::root(), env::cwd(), rights) 
+}
 
-pub fn resolve_from(path: &str, root: HandleID, cwd: HandleID, rights: AccessRights) -> Result<HandleID, Error> {
-    open_from(path, root, cwd, OpenRequest::any(rights)).map_err(|error| error.context(format_args!("cannot open '{path}'")))
+pub fn resolve_from(path: &str, root: HandleID, cwd: HandleID, rights: AccessRights) -> StdResult<HandleID> {
+    open_from(path, root, cwd, OpenRequest::any(rights))
+        .map_err(|error| error.context(format_args!("cannot open '{path}'")))
 }
 
 pub fn open_typed_from(
@@ -32,7 +37,7 @@ pub fn open_typed_from(
     cwd: HandleID,
     rights: AccessRights,
     expected: ObjectType,
-) -> Result<HandleID, Error> {
+) -> StdResult<HandleID> {
     open_from(path, root, cwd, OpenRequest::typed(expected, rights))
         .map_err(|error| error.context(format_args!("cannot open '{path}' as {expected:?} with {rights:?}")))
 }
@@ -43,21 +48,25 @@ pub fn open_directory_from(
     cwd: HandleID,
     rights: AccessRights,
     descendant_rights: AccessRights,
-) -> Result<HandleID, Error> {
+) -> StdResult<HandleID> {
     open_from(path, root, cwd, OpenRequest::directory(rights, descendant_rights))
 }
 
 /// links are refused unless it says otherwise
-pub fn open_from(path: &str, root: HandleID, cwd: HandleID, request: OpenRequest) -> Result<HandleID, Error> {
+pub fn open_from(path: &str, root: HandleID, cwd: HandleID, request: OpenRequest) -> StdResult<HandleID> {
     Ok(PathBase { root, cwd }.open(path, request)?.into_id())
 }
 
-pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> Result<(), Error> {
-    Ok(vespertine_base::fs::link(parent, name, object)?)
+pub fn link_object(parent: HandleID, name: &str, object: HandleID) -> StdResult<()> {
+    Ok(link(parent, name, object)?)
+}
+
+pub fn unlink_object(parent: HandleID, name: &str) -> StdResult<()> {
+    Ok(unlink(parent, name)?)
 }
 
 /// where `dir` is in its own namespace
-pub fn view_path(dir: HandleID) -> Result<String, Error> {
+pub fn view_path(dir: HandleID) -> StdResult<String> {
     let mut buffer = vec![0; PATH_MAX];
     let len = sys_view_path(dir, &mut buffer)?;
     buffer.truncate(len);

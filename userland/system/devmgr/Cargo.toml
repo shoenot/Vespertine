@@ -1,0 +1,20 @@
+[package]
+name = "devmgr"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "devmgr"
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vstd = { workspace = true }
+vsys = { workspace = true }
+vasync = { workspace = true }
+vconfig = { workspace = true }
+vsystem = { workspace = true }
+
+[lints]
+workspace = true

@@ -204,6 +204,12 @@ pub fn link(dir: HandleID, name: &str, object: HandleID) -> SyscallResult<()> {
     invoke(dir, DirectoryOp::Link { name: name.as_ptr() as usize, name_len: name.len(), handle_id: object }).map(drop)
 }
 
+pub fn unlink(dir: HandleID, name: &str) -> SyscallResult<()> {
+    invoke(dir, DirectoryOp::Unlink { name: name.as_ptr() as usize, name_len: name.len() }).map(drop)
+}
+
+pub fn watch(dir: HandleID) -> SyscallResult<Handle> { invoke(dir, DirectoryOp::Watch).map(owned) }
+
 pub fn read_dir(dir: HandleID) -> Result<ReadDir, Error> {
     let request_id = 1;
     let (source, sink) = Socket::new_pair()?;
