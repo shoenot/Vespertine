@@ -1,0 +1,22 @@
+[application]
+name = "rtl8111h"
+id = "drv.vespertine.rtl8111h"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "rtl8111h"
+
+[[bind]]
+service = "Log"
+
+[[accept]]
+capability = "driver-device"
+delegation = "local"
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

@@ -37,6 +37,7 @@ members = [
 	"userland/system/vnet",
 
 	"userland/drivers/e1000e",
+	"userland/drivers/rtl8111h",
 
 	"userland/programs/details",
     "userland/programs/dt", 

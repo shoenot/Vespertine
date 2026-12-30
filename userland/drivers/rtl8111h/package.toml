@@ -1,0 +1,8 @@
+[package]
+id = "drv.vespertine.rtl8111h"
+name = "rtl8111h"
+version = "0.1.0"
+description = "Realtek 8111h network driver"
+
+[bundle]
+kind = "driver"
