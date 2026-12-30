@@ -22,6 +22,7 @@ use crate::cpu::{
     current_core_mut,
 };
 use crate::drivers::keyboard;
+use crate::interrupts::IrqGuard;
 use crate::interrupts::extable::{
     fixup_exception,
     is_usercopy_fault,
@@ -102,6 +103,7 @@ fn terminate_user_fault(frame: &TrapFrame, code: u32, detail: usize) -> ! {
     } else {
         panic!("user fault without current process: {:#?}", frame);
     }
+    let _irq = IrqGuard::new();
     current_core_mut().scheduler.terminate_current_thread(code)
 }
 

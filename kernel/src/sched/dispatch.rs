@@ -24,6 +24,7 @@ use crate::cpu::{
     get_core_data_for,
     try_get_core_data_for,
 };
+use crate::interrupts::IrqGuard;
 use crate::process::Process;
 use crate::sched::block::ThreadWakeRegistration;
 use crate::sched::priority::ThreadPriority;
@@ -205,6 +206,8 @@ pub fn enqueue_ready_thread(thread: *mut Thread) {
     if thread.is_null() {
         return;
     }
+
+    let _irq = IrqGuard::new();
 
     unsafe {
         let this_core = current_core_id();

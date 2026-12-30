@@ -54,7 +54,10 @@ use crate::cpu::{
 use crate::executor::syscall_bridge::block_on;
 use crate::klogln;
 use crate::memory::vmm::FaultStep;
-use crate::process::current_process;
+use crate::process::{
+    current_process,
+    current_thread,
+};
 use crate::sync::IrqTicketLock;
 
 pub static PAGE_SIZE_4K: usize = PageSize::Size4K.bytes();
@@ -146,7 +149,7 @@ pub async fn fault_in_user(addr: usize, len: usize, write: bool) {
 /// run a user copy that must not sleep on a fault, because the caller holds a lock
 /// that reading the page in would need. a fault that needs I/O fails the copy instead
 pub fn without_fault_sleep<T>(copy: impl FnOnce() -> T) -> T {
-    let thread = unsafe { &*current_core_mut().scheduler.get_current_thread() };
+    let thread = unsafe { &*current_thread() };
     thread.fault_nosleep.fetch_add(1, Ordering::Relaxed);
     let result = copy();
     thread.fault_nosleep.fetch_sub(1, Ordering::Relaxed);
@@ -154,7 +157,7 @@ pub fn without_fault_sleep<T>(copy: impl FnOnce() -> T) -> T {
 }
 
 fn fault_sleep_forbidden() -> bool {
-    let thread = current_core_mut().scheduler.get_current_thread();
+    let thread = current_thread();
     !thread.is_null() && unsafe { (*thread).fault_nosleep.load(Ordering::Relaxed) } != 0
 }
 

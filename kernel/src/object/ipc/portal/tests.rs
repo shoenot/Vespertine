@@ -4,6 +4,7 @@ use core::task::{
     Context,
     Poll,
 };
+use crate::executor::waiter::AsyncWaiter;
 
 use vespertine_abi::{
     AccessRights,

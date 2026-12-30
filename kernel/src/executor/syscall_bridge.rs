@@ -26,6 +26,7 @@ use crate::object::invoke::{
     InvokeContext,
 };
 use crate::object::vfs::kernel_invoke;
+use crate::process::current_thread;
 use crate::sched::block::{
     ThreadWakeRegistration,
     WakeTarget,
@@ -72,7 +73,7 @@ pub fn handle_sys_invoke(handle: HandleID, invocation: Invocation) -> Result<usi
 
 pub fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
-    let tcb = current_core_mut().scheduler.get_current_thread();
+    let tcb = current_thread();
     let waker_inner = ThreadWaker::new(unsafe { Arc::clone(&(*tcb).wake_target) });
     let waker = waker_inner.clone().into();
     let mut context = Context::from_waker(&waker);
