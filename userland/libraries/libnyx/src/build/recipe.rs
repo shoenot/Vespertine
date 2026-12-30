@@ -14,7 +14,9 @@ use vconfig::manifest::parse_manifest;
 use vconfig::programs::{
     bundle_path,
     parse_program,
+    driver_path,
 };
+use vconfig::drivers::parse_driver;
 use vconfig::services::parse_definition;
 
 use super::{
@@ -68,6 +70,7 @@ enum BundleKind {
     #[default]
     App,
     System,
+    Driver,
 }
 
 #[derive(Deserialize)]
@@ -157,6 +160,16 @@ impl Layout {
 
         Ok(())
     }
+
+    fn add_tree(&mut self, dest: &Path, source: &Path, origin: &str) -> Result<()> {
+        self.add(dest, None, origin)?;
+        for path in walk(source)? {
+            let relative = path.strip_prefix(source).expect("walk stays below source");
+            let meta = fs::symlink_metadata(&path).map_err(|e| host_err(&path, e))?;
+            self.add(&dest.join(relative), (!meta.is_dir()).then_some(&path), origin)?;
+        }
+        Ok(())
+    }
 }
 
 impl Recipe {
@@ -176,6 +189,10 @@ impl Recipe {
                     parse_program(&text, &description)?;
                     PathBuf::from(&bundle_path(&self.package.name)[1..])
                 },
+                BundleKind::Driver => {
+                    parse_program(&text, &description)?;
+                    PathBuf::from(&driver_path(&self.package.name)[1..])
+                },
             };
             layout.add(&bundle.join("manifest.toml"), Some(&manifest), "[bundle]")?;
 
@@ -192,6 +209,17 @@ impl Recipe {
                 parse_definition(&text, &service.display().to_string())?;
                 layout.add(&bundle.join("service.toml"), Some(&service), "[bundle]")?;
             }
+            if kind == BundleKind::Driver {
+                let driver = source_dir.join("driver.toml");
+                let text = fs::read_to_string(&driver).map_err(|e| host_err(&driver, e))?;
+                parse_driver(&text, &driver.display().to_string())?;
+                layout.add(&bundle.join("driver.toml"), Some(&driver), "[bundle]")?;
+            }
+
+            let data = source_dir.join("data");
+            if data.is_dir() {
+                layout.add_tree(&bundle.join("data"), &data, "[bundle]")?;
+            }
         }
 
         for (i, mapping) in self.files.iter().enumerate() {
@@ -203,13 +231,7 @@ impl Recipe {
         for (i, mapping) in self.trees.iter().enumerate() {
             let (source, dest) = mapping.paths(artifacts)?;
             let origin = format!("tree[{}] ({})", i + 1, mapping.from);
-            layout.add(dest, None, &origin)?;
-
-            for path in walk(&source)? {
-                let relative = path.strip_prefix(&source).expect("walk stays below source");
-                let meta = fs::symlink_metadata(&path).map_err(|e| host_err(&path, e))?;
-                layout.add(&dest.join(relative), (!meta.is_dir()).then_some(&path), &origin)?;
-            }
+            layout.add_tree(dest, &source, &origin)?;
         }
 
         layout.write(root)

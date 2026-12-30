@@ -338,6 +338,7 @@ fn ensure_install_roots(stage: &Path) -> Result<(), String> {
     for dir in [
         "Programs",
         "System/Core",
+        "System/Drivers",
         "System/POSIX/bin",
         "System/Libraries",
         "System/Headers",

@@ -2,7 +2,6 @@
 
 mod boot;
 mod construct;
-mod drivers;
 mod elf;
 mod handle;
 mod issue;
@@ -84,10 +83,6 @@ async fn boot_system(handle: Handle) -> Result<(), Error> {
     let sysinfo = Owned::new(vol_inventory.create_system_info(root.info.attachment)?);
     boot::publish_kernel_objects(&caps, sysinfo.id())?;
     boot::create_device_classes(&view)?;
-
-    for driver in drivers::start_drivers(&handle, &caps, &view, &log).await? {
-        watch(&handle, &log, LogLevel::Info, driver);
-    }
 
     let portal = Owned::from(create_service_portal().map_err(Error::from)?);
     let service_control = Arc::new(Owned::new(sys_duplicate(portal.id(), AccessRights::READ, AccessRights::new())?));

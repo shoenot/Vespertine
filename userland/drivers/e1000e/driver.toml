@@ -1,0 +1,5 @@
+class = "network"
+
+[[match]]
+vendor = 0x8086
+device = 0x10d3

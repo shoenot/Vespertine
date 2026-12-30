@@ -328,6 +328,8 @@ pub enum PortalOp {
     Serve { capability: CapabilityID, max_rights: AccessRights },
     #[rights(WRITE)]
     SetActivatable { activatable: bool },
+    #[rights(READ)]
+    TryConnect { capability: CapabilityID, requested_rights: AccessRights },
 }
 
 #[repr(C)]

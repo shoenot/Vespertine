@@ -42,8 +42,8 @@ fn run(log: &Rc<SystemLog>) -> StdResult<()> {
 async fn run_stack(handle: Handle, log: Rc<SystemLog>) -> StdResult<()> {
     let stack = stack::Stack::new(handle.clone());
     let accept = service::publish(&handle)?;
-    stack.start_link(Rc::clone(&log));
     ready::announce()?;
-    // Losing a link is recoverable. Losing either essential loop ends the service.
-    race(stack.timers(), service::serve(handle, accept, stack.clone(), log)).await
+    // Losing a link is recoverable. Losing any of these loops ends the service.
+    let links = stack.watch_links(Rc::clone(&log));
+    race(stack.timers(), race(links, service::serve(handle, accept, stack.clone(), log))).await
 }

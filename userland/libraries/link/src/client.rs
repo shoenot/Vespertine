@@ -20,7 +20,6 @@ use vstd::packet::{
 };
 use vstd::portal::{
     accept_handle,
-    connect,
 };
 use vstd::socket::Socket;
 use vstd::{
@@ -95,10 +94,8 @@ pub fn item_of(packet: &Packet, id: u32) -> StdResult<Vec<u8>> {
 
 impl Session {
     pub async fn connect(handle: &Handle, path: &str) -> StdResult<Self> {
-        let socket = {
-            let portal = vstd::Handle::from_id(resolve_from(path, env::root(), env::cwd(), R::READ)?);
-            Socket::from(connect(portal.id(), CAP_LINK_CONNECT, R::READ | R::WRITE)?)
-        };
+        let portal = vstd::Handle::from_id(resolve_from(path, env::root(), env::cwd(), R::READ)?);
+        let socket = Socket::from(handle.connect(portal.id(), CAP_LINK_CONNECT, R::READ | R::WRITE).await?);
         let session = socket.handle();
         let mut control = Control { socket: AsyncSocket::new(socket, handle), reader: ServicePacketReader::service(), next_id: 1 };
         let hello = Hello { version: VERSION }.encode()?;

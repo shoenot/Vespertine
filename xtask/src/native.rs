@@ -70,16 +70,9 @@ pub(crate) fn build(root: &Path) -> Result<(), String> {
     compile(root, &all)?;
     let release = root.join("target").join(USERLAND_TARGET).join("release");
 
-    let staged = packages::RecipeStage::new(root, &drivers.join("package.toml"))?;
-    let bin = staged.artifacts.join("bin");
-    create_dir(&bin)?;
-    for name in &driver_crates {
-        copy_file(&release.join(name), &bin.join(name))?;
-    }
-    staged.finish(root, &drivers)?;
-
     // dawn boots from the ISO
     let bundled = services.iter().filter(|name| *name != "dawn").map(|name| system.join(name));
+    let bundled = bundled.chain(driver_crates.iter().map(|name| drivers.join(name)));
     for source in bundled.chain(apps.iter().map(|name| programs.join(name))) {
         let name = source.file_name().expect("a crate directory has a name");
         let staged = packages::RecipeStage::new(root, &source.join("package.toml"))?;

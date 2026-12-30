@@ -34,7 +34,7 @@ use crate::{
 const STAGED: &str = ".nyx-new";
 
 // never remove these even when empty
-const KEEP: &[&str] = &["/Programs", "/System", "/System/POSIX", "/System/POSIX/bin", "/System/Libraries", "/System/Headers", PACKAGES_DIR];
+const KEEP: &[&str] = &["/Programs", "/System", "/System/POSIX", "/System/POSIX/bin", "/System/Libraries", "/System/Headers", "/System/Drivers", PACKAGES_DIR];
 
 /// readers see either the old contents or the new ones
 pub fn replace(fs: &impl PackageFs, path: &str, bytes: &[u8]) -> Result<()> {

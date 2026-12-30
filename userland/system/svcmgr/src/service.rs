@@ -21,6 +21,7 @@ use vstd::{
     env,
 };
 use vsys::sys_duplicate;
+use vsystem::mailbox::Mailbox;
 use vsystem::service::{
     Enablement,
     Operation,
@@ -31,7 +32,6 @@ use vsystem::service::{
 };
 
 use crate::definition::Definition;
-use crate::mailbox::Mailbox;
 
 #[derive(Clone)]
 struct Report {

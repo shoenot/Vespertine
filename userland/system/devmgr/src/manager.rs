@@ -18,9 +18,11 @@ use vespertine_abi::{
     DeviceNodeId,
     Signal,
 };
+use vespertine_hw::pci::class::pci_class_name;
 use vstd::device::{
     Device,
     DeviceInventory,
+    DeviceNode,
     DeviceNodeExt,
 };
 use vstd::fs::{
@@ -35,6 +37,20 @@ use vstd::{
     StdResult,
     env,
     ready,
+};
+use vsystem::device::{
+    DeviceOperation,
+    DeviceState,
+    DeviceSummary,
+    OperateRequest,
+    Operation,
+};
+use vsystem::rpc::Failure;
+use vsystem::service::{
+    INTERNAL_ERROR,
+    NOT_FOUND,
+    Outcome,
+    REFUSED,
 };
 use vsystem::supervise::{
     Backoff,
@@ -52,7 +68,10 @@ use crate::device::{
     ManagedDevice,
     open_class,
 };
-use crate::report_error;
+use crate::{
+    pci,
+    report_error,
+};
 
 const NS_PER_MS: u64 = 1_000_000;
 const RESET_POLL_NS: u64 = 50 * NS_PER_MS;
@@ -64,13 +83,14 @@ pub struct Manager {
     handle: Handle,
     log: Rc<SystemLog>,
     inventory: DeviceInventory,
-    /// a device whose driver failed for good stays here, so nothing claims it again
+    drivers: RefCell<Vec<Driver>>,
+    /// unloaded and failed devices stay here, so only a load starts them again
     devices: RefCell<BTreeMap<DeviceNodeId, Rc<ManagedDevice>>>,
 }
 
 impl Manager {
     pub fn new(handle: Handle, log: Rc<SystemLog>, inventory: DeviceInventory) -> Self {
-        Self { handle, log, inventory, devices: RefCell::default() }
+        Self { handle, log, inventory, drivers: RefCell::default(), devices: RefCell::default() }
     }
 
     pub async fn run(self: Rc<Self>) -> StdResult<()> {
@@ -81,7 +101,8 @@ impl Manager {
         let mut reloads = 0;
         loop {
             let found = definition::load_all(installed.id(), &self.log)?;
-            self.claim_devices(&found.drivers)?;
+            self.drivers.replace(found.drivers);
+            self.claim_devices()?;
 
             let changed = async { self.handle.ready(installed.id(), Signal::READABLE).await.map(|()| true) };
             let changed = if found.incomplete && reloads < MAX_RELOADS {
@@ -93,28 +114,113 @@ impl Manager {
         }
     }
 
-    fn claim_devices(self: &Rc<Self>, drivers: &[Driver]) -> StdResult<()> {
+    pub fn list(&self) -> StdResult<Vec<DeviceSummary>> {
+        let mut devices: Vec<_> = self.inventory.nodes()?.iter().filter_map(|node| self.summary(node)).collect();
+        devices.sort_by(|a, b| (a.entry.is_empty(), &a.address).cmp(&(b.entry.is_empty(), &b.address)));
+        Ok(devices)
+    }
+
+    pub async fn operate(self: &Rc<Self>, request: &OperateRequest) -> Result<DeviceOperation, Failure> {
+        let (address, managed) = self.target(request)?;
+        let report = managed.request(request.operation, request.wait).await;
+        Ok(DeviceOperation {
+            address,
+            entry: managed.path(),
+            operation: request.operation,
+            outcome: report.outcome,
+            current: report.current,
+            detail: report.detail,
+        })
+    }
+
+    fn summary(&self, node: &DeviceNode) -> Option<DeviceSummary> {
+        let (vendor, product) = node.pci_ids()?;
+        let (class, subclass, interface) = node.pci_class()?;
+        let mut summary = DeviceSummary {
+            node: node.id,
+            bus: "pci".into(),
+            address: pci::address(node)?,
+            kind: pci_class_name(class, subclass, interface).into(),
+            class: u32::from_be_bytes([0, class, subclass, interface]),
+            vendor,
+            product,
+            driver: String::new(),
+            pid: String::new(),
+            state: DeviceState::NoDriver,
+            entry: String::new(),
+            detail: String::new(),
+        };
+        if let Some(managed) = self.devices.borrow().get(&node.id) {
+            summary.driver = managed.driver.clone();
+            summary.pid = managed.pid().map(|pid| pid.to_string()).unwrap_or_default();
+            summary.state = managed.state();
+            summary.entry = managed.path();
+            summary.detail = managed.error();
+        } else if node.flags.contains(DeviceNodeFlags::KERNEL_OWNED) {
+            summary.driver = "kernel".into();
+            summary.state = DeviceState::InUse;
+        } else if let Some(driver) = self.drivers.borrow().iter().find(|driver| driver.supports(vendor, product)) {
+            summary.driver = driver.name.clone();
+            summary.state = DeviceState::InUse;
+        }
+        Some(summary)
+    }
+
+    fn target(self: &Rc<Self>, request: &OperateRequest) -> Result<(String, Rc<ManagedDevice>), Failure> {
+        let nodes = self.inventory.nodes().map_err(|error| Failure::new(INTERNAL_ERROR, error))?;
+        let unknown = || Failure { code: NOT_FOUND, message: format!("no device {:#x}", request.node.0) };
+        let node = nodes.iter().find(|node| node.id == request.node).ok_or_else(unknown)?;
+        let summary = self.summary(node).ok_or_else(unknown)?;
+
+        let managed = self.devices.borrow().get(&node.id).cloned();
+        if let Some(managed) = managed {
+            return Ok((summary.address, managed));
+        }
+        let refused = |message| Failure { code: REFUSED, message };
+        if node.flags.contains(DeviceNodeFlags::KERNEL_OWNED) {
+            return Err(refused(format!("{} is used by the kernel", summary.address)));
+        }
+        if request.operation == Operation::Unload {
+            return Err(refused(format!("{} is not managed by the device manager", summary.address)));
+        }
+
+        let drivers = self.drivers.borrow();
+        let driver = node
+            .pci_ids()
+            .and_then(|(vendor, product)| drivers.iter().find(|driver| driver.supports(vendor, product)))
+            .ok_or_else(|| refused(format!("no installed driver supports {:04x}:{:04x}", summary.vendor, summary.product)))?;
+        let managed = self.claim(node.id, driver).map_err(|error| Failure::new(REFUSED, error))?;
+        Ok((summary.address, managed))
+    }
+
+    fn claim_devices(self: &Rc<Self>) -> StdResult<()> {
+        let drivers = self.drivers.borrow();
         for node in self.inventory.nodes()? {
             if node.flags.contains(DeviceNodeFlags::KERNEL_OWNED) || self.devices.borrow().contains_key(&node.id) {
                 continue;
             }
             let Some((vendor, device)) = node.pci_ids() else { continue };
             let Some(driver) = drivers.iter().find(|driver| driver.supports(vendor, device)) else { continue };
-            if let Err(error) = self.claim(node.id, driver) {
-                report_error(&self.log, &format!("{} for {vendor:04x}:{device:04x}", driver.name), &error);
+            let label = format!("{} for {vendor:04x}:{device:04x}", driver.name);
+            match self.claim(node.id, driver) {
+                Ok(_) => {},
+                Err(error) if error.kind == ErrorKind::ResourceBusy => {
+                    let _ = self.log.info(&format!("{label}: the device is already in use"));
+                },
+                Err(error) => report_error(&self.log, &label, &error),
             }
         }
         Ok(())
     }
 
-    fn claim(self: &Rc<Self>, node: DeviceNodeId, driver: &Driver) -> StdResult<()> {
+    fn claim(self: &Rc<Self>, node: DeviceNodeId, driver: &Driver) -> StdResult<Rc<ManagedDevice>> {
         let device = self.inventory.acquire(node).map_err(|error| error.context("acquiring the device"))?;
         let managed = Rc::new(ManagedDevice::new(node, driver, self.free_entry(driver.class)?)?);
         self.devices.borrow_mut().insert(node, managed.clone());
 
-        let manager = self.clone();
-        self.handle.spawn(async move { manager.supervise(&managed, device).await });
-        Ok(())
+        let (manager, supervised) = (self.clone(), managed.clone());
+        self.handle.spawn(async move { manager.supervise(&supervised, device).await });
+        Ok(managed)
     }
 
     /// the lowest number that is neither published nor reserved
@@ -138,53 +244,96 @@ impl Manager {
 
     async fn supervise(&self, managed: &ManagedDevice, device: Device) {
         let label = format!("{} ({})", managed.driver, managed.entry);
-        let mut device: StdResult<Device> = Ok(device);
+        let mut device = Some(device);
         let mut backoff = Backoff::default();
+        let mut command = None;
 
         loop {
+            while command == Some(Operation::Unload) {
+                self.withdraw(managed, &label);
+                managed.enter(DeviceState::Unloaded);
+                managed.finish(Outcome::Completed, "");
+                command = Some(managed.commands.take().await);
+            }
+            if command.is_some() {
+                backoff.reset();
+            }
+
             let started = Instant::now();
-            let error = match device {
-                Ok(device) => self.drive(managed, device, &label).await,
+            let error = match self.drive(managed, device.take(), &label).await {
+                Ok(operation) => {
+                    command = Some(operation);
+                    continue;
+                },
                 Err(error) => error,
             };
-            backoff.failed_after(started.elapsed());
-            let _ = self.log.warn(&format!("{label}: {error:?}"));
-            if backoff.exhausted() {
-                break;
-            }
-            device = match self.handle.sleep(backoff.delay_ns()).await {
-                Ok(()) => self.reacquire(managed.node).await,
-                Err(error) => Err(error),
-            };
-        }
 
-        let _ = self.log.error(&format!("{label} keeps failing, giving up"));
-        if let Err(error) = managed.withdraw() {
-            report_error(&self.log, &format!("withdrawing {label}"), &error);
+            backoff.failed_after(started.elapsed());
+            let gave_up = backoff.exhausted();
+            managed.fail(if gave_up { DeviceState::Failed } else { DeviceState::Restarting }, &error.to_string());
+            let _ = self.log.warn(&format!("{label}: {error:?}"));
+
+            command = if gave_up {
+                self.withdraw(managed, &label);
+                let _ = self.log.error(&format!("{label} keeps failing, giving up"));
+                Some(managed.commands.take().await)
+            } else {
+                managed.unless_commanded(self.handle.sleep(backoff.delay_ns())).await.err()
+            };
         }
     }
 
-    /// runs one driver process and returns why it ended
-    async fn drive(&self, managed: &ManagedDevice, device: Device, label: &str) -> Error {
-        let child = match managed.launch(device) {
-            Ok(child) => child,
-            Err(error) => return error.context("launching"),
+    /// runs one driver process until it fails or a command replaces it
+    async fn drive(&self, managed: &ManagedDevice, device: Option<Device>, label: &str) -> StdResult<Operation> {
+        managed.enter(DeviceState::Starting);
+        managed.accept_clients()?;
+        let device = match device {
+            Some(device) => device,
+            None => match managed.unless_commanded(self.reacquire(managed.node)).await {
+                Ok(device) => device.map_err(|error| error.context("acquiring the device"))?,
+                Err(operation) => return Ok(operation),
+            },
         };
-        let ended = self.serve(managed, &child, label).await;
-        if let Err(error) = terminate(&self.handle, &child.process).await {
-            report_error(&self.log, &format!("stopping {label}"), &error);
+        let child = managed.launch(device).map_err(|error| error.context("launching"))?;
+        managed.set_pid(child.process.info().ok().map(|info| info.pid));
+
+        let ended = managed.unless_commanded(self.serve(managed, &child, label)).await;
+        if ended.is_err() {
+            managed.enter(DeviceState::Stopping);
+            self.withdraw(managed, label);
         }
-        match ended {
+        terminate(&self.handle, &child.process).await?;
+        managed.set_pid(None);
+
+        match managed.commands.try_take() {
+            Some(newer) => Ok(newer),
+            None => match ended {
+                Ok(error) => Err(error),
+                Err(operation) => Ok(operation),
+            },
+        }
+    }
+
+    async fn serve(&self, managed: &ManagedDevice, child: &Child, label: &str) -> Error {
+        if let Err(error) = await_ready(&self.handle, &child.process, child.ready.handle()).await {
+            return error;
+        }
+        if let Err(error) = managed.publish() {
+            return error.context("publishing");
+        }
+        managed.enter(DeviceState::Running);
+        managed.finish(Outcome::Completed, "");
+        let _ = self.log.info(&format!("{label} ready"));
+        match await_exit(&self.handle, &child.process).await {
             Ok(status) => Error::application(format!("terminated {status}")),
             Err(error) => error,
         }
     }
 
-    async fn serve(&self, managed: &ManagedDevice, child: &Child, label: &str) -> StdResult<String> {
-        await_ready(&self.handle, &child.process, child.ready.handle()).await?;
-        managed.publish().map_err(|error| error.context("publishing"))?;
-        let _ = self.log.info(&format!("{label} ready"));
-        await_exit(&self.handle, &child.process).await
+    fn withdraw(&self, managed: &ManagedDevice, label: &str) {
+        if let Err(error) = managed.withdraw() {
+            report_error(&self.log, &format!("withdrawing {label}"), &error);
+        }
     }
 
     /// the kernel resets a device after its driver exits, and it stays busy until that is done

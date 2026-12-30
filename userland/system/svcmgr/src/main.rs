@@ -1,9 +1,7 @@
 mod control;
 mod definition;
 mod enablement;
-mod mailbox;
 mod manager;
-mod rpc;
 mod service;
 
 use std::future::pending;

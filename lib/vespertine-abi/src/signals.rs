@@ -14,6 +14,7 @@ bitflags! {
         const USER_0      = 1 << 4;
         const USER_1      = 1 << 5;
         const USER_2      = 1 << 6;
+        const CONNECTABLE = 1 << 7;
     }
 }
 
@@ -49,7 +50,7 @@ pub const fn wait_rights(signal: &Signal) -> AccessRights {
     if s.contains(Signal::WRITABLE) {
         r = r.union(AccessRights::WRITE)
     }
-    if s.contains(Signal::READABLE) || s.contains(Signal::TERMINATED) || s.0 & user != 0 || s.0 == 0 {
+    if s.contains(Signal::READABLE) || s.contains(Signal::TERMINATED) || s.contains(Signal::CONNECTABLE) || s.0 & user != 0 || s.0 == 0 {
         r = r.union(AccessRights::READ)
     }
     r

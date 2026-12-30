@@ -41,6 +41,7 @@ members = [
 	"userland/programs/details",
     "userland/programs/dt", 
     "userland/programs/dusk", 
+    "userland/programs/dvc", 
     "userland/programs/fetch",
     "userland/programs/ns", 
 	"userland/programs/nyx",

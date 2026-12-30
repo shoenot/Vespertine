@@ -1,0 +1,22 @@
+[application]
+name = "e1000e"
+id = "drv.vespertine.e1000e"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "e1000e"
+
+[[bind]]
+service = "Log"
+
+[[accept]]
+capability = "driver-device"
+delegation = "local"
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

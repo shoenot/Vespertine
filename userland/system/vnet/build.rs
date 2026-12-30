@@ -39,10 +39,10 @@ const BINDINGS: &[&str] = &[
     "tcp_shutdown",
 ];
 
-const CONSTANTS: &[&str] =
+const VALUES: &[&str] =
     &[
         "NETIF_FLAG_.*", "ETH_HWADDR_LEN", "SIZEOF_ETH_HDR", "LWIP_DNS_ADDRTYPE_.*", "TCP_WRITE_FLAG_COPY", "TCP_WND", "TF_WND_SCALE", 
-        "TCP_TTL", "TF_NODELAY", "SOF_KEEPALIVE",
+        "TCP_TTL", "TF_NODELAY", "SOF_KEEPALIVE", "netif_default", "netif_list",
     ];
 
 const TYPES: &[&str] = &["err_enum_t", "lwip_ip_addr_type"];
@@ -60,7 +60,7 @@ fn bindings(header: &Path, includes: &[&Path], cflags: &str, out: &Path) {
     for function in BINDINGS {
         builder = builder.allowlist_function(function);
     }
-    for constant in CONSTANTS {
+    for constant in VALUES {
         builder = builder.allowlist_var(constant);
     }
     for kind in TYPES {

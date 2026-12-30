@@ -121,7 +121,7 @@ fn assert_activation() {
     portal.set_activatable(true);
     let mut connecting = pin!(portal.live_server());
     assert!(connecting.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(portal.current_signals(), Signal::READABLE);
+    assert_eq!(portal.current_signals(), Signal::CONNECTABLE);
 
     let accept = portal.serve(process, CapabilityID(1), AccessRights::READ).unwrap();
     assert_eq!(counter.count(), 1);
@@ -136,11 +136,42 @@ fn assert_activation() {
     assert!(matches!(refused.as_mut().poll(&mut cx), Poll::Ready(Err(InvocationError::BrokenPipe))));
 }
 
+fn assert_try_connect() {
+    let process = current_process().expect("test process");
+    let portal = Portal::unserved();
+    portal.set_activatable(true);
+    let (counter, waker) = counting_waker();
+    let try_connect = || {
+        let op = PortalOp::TryConnect { capability: CapabilityID(1), requested_rights: AccessRights::READ };
+        let mut connect =
+            portal.invoke(Invocation::Portal(op), HandleAuthority::local(AccessRights::READ), InvokeContext::kernel());
+        connect.as_mut().poll(&mut Context::from_waker(&waker))
+    };
+    let waiter = AsyncWaiter::new();
+    let wait = || portal.register_waiter(Signal::CONNECTABLE, &waiter, &waker).unwrap();
+
+    assert_eq!(portal.current_signals(), Signal(0));
+    assert_eq!(try_connect(), Poll::Ready(Err(InvocationError::WouldBlock)));
+    wait();
+    let accept = portal.serve(process, CapabilityID(1), AccessRights::READ).unwrap();
+    assert_eq!((counter.count(), portal.current_signals()), (1, Signal::CONNECTABLE));
+    let Poll::Ready(Ok(session)) = try_connect() else { panic!("a served portal refused a connect") };
+    process.handles.write().close(HandleID(session)).unwrap();
+    drop(accept);
+
+    assert_eq!(try_connect(), Poll::Ready(Err(InvocationError::WouldBlock)));
+    wait();
+    portal.set_activatable(false);
+    assert_eq!((counter.count(), portal.current_signals()), (2, Signal::CONNECTABLE));
+    assert_eq!(try_connect(), Poll::Ready(Err(InvocationError::BrokenPipe)));
+}
+
 pub(super) fn run() {
     crate::klogln!(Info, "Test/Portal", "Blocked connect rolls back on kill and accept-reader closure");
     assert_descendant_attenuation();
     assert_connect_rolls_back(false, InvocationError::Terminating);
     assert_connect_rolls_back(true, InvocationError::BrokenPipe);
     assert_server_replacement();
+    assert_try_connect();
     assert_activation();
 }

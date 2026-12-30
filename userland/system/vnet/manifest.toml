@@ -10,8 +10,8 @@ binary = "vnet"
 service = "Log"
 
 [[bind]]
-device = "Link0"
-rights = ["read"]
+device = "Network"
+rights = ["traverse", "list", "read"]
 
 [[accept]]
 capability = "service-portal"

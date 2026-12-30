@@ -1,3 +1,9 @@
+use std::path::PathBuf;
+use crate::{
+    Error,
+    StdResult,
+};
+
 use vespertine_abi::{
     AccessRights,
     CapabilityGrant,
@@ -36,6 +42,12 @@ pub fn cwd_rights() -> AccessRights { AccessRights::from(std::os::vespertine::cu
 pub fn cwd_descendant_rights() -> AccessRights { AccessRights::from(std::os::vespertine::current_dir_rights().1) }
 
 pub fn task_group() -> HandleID { pkg().task_group_handle }
+
+pub fn bundle_data(name: &str) -> StdResult<PathBuf> {
+    let program = std::env::current_exe()?;
+    let bundle = program.ancestors().nth(2).ok_or_else(|| Error::not_found("not running from a bundle".into()))?;
+    Ok(bundle.join("data").join(name))
+}
 
 pub fn startup_bytes() -> &'static [u8] {
     let p = pkg();

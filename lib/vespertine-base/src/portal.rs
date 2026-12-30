@@ -27,6 +27,11 @@ pub fn connect(portal: HandleID, capability: CapabilityID, requested_rights: Acc
     Ok(owned(invoke(portal, PortalOp::Connect { capability, requested_rights })?))
 }
 
+/// fails with WouldBlock rather than waiting
+pub fn try_connect(portal: HandleID, capability: CapabilityID, requested_rights: AccessRights) -> Result<Handle, Error> {
+    Ok(owned(invoke(portal, PortalOp::TryConnect { capability, requested_rights })?))
+}
+
 pub fn offer_handle(session: HandleID, handle: HandleID, max_rights: AccessRights) -> Result<PortalOfferId, Error> {
     Ok(invoke(session, PortalOp::Offer { handle, max_rights })?)
 }

@@ -1,4 +1,23 @@
 use std::rc::Rc;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::convert::Infallible;
+
+use vespertine_abi::{
+    AccessRights as R,
+    Signal,
+};
+use vstd::fs::{
+    open_directory_from,
+    read_dir,
+    watch,
+};
+use vstd::{
+    Error,
+    ErrorKind,
+    StdResult,
+    env,
+};
 
 use vasync::{
     Handle,
@@ -17,35 +36,58 @@ use vlink::control::{
 use vstd::log::SystemLog;
 use vstd::packet::Packet;
 use vstd::time::get_monotonic_time;
-use vstd::{
-    Error,
-    StdResult,
-};
-
 use crate::interface::Interface;
 use crate::lwip;
 use crate::notify::Notify;
 
-const LINK: &str = "/Devices/Link0";
+const LINKS: &str = "/Devices/Network";
 const NS_PER_MS: u64 = 1_000_000;
+const RECONNECT_DELAY_NS: u64 = 1_000 * NS_PER_MS;
 
 #[derive(Clone)]
 pub struct Stack {
     pub handle: Handle,
     changed: Rc<Notify>,
+    links: Rc<RefCell<BTreeSet<String>>>,
 }
 impl Stack {
-    pub fn new(handle: Handle) -> Self { Self { handle, changed: Rc::default() } }
-    pub fn reschedule(&self) { self.changed.notify(); }
-    pub fn start_link(&self, log: Rc<SystemLog>) {
-        let stack = self.clone();
-        self.handle.spawn(async move {
-            if let Err(error) = stack.run_link(&log).await {
-                let _ = log.warn(&format!("{LINK} is gone: {error}"));
+    pub fn new(handle: Handle) -> Self { Self { handle, changed: Rc::default(), links: Rc::default() } }
+
+    pub async fn watch_links(&self, log: Rc<SystemLog>) -> StdResult<()> {
+        let directory = vstd::Handle::from_id(open_directory_from(LINKS, env::root(), env::cwd(), R::TRAVERSE | R::LIST, R::new())?);
+        let listing = watch(directory.id())?;
+        loop {
+            for entry in read_dir(listing.id())? {
+                let name = entry?.name;
+                if self.links.borrow_mut().insert(name.clone()) {
+                    let (stack, log) = (self.clone(), Rc::clone(&log));
+                    self.handle.spawn(async move { stack.keep_link(name, &log).await });
+                }
             }
-            stack.reschedule();
-        });
+            self.handle.ready(listing.id(), Signal::READABLE).await?;
+        }
     }
+
+    /// reconnects for as long as the link has an entry
+    async fn keep_link(&self, name: String, log: &Rc<SystemLog>) {
+        let path = format!("{LINKS}/{name}");
+        loop {
+            let Err(error) = self.run_link(&path, log).await;
+            self.reschedule();
+            if error.kind == ErrorKind::NotFound {
+                break;
+            }
+            let _ = log.warn(&format!("{path} disconnected: {error}"));
+            if self.handle.sleep(RECONNECT_DELAY_NS).await.is_err() {
+                break;
+            }
+        }
+        self.links.borrow_mut().remove(&name);
+        let _ = log.info(&format!("{path} was removed"));
+    }
+
+    pub fn reschedule(&self) { self.changed.notify(); }
+
     pub async fn timers(&self) -> StdResult<()> {
         loop {
             let deadline = get_monotonic_time()? as u64 + u64::from(lwip::next_timeout_ms()) * NS_PER_MS;
@@ -61,9 +103,9 @@ impl Stack {
         }
     }
     /// serves one link until its driver goes away
-    async fn run_link(&self, log: &Rc<SystemLog>) -> StdResult<()> {
-        let Session { mut control, link, offer } = Session::connect(&self.handle, LINK).await?;
-        let _ = log.info(&format!("{LINK} is {}, {} buffers", offer.mac, offer.buffers));
+    async fn run_link(&self, path: &str, log: &Rc<SystemLog>) -> StdResult<Infallible> {
+        let Session { mut control, link, offer } = Session::connect(&self.handle, path).await?;
+        let _ = log.info(&format!("{path} is {}, {} buffers", offer.mac, offer.buffers));
         let mut interface = Interface::add(link, offer.mac, offer.max_frame, Rc::clone(log))?;
         interface.post_rx(offer.buffers / 2)?;
         interface.flush()?;
@@ -91,7 +133,7 @@ impl Stack {
                         return Err(Error::invalid_encoding("a reply with no request outstanding".into()));
                     }
                     let state = LinkState::decode(&item_of(&packet, start)?)?;
-                    let _ = log.info(&format!("{LINK} is {state:?}"));
+                    let _ = log.info(&format!("{path} is {state:?}"));
                     interface.set_link(state);
                 },
                 Wake::Output => {},

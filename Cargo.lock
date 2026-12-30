@@ -294,6 +294,7 @@ dependencies = [
  "vespertine-abi",
  "vespertine-async",
  "vespertine-config",
+ "vespertine-hw",
  "vespertine-std",
  "vespertine-sys",
  "vespertine-system",
@@ -328,6 +329,16 @@ dependencies = [
  "vespertine-abi",
  "vespertine-liner",
  "vespertine-std",
+]
+
+[[package]]
+name = "dvc"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-cli",
+ "vespertine-std",
+ "vespertine-system",
 ]
 
 [[package]]
@@ -1103,6 +1114,7 @@ dependencies = [
  "vespertine-abi",
  "vespertine-async",
  "vespertine-std",
+ "vespertine-sys",
 ]
 
 [[package]]

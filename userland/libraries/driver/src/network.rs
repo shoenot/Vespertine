@@ -21,7 +21,6 @@ use vespertine_abi::packet::{
     KIND_REPLY,
 };
 use vespertine_abi::tag::{
-    CAP_DEVICE_PUBLISH,
     CAP_LINK_CONNECT,
 };
 use vespertine_abi::{
@@ -48,7 +47,6 @@ use vlink::{
     BUFFER_LEN,
     Frame,
 };
-use vstd::fs::link_object;
 use vstd::log::SystemLog;
 use vstd::packet::{
     Packet,
@@ -61,16 +59,12 @@ use vstd::packet::{
     encode_reply,
 };
 use vstd::portal::{
-    create_portal,
     offer_handle,
 };
 use vstd::socket::Socket;
 use vstd::time::get_monotonic_time;
 use vstd::{
-    Error,
-    StdResult,
-    env,
-    ready,
+    Error, StdResult, provider, ready,
 };
 use vsys::sys_close;
 
@@ -147,13 +141,7 @@ fn now() -> StdResult<u64> { Ok(get_monotonic_time()? as u64) }
 
 /// publish the device in /Devices
 pub fn publish_link(handle: &Handle) -> StdResult<AsyncSocket> {
-    let name = std::env::args().nth(1).ok_or_else(|| Error::invalid_argument("launched without a link name".into()))?;
-    let publisher =
-        env::capability(CAP_DEVICE_PUBLISH).ok_or_else(|| Error::access_denied("launched without a device publisher".into()))?;
-    let (portal, accept) = create_portal(CAP_LINK_CONNECT, SESSION_RIGHTS)?;
-    let linked = link_object(publisher.id, &name, portal.handle());
-    let _ = sys_close(publisher.id);
-    linked?;
+    let accept = provider::serve(CAP_LINK_CONNECT, SESSION_RIGHTS)?;
     ready::announce()?;
     Ok(AsyncSocket::new(accept, handle))
 }

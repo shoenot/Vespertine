@@ -151,7 +151,9 @@ impl Interface {
         unsafe {
             raw::netif_set_status_callback(netif, Some(status_changed));
             raw::netif_create_ip6_linklocal_address(netif, 1);
-            raw::netif_set_default(netif);
+            if raw::netif_default.is_null() {
+                raw::netif_set_default(netif);
+            }
             raw::netif_set_up(netif);
             if raw::dhcp_start(netif) != OK {
                 return Err(Error::io("lwIP couldn't start DHCP".into()));
@@ -222,6 +224,9 @@ impl Drop for Interface {
         unsafe {
             raw::dhcp_release_and_stop(netif);
             raw::netif_remove(netif);
+            if raw::netif_default.is_null() {
+                raw::netif_set_default(raw::netif_list);
+            }
             raw::dhcp_cleanup(netif);
             drop(Box::from_raw(netif));
         }

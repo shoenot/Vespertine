@@ -1,0 +1,10 @@
+[application]
+name = "dvc"
+id = "core.vespertine.dvc"
+version = "0.1.0"
+
+[entrypoints.main]
+binary = "dvc"
+
+[[bind]]
+service = "DeviceManager"

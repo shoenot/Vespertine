@@ -1,6 +1,7 @@
 core.vespertine.ctest
 core.vespertine.details
 core.vespertine.dt
+core.vespertine.dvc
 core.vespertine.envprobe
 core.vespertine.fetch
 core.vespertine.libvespertine
@@ -21,7 +22,7 @@ os.vespertine.svcmgr
 os.vespertine.vlog
 os.vespertine.vnet
 os.vespertine.vreg
-os.vespertine.drivers
+drv.vespertine.e1000e
 ports.managarm.mlibc
 ports.llvm.libcxx
 ports.llvm.clang

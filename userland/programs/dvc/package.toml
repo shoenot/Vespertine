@@ -1,0 +1,6 @@
+[package]
+id = "core.vespertine.dvc"
+name = "dvc"
+version = "0.1.0"
+
+[bundle]

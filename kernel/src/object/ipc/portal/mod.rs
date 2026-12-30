@@ -75,6 +75,14 @@ struct PortalState {
 
 impl PortalState {
     fn live_server(&self) -> Option<&Server> { self.server.as_ref().filter(|server| server.is_live()) }
+
+    fn outcome(&self) -> Option<InvocationResult<Server>> {
+        match self.live_server() {
+            Some(server) => Some(Ok(server.clone())),
+            None if self.activatable => None,
+            None => Some(Err(InvocationError::BrokenPipe)),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -94,11 +102,8 @@ impl Future for LiveServer<'_> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         let mut state = this.portal.state.lock();
-        if let Some(server) = state.live_server() {
-            return Poll::Ready(Ok(server.clone()));
-        }
-        if !state.activatable {
-            return Poll::Ready(Err(InvocationError::BrokenPipe));
+        if let Some(outcome) = state.outcome() {
+            return Poll::Ready(outcome)
         }
 
         state.clients.register(&this.waiter, cx.waker());
@@ -165,8 +170,7 @@ impl Portal {
         Ok(accept_rx)
     }
 
-    async fn connect(&self, capability: CapabilityID, requested_rights: AccessRights, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
-        let server = ctx.wait(self.live_server()).await?;
+    async fn connect(&self, server: Server, capability: CapabilityID, requested_rights: AccessRights, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         if capability != server.capability {
             return Err(InvocationError::InvalidArgument);
         }
@@ -360,7 +364,13 @@ impl KernelObject for Portal {
     async fn invoke(&self, invocation: Invocation, authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match invocation {
             Invocation::Portal(PortalOp::Connect { capability, requested_rights }) => {
-                self.connect(capability, requested_rights, authority, ctx).await
+                let server = ctx.wait(self.live_server()).await?;
+                self.connect(server, capability, requested_rights, authority, ctx).await
+            },
+            Invocation::Portal(PortalOp::TryConnect { capability, requested_rights }) => {
+                let outcome = self.state.lock().outcome();
+                let server = outcome.unwrap_or(Err(InvocationError::WouldBlock))?;
+                self.connect(server, capability, requested_rights, authority, ctx).await
             },
             Invocation::Portal(PortalOp::Serve { capability, max_rights }) => {
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
@@ -377,14 +387,18 @@ impl KernelObject for Portal {
 
     fn current_signals(&self) -> Signal {
         let state = self.state.lock();
-        if state.waiting != 0 && state.live_server().is_none() { Signal::READABLE } else { Signal(0) }
+        let demand = if state.waiting != 0 && state.live_server().is_none() { Signal::READABLE } else { Signal(0) };
+        let connectable = if state.outcome().is_some() { Signal::CONNECTABLE } else { Signal(0) };
+        demand | connectable
     }
 
     fn register_waiter(&self, requested: Signal, waiter: &Arc<AsyncWaiter>, waker: &Waker) -> InvocationResult<()> {
-        if requested != Signal::READABLE {
-            return Err(InvocationError::UnsupportedOperation);
+        let mut state = self.state.lock();
+        match requested {
+            Signal::READABLE => state.demand.register(waiter, waker),
+            Signal::CONNECTABLE => state.clients.register(waiter, waker),
+            _ => return Err(InvocationError::UnsupportedOperation),
         }
-        self.state.lock().demand.register(waiter, waker);
         Ok(())
     }
 }

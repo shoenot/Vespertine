@@ -38,6 +38,10 @@ tree = "/System/Registry"
 rights = ["traverse", "list", "read", "write", "create", "remove"]
 
 [[bind]]
+tree = "/System/Drivers"
+rights = ["traverse", "list", "read", "write", "create", "remove"]
+
+[[bind]]
 tree = "/System/Repository"
 rights = ["traverse", "list", "read"]
 

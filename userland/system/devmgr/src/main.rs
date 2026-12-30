@@ -1,6 +1,8 @@
+mod control;
 mod definition;
 mod device;
 mod manager;
+mod pci;
 
 use std::rc::Rc;
 
@@ -32,5 +34,6 @@ fn run(log: &Rc<SystemLog>) -> StdResult<()> {
     let grant = env::capability(CAP_BOOT_DEVICE_INVENTORY).ok_or_else(|| Error::access_denied("no device inventory".into()))?;
     let runtime = Runtime::new(PENDING_WAITS)?;
     let manager = Rc::new(Manager::new(runtime.handle().clone(), log.clone(), DeviceInventory::borrow_handle(grant.id)));
+    control::serve(runtime.handle(), manager.clone(), log.clone())?;
     runtime.block_on(manager.run())?
 }

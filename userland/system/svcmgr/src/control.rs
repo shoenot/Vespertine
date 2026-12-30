@@ -23,6 +23,10 @@ use vstd::{
     StdResult,
     provider,
 };
+use vsystem::rpc::{
+    self,
+    Failure,
+};
 use vsystem::service::{
     Enablement,
     EnablementRequest,
@@ -42,10 +46,6 @@ use vsystem::service::{
 };
 
 use crate::enablement;
-use crate::rpc::{
-    self,
-    Failure,
-};
 use crate::service::Service;
 
 type Services = Rc<[Rc<Service>]>;

@@ -8,6 +8,7 @@ mod race;
 mod reactor;
 mod readiness;
 pub mod socket;
+pub mod portal;
 mod time;
 
 pub use executor::{

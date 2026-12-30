@@ -28,3 +28,7 @@ rights = ["traverse", "list", "read"]
 [[accept]]
 capability = "ready"
 delegation = "local"
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
