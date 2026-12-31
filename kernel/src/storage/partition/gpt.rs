@@ -3,16 +3,11 @@ use alloc::vec::Vec;
 
 use vespertine_abi::PartitionGuid;
 
-use crate::drivers::virtio::blk::BlockTransferFuture;
 use crate::memory::{
-    ALLOCATOR,
-    DIRECT_MAP_OFFSET,
-    PhysBuffer,
-    calculate_order,
+    Frame4K, PAGE_SIZE_4K,
 };
 use crate::storage::blockdev::{
-    AsyncBlockDevice,
-    BlockFlushError,
+    AsyncBlockDevice, BlockError, BlockGeometry, BlockOp, BlockTransfer, Segment,
 };
 
 #[repr(C, packed)]
@@ -77,28 +72,20 @@ pub struct GptPartition {
     pub total_sectors: u64,
 }
 
-impl GptPartition {
-    fn absolute_sector(&self, sector: u64, count: u32) -> Result<u64, ()> {
-        let end = sector.checked_add(u64::from(count)).ok_or(())?;
-        if end > self.total_sectors {
-            return Err(());
-        };
-        self.start_sector.checked_add(sector).ok_or(())
-    }
-}
-
 impl AsyncBlockDevice for GptPartition {
-    fn read_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()> {
-        let absolute_sector = self.absolute_sector(sector, sectors_count)?;
-        self.raw_device.read_sectors(absolute_sector, sectors_count, buf_phys)
-    }
+    fn geometry(&self) -> BlockGeometry { BlockGeometry { sectors: self.total_sectors, ..self.raw_device.geometry() } }
 
-    fn write_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()> {
-        let absolute_sector = self.absolute_sector(sector, sectors_count)?;
-        self.raw_device.write_sectors(absolute_sector, sectors_count, buf_phys)
+    fn submit(&self, op: BlockOp) -> BlockTransfer {
+        if let Err(error) = self.geometry().check(&op) {
+            return BlockTransfer::failed(error);
+        }
+        let start = self.start_sector;
+        self.raw_device.submit(match op {
+            BlockOp::Read { sector, segments } => BlockOp::Read { sector: start + sector, segments },
+            BlockOp::Write { sector, segments } => BlockOp::Write { sector: start + sector, segments },
+            BlockOp::Flush => BlockOp::Flush,
+        })
     }
-
-    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> { self.raw_device.flush() }
 }
 
 pub struct GptTable {
@@ -106,72 +93,64 @@ pub struct GptTable {
 }
 
 impl GptTable {
-    pub async fn parse(raw_device: Arc<dyn AsyncBlockDevice>) -> Result<Self, ()> {
-        let mut partitions = Vec::new();
+    pub async fn parse(raw_device: Arc<dyn AsyncBlockDevice>) -> Result<Self, BlockError> {
+        let geometry = raw_device.geometry();
+        let unit = geometry.sectors_per_logical_block();
+        let block_size = geometry.logical_block_size as usize;
 
-        let header_buffer = PhysBuffer::new().ok_or(())?;
+        let header_frame = Arc::new(Frame4K::allocate_zeroed().ok_or(BlockError::OutOfMemory)?);
+        raw_device.read(unit, Segment::new(header_frame.clone(), 0, block_size)).await?;
 
-        // fetch lba 1 (primary gpt header block)
-        let header_future = raw_device.read_sectors(1, 1, header_buffer.phys() as u64)?;
-        header_future.await?;
-
-        let header = unsafe { &*(header_buffer.virt() as *const GptHeader) };
+        let header = unsafe { &*(header_frame.virt() as *const GptHeader) };
         if header.signature != 0x5452415020494645 {
-            return Err(());
+            return Err(BlockError::InvalidRequest);
         }
 
-        let entry_lba = header.entry_table_lba;
         let num_entries = header.num_entries as usize;
         let entry_size = header.entry_size as usize;
+        if num_entries == 0 || num_entries > 128 || entry_size != 128 {
+            return Err(BlockError::InvalidRequest);
+        }
 
-        if num_entries > 128 || entry_size != 128 {
-            return Err(());
-        };
+        let table_bytes = (num_entries * entry_size).next_multiple_of(block_size);
+        let table_start = header.entry_table_lba.checked_mul(unit).ok_or(BlockError::InvalidRequest)?;
+        let frames: Vec<Arc<Frame4K>> = Frame4K::allocate_contiguous(table_bytes.div_ceil(PAGE_SIZE_4K))
+            .ok_or(BlockError::OutOfMemory)?
+            .into_iter()
+            .map(Arc::new)
+            .collect();
 
-        let total_table_bytes = num_entries * entry_size;
-        let table_sectors = (total_table_bytes + 511) / 512; // round up to sector units
+        for (index, frame) in frames.iter().enumerate() {
+            let offset = index * PAGE_SIZE_4K;
+            let sector = table_start.checked_add(offset as u64 / 512).ok_or(BlockError::InvalidRequest)?;
+            let len = (table_bytes - offset).min(PAGE_SIZE_4K);
+            raw_device.read(sector, Segment::new(frame.clone(), 0, len)).await?;
+        }
 
-        let table_bytes_needed = total_table_bytes + 4095;
-        let table_order = calculate_order(table_bytes_needed);
-
-        let table_buf_phys = match ALLOCATOR.alloc_order(table_order) {
-            Some(a) => a,
-            None => {
-                return Err(());
-            },
-        } as u64;
-        let table_buf_virt = table_buf_phys + *DIRECT_MAP_OFFSET as u64;
-
-        let table_future = raw_device.read_sectors(entry_lba, table_sectors as u32, table_buf_phys)?;
-        table_future.await?;
-
-        for i in 0..num_entries {
-            let entry_offset = i * entry_size;
-            let entry_ptr = unsafe { (table_buf_virt as *const u8).add(entry_offset) as *const GptEntry };
-            let entry = unsafe { entry_ptr.read_unaligned() };
+        let device_blocks = geometry.sectors / unit;
+        let mut partitions = Vec::new();
+        for index in 0..num_entries {
+            let entry = unsafe { ((frames[0].virt() + index * entry_size) as *const GptEntry).read_unaligned() };
             let type_guid = PartitionGuid::from(entry.part_type_guid);
             if type_guid.0 == [0; 16] {
                 continue;
-            };
+            }
 
             let start = entry.starting_lba;
             let end = entry.ending_lba;
-            if start < header.first_lba || end > header.last_lba {
-                return Err(());
+            if start < header.first_lba || end > header.last_lba || end < start || end >= device_blocks {
+                return Err(BlockError::InvalidRequest);
             }
-
-            let total_sectors = end.checked_sub(start).and_then(|length| length.checked_add(1)).ok_or(())?;
 
             partitions.push(GptPartition {
                 raw_device: raw_device.clone(),
                 type_guid,
                 unique_guid: PartitionGuid::from(entry.uniq_part_guid),
-                start_sector: start,
-                total_sectors,
+                start_sector: start * unit,
+                total_sectors: (end - start + 1) * unit,
             });
         }
 
-        ALLOCATOR.free_order(table_buf_phys as usize, table_order);
         Ok(GptTable { partitions })
     }
 }

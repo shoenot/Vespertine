@@ -2,81 +2,149 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Debug;
+use core::pin::Pin;
 use core::ptr::copy_nonoverlapping;
-
-use crate::drivers::virtio::blk::BlockTransferFuture;
-use crate::executor::async_mutex::AsyncMutex;
-use crate::memory::{
-    ALLOCATOR,
-    DIRECT_MAP_OFFSET,
-    calculate_order,
+use core::task::{
+    Context,
+    Poll,
 };
 
-#[derive(Debug)]
-pub struct DmaBuffer {
-    phys: usize,
-    len: usize,
-    order: usize,
+use crate::executor::async_mutex::AsyncMutex;
+use crate::executor::waiter::AsyncWaiter;
+use crate::memory::{
+    DIRECT_MAP_OFFSET,
+    Frame4K,
+    PAGE_SIZE_4K,
+};
+use crate::sync::IrqTicketLock;
+
+pub const SECTOR_SIZE: u32 = 512;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockError {
+    InvalidRequest,
+    Unsupported,
+    ReadOnly,
+    OutOfMemory,
+    Busy,
+    Io,
 }
 
-impl DmaBuffer {
-    pub fn new(len: usize) -> Result<Arc<Self>, ()> {
-        let alloc_len = len.max(1);
-        let order = calculate_order(alloc_len);
-        let phys = ALLOCATOR.alloc_order(order).ok_or(())?;
-        Ok(Arc::new(Self { phys, len, order }))
+#[derive(Debug)]
+pub enum BlockOp {
+    Read { sector: u64, segments: Vec<Segment> },
+    Write { sector: u64, segments: Vec<Segment> },
+    Flush,
+}
+
+#[derive(Debug)]
+pub struct BlockCompletion {
+    result: IrqTicketLock<Option<Result<(), BlockError>>>,
+    waiter: Arc<AsyncWaiter>,
+}
+
+impl BlockCompletion {
+    pub fn new() -> Arc<Self> { Arc::new(Self { result: IrqTicketLock::new(None), waiter: AsyncWaiter::new() }) }
+
+    pub fn finish(&self, result: Result<(), BlockError>) {
+        *self.result.lock() = Some(result);
+        self.waiter.wake();
     }
 
-    pub fn from_phys(src_phys: usize, len: usize) -> Result<Arc<Self>, ()> {
-        let buffer = Self::new(len)?;
-        unsafe {
-            copy_nonoverlapping((src_phys + *DIRECT_MAP_OFFSET) as *const u8, (buffer.phys + *DIRECT_MAP_OFFSET) as *mut u8, len);
-        }
-        Ok(buffer)
+    fn result(&self) -> Option<Result<(), BlockError>> { *self.result.lock() }
+}
+
+#[derive(Debug, Clone)]
+pub struct Segment {
+    frame: Arc<Frame4K>,
+    offset: usize,
+    len: usize,
+}
+
+impl Segment {
+    pub fn new(frame: Arc<Frame4K>, offset: usize, len: usize) -> Self {
+        assert!(len != 0 && offset + len <= PAGE_SIZE_4K, "block segment outside its frame");
+        Self { frame, offset, len }
     }
 
-    pub fn from_slice(src: &[u8]) -> Result<Arc<Self>, ()> {
-        let buffer = Self::new(src.len())?;
-        unsafe {
-            copy_nonoverlapping(src.as_ptr(), (buffer.phys + *DIRECT_MAP_OFFSET) as *mut u8, src.len());
-        }
-        Ok(buffer)
-    }
-
-    pub fn copy_to_phys(&self, dst_phys: usize) {
-        unsafe {
-            copy_nonoverlapping((self.phys + *DIRECT_MAP_OFFSET) as *const u8, (dst_phys + *DIRECT_MAP_OFFSET) as *mut u8, self.len);
-        }
-    }
-
-    pub fn copy_to_slice(&self, dst: &mut [u8]) {
-        assert!(dst.len() >= self.len, "dma destination slice too small");
-        unsafe {
-            copy_nonoverlapping((self.phys + *DIRECT_MAP_OFFSET) as *const u8, dst.as_mut_ptr(), self.len);
-        }
-    }
-
-    pub fn phys(&self) -> usize { self.phys }
+    pub fn phys(&self) -> usize { self.frame.phys() + self.offset }
 
     pub fn len(&self) -> usize { self.len }
 }
 
-impl Drop for DmaBuffer {
-    fn drop(&mut self) { ALLOCATOR.free_order(self.phys, self.order); }
+#[derive(Debug, Clone, Copy)]
+pub struct BlockGeometry {
+    pub sectors: u64,
+    pub logical_block_size: u32,
+    pub max_segments: usize,
+    pub read_only: bool,
+    pub can_flush: bool,
+}
+
+impl BlockGeometry {
+    pub fn sectors_per_logical_block(&self) -> u64 { u64::from(self.logical_block_size / SECTOR_SIZE) }
+
+    pub fn check(&self, op: &BlockOp) -> Result<(), BlockError> {
+        let (sector, segments) = match op {
+            BlockOp::Flush => return if self.can_flush { Ok(()) } else { Err(BlockError::Unsupported) },
+            BlockOp::Write { .. } if self.read_only => return Err(BlockError::ReadOnly),
+            BlockOp::Read { sector, segments } | BlockOp::Write { sector, segments } => (*sector, segments),
+        };
+
+        let bytes: usize = segments.iter().map(Segment::len).sum();
+        let sectors = bytes as u64 / u64::from(SECTOR_SIZE);
+        let aligned = bytes % self.logical_block_size as usize == 0 && sector % self.sectors_per_logical_block() == 0;
+        let in_range = sector.checked_add(sectors).is_some_and(|end| end <= self.sectors);
+
+        if bytes == 0 || !aligned || !in_range || segments.len() > self.max_segments {
+            return Err(BlockError::InvalidRequest);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct BlockTransfer {
+    completion: Arc<BlockCompletion>,
+}
+
+impl BlockTransfer {
+    pub fn new(completion: Arc<BlockCompletion>) -> Self { Self { completion } }
+
+    pub fn failed(error: BlockError) -> Self {
+        let completion = BlockCompletion::new();
+        completion.finish(Err(error));
+        Self { completion }
+    }
+}
+
+impl Future for BlockTransfer {
+    type Output = Result<(), BlockError>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if let Some(result) = self.completion.result() {
+            return Poll::Ready(result);
+        }
+        self.completion.waiter.register(cx.waker());
+        self.completion.result().map_or(Poll::Pending, Poll::Ready)
+    }
+}
+
+impl Drop for BlockTransfer {
+    fn drop(&mut self) { self.completion.waiter.deactivate(); }
 }
 
 pub trait AsyncBlockDevice: Send + Sync + Debug {
-    /// Reads are staged through a driver-owned DMA buffer and copied back
-    /// into `buf_phys` only when the returned future resolves successfully.
-    fn read_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()>;
+    fn geometry(&self) -> BlockGeometry;
 
-    /// Writes are staged through a driver-owned DMA buffer before submission,
-    /// so the device does not retain access to `buf_phys` after this call returns.
-    fn write_sectors(&self, sector: u64, sectors_count: u32, buf_phys: u64) -> Result<BlockTransferFuture, ()>;
+    /// request owns its frames until the device is finished with them, even if the returned transfer is dropped
+    fn submit(&self, op: BlockOp) -> BlockTransfer;
 
-    fn flush(&self) -> Result<BlockTransferFuture, BlockFlushError> { Err(BlockFlushError::Unsupported) }
+    fn read(&self, sector: u64, segment: Segment) -> BlockTransfer { self.submit(BlockOp::Read { sector, segments: vec![segment] }) }
 
-    fn sector_size(&self) -> usize { 512 }
+    fn write(&self, sector: u64, segment: Segment) -> BlockTransfer { self.submit(BlockOp::Write { sector, segments: vec![segment] }) }
+
+    fn flush(&self) -> BlockTransfer { self.submit(BlockOp::Flush) }
 }
 
 #[derive(Debug)]
@@ -84,15 +152,15 @@ struct CacheEntry {
     block_id: Option<usize>,
     referenced: bool,
     dirty: bool,
-    pending_write: Option<BlockTransferFuture>,
-    data: Vec<u8>,
+    pending_write: Option<BlockTransfer>,
+    frame: Arc<Frame4K>,
 }
 
 #[derive(Debug)]
 pub struct BlockCache {
     device: Arc<dyn AsyncBlockDevice>,
     block_size: usize,
-    sectors_per_block: usize,
+    sectors_per_block: u64,
     inner: AsyncMutex<BlockCacheInner>,
 }
 
@@ -100,12 +168,6 @@ pub struct BlockCache {
 struct BlockCacheInner {
     entries: Vec<CacheEntry>,
     clock_hand: usize,
-}
-
-#[derive(Debug)]
-pub enum BlockFlushError {
-    Unsupported,
-    Io,
 }
 
 impl BlockCacheInner {
@@ -127,43 +189,42 @@ impl BlockCacheInner {
 }
 
 impl BlockCache {
-    pub fn new(device: Arc<dyn AsyncBlockDevice>, block_size: usize, num_entries: usize) -> Self {
-        assert!(num_entries > 0);
-        let sectors_per_block = block_size / device.sector_size();
-        let entries = (0..num_entries)
-            .map(|_| CacheEntry { block_id: None, referenced: false, dirty: false, pending_write: None, data: vec![0; block_size] })
-            .collect();
-
-        Self { device, block_size, sectors_per_block, inner: AsyncMutex::new(BlockCacheInner { entries, clock_hand: 0 }) }
+    pub fn new(device: Arc<dyn AsyncBlockDevice>, block_size: usize, num_entries: usize) -> Option<Self> {
+        assert!(num_entries > 0 && block_size <= PAGE_SIZE_4K);
+        let mut entries = Vec::with_capacity(num_entries);
+        for _ in 0..num_entries {
+            let frame = Arc::new(Frame4K::allocate_zeroed()?);
+            entries.push(CacheEntry { block_id: None, referenced: false, dirty: false, pending_write: None, frame });
+        }
+        let sectors_per_block = block_size as u64 / u64::from(SECTOR_SIZE);
+        Some(Self { device, block_size, sectors_per_block, inner: AsyncMutex::new(BlockCacheInner { entries, clock_hand: 0 }) })
     }
 
-    async fn finish_write(entry: &mut CacheEntry) -> Result<(), ()> {
+    fn sector(&self, block_id: usize) -> u64 { block_id as u64 * self.sectors_per_block }
+
+    async fn finish_write(entry: &mut CacheEntry) -> Result<(), BlockError> {
         if let Some(transfer) = entry.pending_write.as_mut() {
             let result = transfer.await;
             entry.pending_write = None;
             result?;
             entry.dirty = false;
         }
-
         Ok(())
     }
 
-    async fn flush_entry(&self, entry: &mut CacheEntry) -> Result<(), ()> {
+    async fn flush_entry(&self, entry: &mut CacheEntry) -> Result<(), BlockError> {
         if !entry.dirty {
             return Ok(());
         }
-
         if entry.pending_write.is_none() {
             let block_id = entry.block_id.expect("dirty cache entry without a block");
-            let sector = block_id as u64 * self.sectors_per_block as u64;
-            let dma = DmaBuffer::from_slice(&entry.data)?;
-            entry.pending_write = Some(self.device.write_sectors(sector, self.sectors_per_block as u32, dma.phys() as u64)?);
+            let segment = Segment::new(entry.frame.clone(), 0, self.block_size);
+            entry.pending_write = Some(self.device.write(self.sector(block_id), segment));
         }
-
         Self::finish_write(entry).await
     }
 
-    async fn load_entry(&self, inner: &mut BlockCacheInner, block_id: usize, reserved: &[usize]) -> Result<usize, ()> {
+    async fn load_entry(&self, inner: &mut BlockCacheInner, block_id: usize, reserved: &[usize]) -> Result<usize, BlockError> {
         if let Some(index) = inner.find(block_id) {
             return Ok(index);
         }
@@ -172,26 +233,25 @@ impl BlockCache {
         let entry = &mut inner.entries[index];
         self.flush_entry(entry).await?;
 
-        let dma = DmaBuffer::new(self.block_size)?;
-        let sector = block_id as u64 * self.sectors_per_block as u64;
-        self.device.read_sectors(sector, self.sectors_per_block as u32, dma.phys() as u64)?.await?;
+        let frame = Arc::new(Frame4K::allocate().ok_or(BlockError::OutOfMemory)?);
+        self.device.read(self.sector(block_id), Segment::new(frame.clone(), 0, self.block_size)).await?;
 
-        dma.copy_to_slice(&mut entry.data);
+        entry.frame = frame;
         entry.block_id = Some(block_id);
         Ok(index)
     }
 
-    /// Load and reserve every block before editing any of them.
-    /// The edit callback runs under the cache lock and must be infallible.
-    pub(crate) async fn update_blocks(&self, blocks: &[usize], mut edit: impl FnMut(usize, &mut [u8]) + Send) -> Result<(), ()> {
+    /// load and reserve every block before editing any of them
+    /// the edit callback runs under the cache lock and must be infallible
+    pub(crate) async fn update_blocks(&self, blocks: &[usize], mut edit: impl FnMut(usize, &mut [u8]) + Send) -> Result<(), BlockError> {
         let mut inner = self.inner.lock().await;
         let mut reserved = [0; 8];
         if blocks.len() > inner.entries.len() || blocks.len() > reserved.len() {
-            return Err(());
+            return Err(BlockError::InvalidRequest);
         }
         for (position, &block) in blocks.iter().enumerate() {
             if blocks[..position].contains(&block) {
-                return Err(());
+                return Err(BlockError::InvalidRequest);
             }
             let slot = self.load_entry(&mut inner, block, &reserved[..position]).await?;
             Self::finish_write(&mut inner.entries[slot]).await?;
@@ -200,26 +260,24 @@ impl BlockCache {
 
         for (&block, slot) in blocks.iter().zip(reserved) {
             let entry = &mut inner.entries[slot];
-            edit(block, &mut entry.data);
+            edit(block, unsafe { core::slice::from_raw_parts_mut(entry.frame.virt() as *mut u8, self.block_size) });
             entry.referenced = true;
             entry.dirty = true;
         }
         Ok(())
     }
 
-    pub async fn read_block(&self, block_id: usize, dest_phys: u64) -> Result<(), ()> {
+    pub async fn read_block(&self, block_id: usize, dest_phys: u64) -> Result<(), BlockError> {
         let mut inner = self.inner.lock().await;
         let index = self.load_entry(&mut inner, block_id, &[]).await?;
         let entry = &mut inner.entries[index];
         entry.referenced = true;
-        let dest_virt = dest_phys + *DIRECT_MAP_OFFSET as u64;
-        unsafe {
-            copy_nonoverlapping(entry.data.as_ptr(), dest_virt as *mut u8, self.block_size);
-        }
+        let dest = dest_phys as usize + *DIRECT_MAP_OFFSET;
+        unsafe { copy_nonoverlapping(entry.frame.virt() as *const u8, dest as *mut u8, self.block_size) };
         Ok(())
     }
 
-    pub async fn write_block(&self, block_id: usize, src_phys: u64) -> Result<(), ()> {
+    pub async fn write_block(&self, block_id: usize, src_phys: u64) -> Result<(), BlockError> {
         let mut inner = self.inner.lock().await;
         let index = match inner.find(block_id) {
             Some(index) => {
@@ -234,17 +292,15 @@ impl BlockCache {
         };
 
         let entry = &mut inner.entries[index];
-        let src_virt = src_phys + *DIRECT_MAP_OFFSET as u64;
-        unsafe {
-            copy_nonoverlapping(src_virt as *const u8, entry.data.as_mut_ptr(), self.block_size);
-        }
+        let src = src_phys as usize + *DIRECT_MAP_OFFSET;
+        unsafe { copy_nonoverlapping(src as *const u8, entry.frame.virt() as *mut u8, self.block_size) };
         entry.block_id = Some(block_id);
         entry.referenced = true;
         entry.dirty = true;
         Ok(())
     }
 
-    pub async fn flush(&self) -> Result<(), ()> {
+    pub async fn flush(&self) -> Result<(), BlockError> {
         let mut inner = self.inner.lock().await;
         for entry in &mut inner.entries {
             self.flush_entry(entry).await?;

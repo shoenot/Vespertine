@@ -1,71 +1,57 @@
 use alloc::sync::Arc;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::pin::Pin;
 use core::ptr::write_bytes;
 use core::sync::atomic::{
-    AtomicBool,
     AtomicUsize,
     Ordering,
 };
 use core::task::{
     Context,
     Poll,
+    Waker,
 };
 
 use super::{
-    BlockCompletion,
-    BlockRequest,
-    BlockTransferFuture,
-    RESULT_OK,
+    STATUS_OFFSET,
     Virtqueue,
     VqAvailableRing,
     VqDescriptor,
     VqUsedElem,
     VqUsedRing,
-    alloc_request_descs,
-    complete_request,
-    poll_block_request,
-    publish_available,
-    store_request,
-    take_request,
 };
 use crate::memory::{
     ALLOCATOR,
     DIRECT_MAP_OFFSET,
+    Frame4K,
     PhysBuffer,
 };
-use crate::storage::blockdev::DmaBuffer;
+use crate::storage::blockdev::{
+    BlockError,
+    Segment,
+};
 use crate::tests::support::counting_waker;
 
-struct ResultObserver {
-    request: Arc<BlockRequest>,
-    saw_ready: AtomicBool,
-    wakes: AtomicUsize,
+struct OwnerObserver {
+    frame: Arc<Frame4K>,
+    owners: AtomicUsize,
 }
 
-impl alloc::task::Wake for ResultObserver {
-    fn wake(self: Arc<Self>) { self.wake_by_ref(); }
-
-    fn wake_by_ref(self: &Arc<Self>) {
-        self.saw_ready.store(self.request.result.load(Ordering::Acquire) == RESULT_OK, Ordering::Release);
-        self.wakes.fetch_add(1, Ordering::Relaxed);
-    }
+impl alloc::task::Wake for OwnerObserver {
+    fn wake(self: Arc<Self>) { self.owners.store(Arc::strong_count(&self.frame), Ordering::Release); }
 }
 
-fn observer_context(request: Arc<BlockRequest>) -> (Arc<ResultObserver>, core::task::Waker) {
-    let observer = Arc::new(ResultObserver { request, saw_ready: AtomicBool::new(false), wakes: AtomicUsize::new(0) });
-    let waker = observer.clone().into();
-    (observer, waker)
+fn frame() -> Arc<Frame4K> { Arc::new(Frame4K::allocate().expect("frame allocation failed")) }
+
+fn completed_header() -> PhysBuffer {
+    let header = PhysBuffer::new().expect("header allocation failed");
+    unsafe { ((header.virt() + STATUS_OFFSET) as *mut u8).write_volatile(0) };
+    header
 }
 
-fn poll_future(future: &mut BlockTransferFuture, context: &mut Context<'_>) -> Poll<Result<(), ()>> { Pin::new(future).poll(context) }
-
-fn mark_request_complete(request: &Arc<BlockRequest>, ok: bool) {
-    request.result.store(if ok { RESULT_OK } else { super::RESULT_ERROR }, Ordering::Release);
-    request.completed.store(true, Ordering::Release);
-}
-
-fn drain_descs(vq: &mut Virtqueue, count: usize) -> alloc::vec::Vec<u16> {
-    let mut descs = alloc::vec::Vec::new();
+fn drain_descs(vq: &mut Virtqueue, count: usize) -> Vec<u16> {
+    let mut descs = Vec::new();
     for _ in 0..count {
         descs.push(vq.alloc_desc().expect("descriptor missing") as u16);
     }
@@ -91,22 +77,19 @@ fn test_virtqueue(queue_size: u16, free_descs: u16) -> Virtqueue {
         }
     }
 
-    let mut requests = alloc::vec::Vec::new();
-    requests.resize(queue_size as usize, None);
-
     Virtqueue {
         desc,
         available: VqAvailableRing {
             flags: (av_phys + *DIRECT_MAP_OFFSET) as *mut u16,
             idx: (av_phys + *DIRECT_MAP_OFFSET + 2) as *mut u16,
             ring: (av_phys + *DIRECT_MAP_OFFSET + 4) as *mut u16,
-            _used_event: (av_phys + *DIRECT_MAP_OFFSET + 6) as *mut u16,
+            _used_event: (av_phys + *DIRECT_MAP_OFFSET + 4 + queue_size as usize * 2) as *mut u16,
         },
         used: VqUsedRing {
             flags: (used_phys + *DIRECT_MAP_OFFSET) as *mut u16,
             idx: (used_phys + *DIRECT_MAP_OFFSET + 2) as *mut u16,
             ring: (used_phys + *DIRECT_MAP_OFFSET + 4) as *mut VqUsedElem,
-            _avail_event: (used_phys + *DIRECT_MAP_OFFSET + 8) as *mut u16,
+            _avail_event: (used_phys + *DIRECT_MAP_OFFSET + 4 + queue_size as usize * 8) as *mut u16,
         },
         desc_phys,
         av_phys,
@@ -118,150 +101,55 @@ fn test_virtqueue(queue_size: u16, free_descs: u16) -> Virtqueue {
         free_head: if free_descs == 0 { 0xFFFF } else { 0 },
         last_seen_used: 0,
         queue_notify_off: 0,
-        requests: crate::sync::IrqTicketLock::new(requests),
+        requests: (0..queue_size).map(|_| None).collect(),
     }
 }
 
-fn queued_request(vq: &mut Virtqueue) -> Arc<BlockRequest> {
-    let header = PhysBuffer::new().expect("header allocation failed");
-    let [d0, d1, d2] = alloc_request_descs(vq).expect("descriptor allocation failed");
-    let request = BlockRequest::new(d0, d2, header, Some((d1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
-    store_request(vq, &request);
-    request
-}
-
-fn test_dropped_future_request_lifecycle() {
+fn test_dropped_transfer_keeps_its_frame() {
     let mut vq = test_virtqueue(8, 8);
-    let request = queued_request(&mut vq);
+    let frame = frame();
     let (counter, waker) = counting_waker();
-    let mut future = BlockTransferFuture { request: request.clone(), completion: None };
-    assert!(poll_future(&mut future, &mut Context::from_waker(&waker)).is_pending());
-    drop(future);
+    let mut transfer = vq.enqueue(completed_header(), vec![Segment::new(frame.clone(), 0, 4096)], true).expect("enqueue failed");
+    assert!(Pin::new(&mut transfer).poll(&mut Context::from_waker(&waker)).is_pending());
+    drop(transfer);
+    assert_eq!(Arc::strong_count(&frame), 2, "device lost its frame when the transfer was dropped");
 
-    assert!(vq.requests.lock()[request.head as usize].is_some(), "queue lost ownership after future drop");
-
-    let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
-    complete_request(&mut vq, &queued, 0);
-    assert_eq!(drain_descs(&mut vq, 3), alloc::vec![request.status_desc, request.data.as_ref().unwrap().0, request.head]);
-    assert_eq!(counter.count(), 0, "completion woke a dropped future");
+    let request = vq.retire(0).expect("request missing from queue");
+    assert!(vq.retire(0).is_none(), "request was retired twice");
+    assert_eq!(drain_descs(&mut vq, 8).len(), 8);
+    request.finish();
+    assert_eq!(Arc::strong_count(&frame), 1, "finished request kept its frame");
+    assert_eq!(counter.count(), 0, "completion woke a dropped transfer");
 }
 
-fn test_completion_before_registration_returns_ready() {
-    let header = PhysBuffer::new().expect("header allocation failed");
-    let request = BlockRequest::new(0, 2, header, Some((1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
-    mark_request_complete(&request, true);
-    let (_, waker) = counting_waker();
-    let mut future = BlockTransferFuture { request: request.clone(), completion: None };
-    assert_eq!(poll_future(&mut future, &mut Context::from_waker(&waker)), Poll::Ready(Ok(())));
-}
-
-fn test_completion_between_check_and_registration_returns_ready() {
-    let header = PhysBuffer::new().expect("header allocation failed");
-    let request = BlockRequest::new(0, 2, header, Some((1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
-    let (_, waker) = counting_waker();
-    let result = poll_block_request(&request, &mut Context::from_waker(&waker), || {
-        mark_request_complete(&request, true);
-    });
-
-    assert_eq!(result, Poll::Ready(Ok(())));
-}
-
-fn test_request_status_is_published_before_waking() {
+fn test_frames_are_released_before_waking() {
     let mut vq = test_virtqueue(8, 8);
-    let request = queued_request(&mut vq);
-    let (observer, waker) = observer_context(request.clone());
-    request.waiter.register(&waker);
+    let frame = frame();
+    let segment = Segment::new(frame.clone(), 0, 4096);
+    let observer = Arc::new(OwnerObserver { frame, owners: AtomicUsize::new(0) });
+    let waker: Waker = observer.clone().into();
+    let mut context = Context::from_waker(&waker);
 
-    let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
-    complete_request(&mut vq, &queued, 0);
+    let mut transfer = vq.enqueue(completed_header(), vec![segment], true).expect("enqueue failed");
+    assert!(Pin::new(&mut transfer).poll(&mut context).is_pending());
+    vq.retire(0).expect("request missing from queue").finish();
 
-    assert!(observer.saw_ready.load(Ordering::Acquire), "waker observed stale request status");
-    assert_eq!(observer.wakes.load(Ordering::Acquire), 1);
+    assert_eq!(observer.owners.load(Ordering::Acquire), 1, "waiter ran while the request still held its frame");
+    assert_eq!(Pin::new(&mut transfer).poll(&mut context), Poll::Ready(Ok(())));
 }
 
-fn test_request_exists_before_submission_publication() {
-    let mut vq = test_virtqueue(8, 8);
-    let header = PhysBuffer::new().expect("header allocation failed");
-    let [d0, d1, d2] = alloc_request_descs(&mut vq).expect("descriptor allocation failed");
-    let request = BlockRequest::new(d0, d2, header, Some((d1, DmaBuffer::new(512).expect("dma buffer alloc failed"))));
-    store_request(&vq, &request);
-
-    unsafe {
-        *vq.available.idx = 0;
-    }
-    publish_available(&vq, 0, core::ptr::null_mut(), |vq| {
-        assert!(vq.requests.lock()[d0 as usize].is_some(), "request was not published before avail.idx");
-    });
-
-    let queued = take_request(&vq, d0 as usize).expect("request missing from queue");
-    complete_request(&mut vq, &queued, 0);
-}
-
-fn test_descriptor_allocation_failure_cleans_up_resources() {
-    let mut vq = test_virtqueue(2, 2);
-
-    {
-        let _header = PhysBuffer::new().expect("header allocation failed");
-        assert!(alloc_request_descs::<3>(&mut vq).is_err(), "descriptor allocation unexpectedly succeeded");
-    }
-
-    assert_eq!(drain_descs(&mut vq, 2), alloc::vec![0, 1], "descriptor cleanup did not restore the freelist");
-}
-
-fn test_completion_happens_exactly_once() {
-    let mut vq = test_virtqueue(8, 8);
-    let request = queued_request(&mut vq);
-    let (_, waker) = counting_waker();
-    request.waiter.register(&waker);
-
-    let queued = take_request(&vq, request.head as usize).expect("request missing from queue");
-    assert!(take_request(&vq, request.head as usize).is_none(), "request was extracted twice");
-    complete_request(&mut vq, &queued, 0);
-
-    assert_eq!(request.result.load(Ordering::Acquire), RESULT_OK);
-    assert!(request.completed.load(Ordering::Acquire));
-}
-
-fn test_read_completion_copies_dma_back_to_destination() {
-    let header = PhysBuffer::new().expect("header allocation failed");
-    let destination = PhysBuffer::new().expect("destination allocation failed");
-    let dma = DmaBuffer::new(512).expect("dma buffer alloc failed");
-    let src = [0x5Au8; 512];
-
-    unsafe {
-        core::ptr::copy_nonoverlapping(src.as_ptr(), (dma.phys() + *DIRECT_MAP_OFFSET) as *mut u8, src.len());
-    }
-
-    let request = BlockRequest::new(0, 2, header, Some((1, dma)));
-    mark_request_complete(&request, true);
-
-    let (_, waker) = counting_waker();
-    let mut future =
-        BlockTransferFuture { request: request.clone(), completion: Some(BlockCompletion::CopyToPhys { dst_phys: destination.phys() }) };
-
-    assert_eq!(poll_future(&mut future, &mut Context::from_waker(&waker)), Poll::Ready(Ok(())),);
-
-    unsafe {
-        let dst = core::slice::from_raw_parts(destination.virt() as *const u8, src.len());
-        assert_eq!(dst, src);
-    }
+fn test_full_queue_restores_descriptors() {
+    let mut vq = test_virtqueue(3, 3);
+    let segments = vec![Segment::new(frame(), 0, 4096), Segment::new(frame(), 0, 4096)];
+    assert!(matches!(vq.enqueue(completed_header(), segments, true), Err(BlockError::Busy)));
+    assert_eq!(drain_descs(&mut vq, 3), vec![0, 1, 2], "descriptor cleanup did not restore the freelist");
 }
 
 pub(super) fn run() {
-    crate::klogln!(Info, "Test/VirtIO", "Dropped future leaves request owned until completion");
-    test_dropped_future_request_lifecycle();
-    crate::klogln!(Info, "Test/VirtIO", "Completion before registration");
-    test_completion_before_registration_returns_ready();
-    crate::klogln!(Info, "Test/VirtIO", "Completion during registration");
-    test_completion_between_check_and_registration_returns_ready();
-    crate::klogln!(Info, "Test/VirtIO", "Status before wake");
-    test_request_status_is_published_before_waking();
-    crate::klogln!(Info, "Test/VirtIO", "Request before publish");
-    test_request_exists_before_submission_publication();
-    crate::klogln!(Info, "Test/VirtIO", "Allocation cleanup");
-    test_descriptor_allocation_failure_cleans_up_resources();
-    crate::klogln!(Info, "Test/VirtIO", "Single completion");
-    test_completion_happens_exactly_once();
-    crate::klogln!(Info, "Test/VirtIO", "Read copy-back");
-    test_read_completion_copies_dma_back_to_destination();
+    crate::klogln!(Info, "Test/VirtIO", "Dropped transfer keeps its frame");
+    test_dropped_transfer_keeps_its_frame();
+    crate::klogln!(Info, "Test/VirtIO", "Frames released before waking");
+    test_frames_are_released_before_waking();
+    crate::klogln!(Info, "Test/VirtIO", "Full queue restores descriptors");
+    test_full_queue_restores_descriptors();
 }

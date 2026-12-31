@@ -166,7 +166,7 @@ impl FileVmo {
 
         if count != 0 {
             let node = self.node.upgrade().ok_or(VfsReadError::Io)?;
-            let read = node.read_at_phys(offset, frame.phys(), count).await?;
+            let read = node.read_page(offset, &frame, count).await?;
             if read != count {
                 return Err(VfsReadError::Io);
             }

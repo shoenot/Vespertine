@@ -14,17 +14,15 @@ use super::structs::{
     DiskSuperblock,
 };
 use crate::executor::async_mutex::AsyncMutex;
-use crate::memory::PhysBuffer;
+use crate::memory::Frame4K;
 use crate::storage::blockdev::{
-    AsyncBlockDevice,
-    BlockCache,
+    AsyncBlockDevice, BlockCache, SECTOR_SIZE, Segment
 };
 use crate::sync::{
     IrqTicketLock,
     Mutex,
 };
 
-const SECTOR_SIZE: u32 = 512;
 const FIRST_DYNAMIC_INODE: u32 = 11;
 const COMPAT_HAS_JOURNAL: u32 = 0x0004;
 const COMPAT_RESIZE_INODE: u32 = 0x0010;
@@ -195,18 +193,14 @@ fn is_power_of(mut group: u32, base: u32) -> bool {
 
 impl Ext2FileSystem {
     pub(super) async fn mount(partition: Arc<dyn AsyncBlockDevice>, partition_sectors: u64) -> Result<Self, Ext2MountError> {
-        if partition.sector_size() != SECTOR_SIZE as usize || partition_sectors < 4 {
-            return Err(Ext2MountError::InvalidSuperblock("unsupported partition geometry"));
+        if partition_sectors < 8 {
+            return Err(Ext2MountError::InvalidSuperblock("partition is too small"));
         }
 
-        let buffer = PhysBuffer::new().ok_or(Ext2MountError::OutOfMemory)?;
-        partition
-            .read_sectors(2, 2, buffer.phys() as u64)
-            .map_err(|_| Ext2MountError::BlockRead)?
-            .await
-            .map_err(|_| Ext2MountError::BlockRead)?;
+        let buffer = Arc::new(Frame4K::allocate().ok_or(Ext2MountError::OutOfMemory)?);
+        partition.read(0, Segment::new(buffer.clone(), 0, 4096)).await.map_err(|_| Ext2MountError::BlockRead)?;
         let (geometry, uuid) = {
-            let sb = unsafe { &*(buffer.virt() as *const DiskSuperblock) };
+            let sb = unsafe { &*((buffer.virt() + 1024) as *const DiskSuperblock) };
             (MountGeometry::validate(sb, partition_sectors)?, sb.uuid)
         };
 
@@ -220,8 +214,7 @@ impl Ext2FileSystem {
         for block in descriptor_start..descriptor_start + geometry.descriptor_blocks {
             let sector = u64::from(block) * u64::from(sectors_per_block);
             partition
-                .read_sectors(sector, sectors_per_block, buffer.phys() as u64)
-                .map_err(|_| Ext2MountError::BlockRead)?
+                .read(sector, Segment::new(buffer.clone(), 0, geometry.block_size as usize))
                 .await
                 .map_err(|_| Ext2MountError::BlockRead)?;
 
@@ -233,7 +226,7 @@ impl Ext2FileSystem {
             }
         }
 
-        let cache = BlockCache::new(partition.clone(), geometry.block_size as usize, 512);
+        let cache = BlockCache::new(partition.clone(), geometry.block_size as usize, 512).ok_or(Ext2MountError::OutOfMemory)?;
         Ok(Self {
             partition,
             uuid,

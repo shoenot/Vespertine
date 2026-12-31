@@ -29,7 +29,7 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
 
     use crate::memory::{
         PAGE_SIZE_4K as PAGE,
-        PhysBuffer,
+        Frame4K,
     };
     use crate::object::obj::KernelObject;
     use crate::storage::fs::VfsNode;
@@ -81,9 +81,9 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
     // Read the partial second page straight from disk.
     {
         let _guard = file.file_vmo.io_lock.lock().await;
-        let disk_page = PhysBuffer::new().expect("allocate disk-read buffer");
+        let disk_page = Arc::new(Frame4K::allocate().expect("allocate disk-read buffer"));
         let len = end - PAGE;
-        let bytes = file.read_at_phys(PAGE, disk_page.phys(), len).await.expect("read partial page from disk");
+        let bytes = file.read_page(PAGE, &disk_page, len).await.expect("read partial page from disk");
         assert_eq!(bytes, len);
 
         let disk_bytes = unsafe { core::slice::from_raw_parts(disk_page.virt() as *const u8, len) };

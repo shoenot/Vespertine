@@ -26,7 +26,7 @@ use crate::executor::waiter::{
 };
 use crate::memory::vmo::FileVmo;
 use crate::memory::{
-    DIRECT_MAP_OFFSET,
+    Frame4K,
     PAGE_SIZE_4K as PAGE,
 };
 use crate::object::invoke::{
@@ -88,7 +88,7 @@ struct GatedFile {
 
 #[async_trait]
 impl VfsNode for GatedFile {
-    async fn read_at_phys(&self, offset: usize, dest_phys: usize, len: usize) -> Result<usize, VfsReadError> {
+    async fn read_page(&self, offset: usize, frame: &Arc<Frame4K>, len: usize) -> Result<usize, VfsReadError> {
         assert_eq!(offset, 0);
         assert_eq!(len, PAGE);
 
@@ -100,9 +100,7 @@ impl VfsNode for GatedFile {
             return Err(VfsReadError::Io);
         }
 
-        // FileVmo owns this frame until read_at_phys returns.
-        let dst = (dest_phys + *DIRECT_MAP_OFFSET) as *mut u8;
-        unsafe { dst.write_bytes(PATTERN, len) };
+        unsafe { (frame.virt() as *mut u8).write_bytes(PATTERN, len) };
         Ok(len)
     }
 

@@ -1,10 +1,11 @@
 use alloc::boxed::Box;
 use core::fmt::Debug;
+use alloc::sync::Arc;
 
 use async_trait::async_trait;
 pub use ext2::init::Ext2Backend;
 
-use crate::object::invoke::InvocationError;
+use crate::{memory::Frame4K, object::invoke::InvocationError};
 
 pub(crate) mod backing;
 pub(crate) mod ext2;
@@ -36,9 +37,9 @@ impl From<VfsReadError> for InvocationError {
 
 #[async_trait]
 pub trait VfsNode: Send + Sync + Debug {
-    /// Read from a page-aligned file offset into a 4 KiB physical buffer.
-    /// The buffer may be filled up to the last disk block covered by the read.
-    async fn read_at_phys(&self, offset: usize, dest_phys: usize, len: usize) -> Result<usize, VfsReadError>;
+    /// Read from a page-aligned file offset into frame
+    /// The frame may be filled up to the last disk block covered by the read
+    async fn read_page(&self, offset: usize, frame: &Arc<Frame4K>, len: usize) -> Result<usize, VfsReadError>;
 
     fn size(&self) -> usize;
 
