@@ -31,6 +31,7 @@ pub const CAP_TERM_CONNECT: CapabilityID = CapabilityID(0x3002);
 
 pub const CAP_DRIVER_DEVICE: CapabilityID = CapabilityID(0x4000);
 
+pub const CAP_BOOT_FILES: CapabilityID = CapabilityID(0x8000);
 pub const CAP_BOOT_SYSINFO_BROKER: CapabilityID = CapabilityID(0x8003);
 pub const CAP_BOOT_MEMORY_MANAGER: CapabilityID = CapabilityID(0x8004);
 pub const CAP_BOOT_FRAMEBUFFER: CapabilityID = CapabilityID(0x8005);

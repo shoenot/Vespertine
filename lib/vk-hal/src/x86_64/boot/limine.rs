@@ -35,7 +35,7 @@ struct BootSnapshot {
     direct_map_offset: usize,
     rsdp: Rsdp,
     framebuffer: Option<BootFramebuffer>,
-    modules: Option<(&'static [u8], &'static [u8])>,
+    archive: Option<&'static [u8]>,
 }
 
 static SNAPSHOT: OnceCell<BootSnapshot> = OnceCell::new();
@@ -160,18 +160,12 @@ pub fn for_each_memory_region(mut f: impl FnMut(BootMemoryRegion)) {
     }
 }
 
-fn boot_modules() -> Option<(&'static [u8], &'static [u8])> {
-    let response = MODULE_REQUEST.response()?;
-    let [dawn, config] = response.modules() else { return None };
-    Some((dawn.data(), config.data()))
+fn boot_archive() -> Option<&'static [u8]> {
+    let [archive] = MODULE_REQUEST.response()?.modules() else { return None };
+    Some(archive.data())
 }
 
-pub fn initrd() -> Option<&'static [u8]> { snapshot().modules.map(|(dawn, _)| dawn) }
-
-pub fn volume_boot_record() -> Option<&'static [u8]> {
-    let (_, record) = snapshot().modules.expect("could not get boot volume record from bootloader");
-    (record.len() == 20 && record.starts_with(b"VBR1")).then_some(record)
-}
+pub fn initrd() -> Option<&'static [u8]> { snapshot().archive }
 
 pub fn capture() {
     SNAPSHOT.get_or_init(|| {
@@ -189,7 +183,7 @@ pub fn capture() {
             direct_map_offset: hhdm,
             rsdp: Rsdp::get(rsdp_ptr),
             framebuffer: read_framebuffer(hhdm),
-            modules: boot_modules(),
+            archive: boot_archive(),
         }
     });
 }

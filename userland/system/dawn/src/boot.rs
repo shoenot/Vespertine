@@ -32,6 +32,8 @@ use vsys::{
     sys_invoke,
 };
 
+use serde::Deserialize;
+
 use crate::construct::{
     AbsPath,
     Binding,
@@ -41,6 +43,7 @@ use crate::handle::Owned;
 
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const DEVICES: R = R::TRAVERSE.union(R::LIST).union(R::CREATE).union(R::REMOVE);
+pub const BOOT_FILES: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
 
 pub struct Attached {
     pub info: VolumeInfo,
@@ -52,14 +55,32 @@ pub struct BootVolumes {
     root_index: usize,
 }
 
-impl BootVolumes {
-    pub fn discover(inventory: VolumeInventory) -> Result<Self, Error> {
-        let record = env::startup_bytes();
-        if record.len() != 20 || &record[..4] != b"VBR1" {
-            return Err(Error::io("missing or invalid volume boot record".into()));
-        }
-        let wanted = PartitionGuid(record[4..].try_into().unwrap());
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BootConfig {
+    root: String,
+}
 
+fn boot_files(caps: &BootCaps) -> NamespaceBinding<'static> {
+    NamespaceBinding {
+        delegation: Delegation::Inheritable,
+        destination: "/Boot",
+        source: NamespaceSource::Tree { handle: caps.boot_files, descendant_ceiling: BOOT_FILES },
+        ceiling: BOOT_FILES.directory_operations(),
+    }
+}
+
+pub fn configured_root(caps: &BootCaps) -> Result<PartitionGuid, Error> {
+    let view = Namespace::create_with_manager(caps.procman, &[boot_files(caps)])?;
+    let text = read_file(&view, "/Boot/boot.toml").map_err(|error| error.context("reading boot.toml"))?;
+    let config: BootConfig =
+        toml::from_str(&text).map_err(|error| Error::invalid_encoding(format!("invalid boot.toml: {}", error.message())))?;
+    PartitionGuid::parse_uuid(&config.root)
+        .ok_or_else(|| Error::invalid_encoding(format!("boot.toml has an invalid root GUID '{}'", config.root)))
+}
+
+impl BootVolumes {
+    pub fn discover(inventory: VolumeInventory, wanted: PartitionGuid) -> Result<Self, Error> {
         let count = inventory.count()?;
         let mut entries = Vec::with_capacity(count);
         let mut root_index = None;
@@ -93,6 +114,7 @@ impl BootVolumes {
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
 #[derive(Clone, Copy)]
 pub struct BootCaps {
+    pub boot_files: HandleID,
     pub vol_inventory: HandleID,
     pub dev_inventory: HandleID,
     pub memory: HandleID,
@@ -115,6 +137,7 @@ fn required(tag: CapabilityID) -> Result<HandleID, Error> {
 impl BootCaps {
     pub fn take() -> Result<Self, Error> {
         Ok(Self {
+            boot_files: required(CAP_BOOT_FILES)?,
             vol_inventory: required(CAP_BOOT_VOLUME_INVENTORY)?,
             dev_inventory: required(CAP_BOOT_DEVICE_INVENTORY)?,
             memory: required(CAP_BOOT_MEMORY_MANAGER)?,
@@ -139,6 +162,7 @@ pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Err
     Namespace::create_with_manager(
         caps.procman,
         &[
+            boot_files(caps),
             NamespaceBinding {
                 delegation: Delegation::Inheritable,
                 destination: "/Volumes/Root",
@@ -184,9 +208,13 @@ pub fn readiness() -> Result<(Owned, Owned), Error> {
     Ok((event, grant))
 }
 
-pub fn read_root(view: &Namespace, path: &str) -> Result<String, Error> {
-    let file = Owned::open(view, &format!("/Volumes/Root{path}"), R::READ)?;
+pub fn read_file(view: &Namespace, path: &str) -> Result<String, Error> {
+    let file = Owned::open(view, path, R::READ)?;
     Ok(std::io::read_to_string(File::from(file))?)
+}
+
+pub fn read_root(view: &Namespace, path: &str) -> Result<String, Error> { 
+    read_file(view, &format!("/Volumes/Root{path}")) 
 }
 
 pub fn export_tree(view: &Namespace, path: &str, ceiling: R) -> Result<BindingSource, Error> {

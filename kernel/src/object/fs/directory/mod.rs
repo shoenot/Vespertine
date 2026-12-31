@@ -1,11 +1,10 @@
 use vespertine_abi::View;
 
+use crate::object::fs::file::FileObj;
 use crate::object::fs::watch::Changes;
+use crate::object::vfs::FileDescription;
 use crate::object::{
-    HandleAuthority,
-    HandleEntry,
-    InvocationResult,
-    reply,
+    HandleAuthority, HandleEntry, InvocationResult, KObj, reply,
 };
 use crate::storage::fs::backing::{
     CommitAt,
@@ -85,6 +84,8 @@ const DIR_ENTRY: RecordDescriptor = RecordDescriptor {
     fields: &[("name", TEXT), ("kind", NUMBER), ("next", NUMBER)],
 };
 
+const FILE_RIGHTS: AccessRights = AccessRights::READ.union(AccessRights::EXECUTE);
+
 #[derive(Debug, Clone)]
 struct Published {
     object: crate::object::KObj,
@@ -102,6 +103,7 @@ impl Published {
 #[derive(Debug, Clone)]
 enum Child {
     Directory(Arc<Directory>),
+    File(Arc<FileObj>),
     Object(Published),
 }
 
@@ -186,10 +188,14 @@ impl KernelObject for Directory {
             },
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
-                let Child::Object(item) = self.child(Name::new(&filename.name)?)? else { return Err(InvocationError::IsDirectory) };
+                let (object, rights, delegation): (KObj, _, _) = match self.child(Name::new(&filename.name)?)? {
+                    Child::Directory(_) => return Err(InvocationError::IsDirectory),
+                    Child::File(file) => (Arc::new(FileDescription::new(file)), FILE_RIGHTS, Delegation::Inheritable),
+                    Child::Object(item) => (item.object, item.rights, item.delegation),
+                };
                 let proc = current_process().ok_or(InvocationError::InvalidHandle)?;
-                let granted = HandleAuthority::direct(item.rights, item.delegation.min(authority.delegation));
-                Ok(proc.handles.write().insert_with_authority(item.object, granted).0)
+                let granted = HandleAuthority::direct(rights, delegation.min(authority.delegation));
+                Ok(proc.handles.write().insert_with_authority(object, granted).0)
             },
             Invocation::Directory(DirectoryOp::List { offset, sink, request_id }) => {
                 self.list_contents(offset, ctx.handle(sink)?.object.clone(), request_id).await
@@ -258,7 +264,7 @@ impl Directory {
             let mut epoch = self.clock.begin_edit(at)?;
             let mut entries = self.entries.write();
             match (entries.names.get(name.as_str()).ok_or(InvocationError::PathNotFound)?, kind) {
-                (Child::Object(_), RemoveKind::File) => {},
+                (Child::File(_) | Child::Object(_), RemoveKind::File) => {},
                 (Child::Directory(dir), RemoveKind::Directory) => {
                     let mut inner = dir.entries.write();
                     if !inner.names.is_empty() {
@@ -267,7 +273,7 @@ impl Directory {
                     inner.removed = true;
                 },
                 (Child::Directory(_), RemoveKind::File) => return Err(InvocationError::IsDirectory),
-                (Child::Object(_), RemoveKind::Directory) => return Err(InvocationError::NotDirectory),
+                (Child::File(_) | Child::Object(_), RemoveKind::Directory) => return Err(InvocationError::NotDirectory),
             }
             *epoch += 1;
             entries.names.remove(name.as_str())
@@ -317,10 +323,31 @@ impl Directory {
                     Child::Directory(_) => DirEntryType::Directory,
                     Child::Object(published) if published.object.object_type() == ObjectType::File => DirEntryType::File,
                     Child::Object(_) => DirEntryType::Object,
+                    Child::File(_) => DirEntryType::File,
                 };
                 ListedEntry { name: name.name.to_string(), kind, next: index + 1 }
             })
             .collect())
+    }
+
+    pub fn add_file(&self, path: &str, bytes: &'static [u8]) -> InvocationResult<()> {
+        match path.split_once('/') {
+            Some((parent, rest)) => self.subdirectory(Name::new(parent)?)?.add_file(rest, bytes),
+            None => self.insert(Name::new(path)?, Child::File(Arc::new(FileObj::new(bytes))), CommitAt::HeldDirectory),
+        }
+    }
+
+    fn subdirectory(&self, name: Name<'_>) -> InvocationResult<Arc<Self>> {
+        match self.child(name) {
+            Ok(Child::Directory(dir)) => Ok(dir),
+            Ok(_) => Err(InvocationError::NotDirectory),
+            Err(InvocationError::PathNotFound) => {
+                let dir = Arc::new(Self::in_tree(self.clock.clone()));
+                self.insert(name, Child::Directory(dir.clone()), CommitAt::HeldDirectory)?;
+                Ok(dir)
+            },
+            Err(error) => Err(error),
+        }
     }
 }
 

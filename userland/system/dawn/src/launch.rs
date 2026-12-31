@@ -181,8 +181,12 @@ impl Launcher {
         let name = bundle_name(bundle).ok_or_else(|| Error::invalid_argument(format!("'{bundle}' is not a system bundle")))?;
         validate_component(name, "program name").map_err(config_error)?;
         let path = format!("{bundle}/manifest.toml");
-        let program = parse_program(&self.read(&path)?, &path).map_err(config_error)?;
-        let image = Owned::open(&self.view, &format!("/Volumes/Root{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
+        let (tree, manifest) = match boot::read_file(&self.view, &format!("/Boot{path}")) {
+            Err(error) if error.kind == ErrorKind::NotFound => ("/Volumes/Root", self.read(&path)?),
+            manifest => ("/Boot", manifest?),
+        };
+        let program = parse_program(&manifest, &path).map_err(config_error)?;
+        let image = Owned::open(&self.view, &format!("{tree}{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
         Ok((name.into(), program, image))
     }
 
@@ -551,6 +555,15 @@ impl Launcher {
             source: BindingSource::Tree { grant: devices, here, below },
         });
         trees.push(("/Devices".into(), below));
+
+        let (here, below) = (R::TRAVERSE | R::LIST, rights & boot::BOOT_FILES);
+        let boot_files = Owned::new(vsys::sys_duplicate(self.caps.boot_files, here, below)?);
+        bindings.push(Binding {
+            delegation: Delegation::Inheritable,
+            at: AbsPath::new("/Boot")?,
+            source: BindingSource::Tree { grant: boot_files, here, below },
+        });
+        trees.push(("/Boot".into(), below));
 
         Ok(())
     }

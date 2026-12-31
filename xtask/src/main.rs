@@ -16,6 +16,8 @@ use disk::{pull_partition, push_files, refresh_disk, reset_disk};
 
 use clap::{Parser, Subcommand};
 
+use crate::boot::BOOT_BUNDLES;
+
 pub const TOOLCHAIN_DIR: &str = "projects/vespertine/toolchain";
 
 const KERNEL_TARGET: &str = "x86_64-unknown-none";
@@ -137,7 +139,8 @@ fn run() -> Result<(), String> {
         Commands::Iso { diagnostics, disk, root_slot, output } => {
             build_kernel_asm(&root)?;
             build_kernel(&root, diagnostics.then_some("diagnostics"))?;
-            native::compile(&root, &["dawn".into()])?;
+            let names: Vec<String> = ["dawn"].iter().chain(BOOT_BUNDLES).map(|name| name.to_string()).collect();
+            native::compile(&root, &names)?;
             build_iso(&root, &root.join(output), &root.join(disk), root_slot)
         },
         Commands::Run {

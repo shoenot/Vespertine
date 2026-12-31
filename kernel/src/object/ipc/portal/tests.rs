@@ -122,11 +122,11 @@ fn assert_activation() {
     portal.set_activatable(true);
     let mut connecting = pin!(portal.live_server());
     assert!(connecting.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(portal.current_signals(), Signal::CONNECTABLE);
+    assert_eq!(portal.current_signals(), Signal::READABLE);
 
     let accept = portal.serve(process, CapabilityID(1), AccessRights::READ).unwrap();
     assert_eq!(counter.count(), 1);
-    assert_eq!(portal.current_signals(), Signal(0));
+    assert_eq!(portal.current_signals(), Signal::CONNECTABLE);
     assert!(matches!(connecting.as_mut().poll(&mut cx), Poll::Ready(Ok(_))));
     drop(accept);
 

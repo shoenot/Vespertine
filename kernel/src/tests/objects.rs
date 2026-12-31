@@ -7,6 +7,7 @@ use vespertine_abi::{
     FileOp,
     HandleID,
     Invocation,
+    DirectoryOp,
 };
 
 use crate::klogln;
@@ -19,6 +20,8 @@ pub(super) async fn run() {
     test_native_vmo_rights().await;
     klogln!(Info, "Test/Object", "Mempool reservation follows VMO backing");
     test_pool_reservation_lifetime().await;
+    klogln!(Info, "Test/Object", "File cursors");
+    test_file_cursors().await;
 }
 
 async fn test_native_vmo_rights() {
@@ -55,7 +58,7 @@ async fn test_native_vmo_rights() {
 
     // The in-memory file produces a mappable snapshot with attenuated rights.
     let bytes = b"read-only snapshot";
-    let file = kernel_register_obj(Arc::new(FileObj::new(bytes.as_ptr(), bytes.len())), AccessRights::READ);
+    let file = kernel_register_obj(Arc::new(FileObj::new(bytes)), AccessRights::READ);
     let snapshot = HandleID(kernel_invoke(file, Invocation::File(FileOp::GetVmo), InvokeContext::kernel()).await.unwrap());
     kernel_close(file).unwrap();
 
@@ -213,4 +216,30 @@ fn test_handle_delegation() {
     assert_eq!(copied.authority.delegation, Delegation::Local);
     assert_eq!(copied.authority.rights, R::TRAVERSE);
     assert_eq!(copied.authority.descendant_rights, R::READ);
+}
+
+async fn test_file_cursors() {
+    use alloc::sync::Arc;
+
+    use crate::object::fs::directory::Directory;
+    use crate::object::vfs::{
+        kernel_close,
+        kernel_register_obj,
+    };
+
+    let root = Directory::new();
+    root.add_file("file", b"contents").unwrap();
+    let root = kernel_register_obj(Arc::new(root), AccessRights::TRAVERSE);
+
+    for _ in 0..2 {
+        let lookup = Invocation::Directory(DirectoryOp::Lookup { name: "file".as_ptr() as usize, name_len: 4 });
+        let file = HandleID(kernel_invoke(root, lookup, InvokeContext::kernel()).await.unwrap());
+
+        let mut buffer = [0u8; 8];
+        let read = Invocation::Read { offset: usize::MAX, buffer_ptr: buffer.as_mut_ptr() as usize, len: buffer.len() };
+        assert_eq!(kernel_invoke(file, read, InvokeContext::kernel()).await, Ok(8));
+        assert_eq!(&buffer, b"contents");
+        kernel_close(file).unwrap();
+    }
+    kernel_close(root).unwrap();
 }

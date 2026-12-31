@@ -82,7 +82,6 @@ pub mod boot {
         for_each_memory_region,
         framebuffer,
         initrd,
-        volume_boot_record,
     };
 }
 

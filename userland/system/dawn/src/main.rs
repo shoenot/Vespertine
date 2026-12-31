@@ -76,7 +76,7 @@ async fn boot_system(handle: Handle) -> Result<(), Error> {
     let caps = BootCaps::take()?;
     let log = Arc::new(SystemLog::from_handle(sys_duplicate(caps.log, AccessRights::WRITE, AccessRights::new())?));
     let vol_inventory = vstd::volume::VolumeInventory::borrow_handle(caps.vol_inventory);
-    let volumes = Arc::new(BootVolumes::discover(vol_inventory)?);
+    let volumes = Arc::new(BootVolumes::discover(vol_inventory, boot::configured_root(&caps)?)?);
 
     let root = volumes.root();
     let view = Arc::new(boot::management_view(&caps, root.handle.id())?);

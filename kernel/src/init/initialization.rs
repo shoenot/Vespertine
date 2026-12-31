@@ -35,6 +35,7 @@ use crate::executor::{
     Executor,
     executor_thread,
 };
+use crate::init::tar;
 use crate::object::fs::directory::Directory;
 use crate::object::fs::file::FileObj;
 use crate::object::invoke::InvokeContext;
@@ -110,12 +111,17 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
         #[cfg(feature = "diagnostics")]
         tests::run_post_vfs_tests().await;
 
-        let image = hal::boot::initrd().expect("[FATAL] Expected one boot module containing Dawn");
-        assert!(image.starts_with(b"\x7fELF"), "[FATAL] Dawn initrd does not contain an ELF");
+        let archive = hal::boot::initrd().expect("[FATAL] Missing boot archive");
+        let (_, image) = tar::files(archive).find(|(path, _)| *path == "dawn").expect("[FATAL] Boot archive does not contain Dawn");
+        let boot_files = Arc::new(Directory::new());
+        for (path, bytes) in tar::files(archive) {
+            boot_files.add_file(path, bytes).expect("[FATAL] Boot archive has an invalid path");
+        }
+        let ceiling = R::TRAVERSE | R::LIST | R::READ | R::EXECUTE;
+        let boot_tree = BackingGrant::issued(&boot_files, None, Rights::for_tree(ceiling)).await.expect("boot files tree");
+        capabilities.push(boot_grant(CAP_BOOT_FILES, boot_tree.into_entry(), Delegation::Inheritable));
 
-        let record = hal::boot::volume_boot_record().expect("[FATAL] Missing or invalid volume boot record");
-
-        let exec_handle = kernel_register_obj(Arc::new(FileObj::new(image.as_ptr(), image.len())), R::READ | R::EXECUTE);
+        let exec_handle = kernel_register_obj(Arc::new(FileObj::new(image)), R::READ | R::EXECUTE);
         let screen_handle = kernel_register_obj(Arc::new(ScreenWriter {}), R::WRITE);
 
         let name = "Dawn";
@@ -150,8 +156,8 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
                 args_buffer_len: 0,
                 env_buffer_ptr: 0,
                 env_buffer_len: 0,
-                startup_ptr: record.as_ptr() as usize,
-                startup_len: record.len(),
+                startup_ptr: 0,
+                startup_len: 0,
                 caught: ProcSignalSet::EMPTY,
                 exec_path_ptr: 0,
                 exec_path_len: 0,

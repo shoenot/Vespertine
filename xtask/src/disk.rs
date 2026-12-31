@@ -5,6 +5,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 use std::process::Command;
 
+use vespertine_abi::PartitionGuid;
+
 const DISK_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const SECTOR_BYTES: u64 = 512;
 const PART_START: u64 = 2048;
@@ -350,7 +352,7 @@ fn ensure_install_roots(stage: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn root_boot_record(disk_img: &Path, root_slot: u32) -> Result<[u8; 20], String> {
+pub(crate) fn root_guid(disk_img: &Path, root_slot: u32) -> Result<PartitionGuid, String> {
     let mut disk = File::open(disk_img)
         .map_err(|e| format!("opening {}: {e}", disk_img.display()))?;
 
@@ -379,8 +381,5 @@ pub(crate) fn root_boot_record(disk_img: &Path, root_slot: u32) -> Result<[u8; 2
         return Err(format!("GPT slot {root_slot} has no root partition GUID"));
     }
 
-    let mut record = [0u8; 20];
-    record[..4].copy_from_slice(b"VBR1");
-    record[4..].copy_from_slice(&entry[16..32]);
-    Ok(record)
+    Ok(PartitionGuid(entry[16..32].try_into().unwrap()))
 }

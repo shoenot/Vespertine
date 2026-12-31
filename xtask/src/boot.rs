@@ -1,5 +1,7 @@
+use vespertine_abi::PartitionGuid;
+
 use crate::{KERNEL_TARGET, USERLAND_TARGET, copy_file, create_dir, remove_dir, run_cmd};
-use std::{path::Path, process::Command};
+use std::{fmt::format, path::Path, process::Command};
 
 static ASM_FILES: &[(&str, &str)] = &[
     ("lib/vk-hal/src/x86_64/fpu/fpu.asm", "fpu.o"),
@@ -8,6 +10,41 @@ static ASM_FILES: &[(&str, &str)] = &[
     ("lib/vk-hal/src/x86_64/task/switch.asm", "switch.o"),
     ("lib/vk-hal/src/x86_64/task/syscall.asm", "syscall.o"),
 ];
+
+pub const BOOT_BUNDLES: &[&str] = &["svcmgr"];
+
+fn strip(src: &Path, dst: &Path) -> Result<(), String> {
+    let mut objcopy = Command::new("objcopy");
+    objcopy.arg("--strip-debug").arg(src).arg(dst);
+    run_cmd(objcopy, &format!("stripping {}", src.display()))
+}
+
+fn build_boot_archive(root: &Path, output: &Path, volume: PartitionGuid) -> Result<(), String> {
+    let release = root.join("target").join(USERLAND_TARGET).join("release");
+    let stage = root.join("target/build/bootfs");
+    remove_dir(&stage)?;
+    create_dir(&stage)?;
+
+    std::fs::write(stage.join("boot.toml"), format!("root = \"{volume}\"\n"))
+        .map_err(|e| format!("writing boot.toml: {e}"))?;
+
+    strip(&release.join("dawn"), &stage.join("dawn"))?;
+    for name in BOOT_BUNDLES {
+        let bundle = stage.join(format!("System/Core/{name}.sys"));
+        create_dir(&bundle.join("bin"))?;
+        strip(&release.join(name), &bundle.join("bin").join(name))?;
+        copy_file(&root.join("userland/system").join(name).join("manifest.toml"), &bundle.join("manifest.toml"))?;
+    }
+
+    let mut tar = Command::new("tar");
+    tar.args(["--format=ustar", "--sort=name", "--owner=0", "--group=0", "--numeric-owner", "--mtime=@0"])
+        .arg("-C")
+        .arg(&stage)
+        .arg("-cf")
+        .arg(output)
+        .args(["boot.toml", "dawn", "System"]);
+    run_cmd(tar, "creating the boot archive")
+}
 
 pub(crate) fn build_kernel_asm(root: &Path) -> Result<(), String> {
     let obj_dir = root.join("target/build");
@@ -64,11 +101,9 @@ pub(crate) fn build_iso(root: &Path, iso_path: &Path, disk: &Path, root_slot: u3
 
     let kernel_elf = root.join("target").join(KERNEL_TARGET).join("release/kernel");
     copy_file(&kernel_elf, &iso_root.join("boot/kernel"))?;
-    let dawn_elf = root.join("target").join(USERLAND_TARGET).join("release/dawn");
-    copy_file(&dawn_elf, &iso_root.join("boot/vespertine.initrd"))?;
-    let record = crate::disk::root_boot_record(disk, root_slot)?;
-    std::fs::write(iso_root.join("boot/boot-volumes.bin"), record)
-        .map_err(|e| format!("writing volume boot record: {e}"))?;
+    let volume = crate::disk::root_guid(disk, root_slot)?;
+    build_boot_archive(root, &iso_root.join("boot/vespertine.initrd"), volume)?;
+
     copy_file(
         &root.join("assets/limine.conf"),
         &iso_root.join("boot/limine/limine.conf"),
