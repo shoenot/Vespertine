@@ -37,9 +37,9 @@ impl From<VfsReadError> for InvocationError {
 
 #[async_trait]
 pub trait VfsNode: Send + Sync + Debug {
-    /// Read from a page-aligned file offset into frame
-    /// The frame may be filled up to the last disk block covered by the read
-    async fn read_page(&self, offset: usize, frame: &Arc<Frame4K>, len: usize) -> Result<usize, VfsReadError>;
+    /// Read from a page-aligned file offset into consecutive frames
+    /// The last frame may be filled up to the last disk block covered by the read
+    async fn read_pages(&self, offset: usize, frames: &[Arc<Frame4K>], len: usize) -> Result<usize, VfsReadError>;
 
     fn size(&self) -> usize;
 

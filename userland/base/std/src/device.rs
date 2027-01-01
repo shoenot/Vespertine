@@ -1,4 +1,4 @@
-use vespertine_abi::HandleID;
+use vespertine_abi::{BlockQueueConfig, BlockReply, BlockRequest, HandleID};
 pub use vespertine_abi::{
     BusKind,
     DEVICE_NODE_PROPERTIES,
@@ -19,16 +19,7 @@ pub use vespertine_abi::{
 };
 use vespertine_hw::pci::config::ConfigSpace;
 use vsys::{
-    sys_close,
-    sys_describe,
-    sys_device_acquire,
-    sys_device_configure_interrupts,
-    sys_device_create_interrupt,
-    sys_device_map_dma,
-    sys_device_map_resource,
-    sys_device_set_bus_master,
-    sys_read,
-    sys_write,
+    sys_block_exchange, sys_close, sys_describe, sys_device_acquire, sys_device_configure_interrupts, sys_device_create_block_queue, sys_device_create_interrupt, sys_device_map_dma, sys_device_map_resource, sys_device_set_bus_master, sys_read, sys_write,
 };
 
 use crate::interrupt::Interrupt;
@@ -150,6 +141,10 @@ impl Device {
         Ok(Interrupt::from_handle(sys_device_create_interrupt(self.handle, index, affinity)?))
     }
 
+    pub fn create_block_queue(&self, config: BlockQueueConfig) -> StdResult<BlockQueue> {
+        Ok(BlockQueue { handle: sys_device_create_block_queue(self.handle, config)? })
+    }
+
     /// pins vmo[offset..offset + len] for the device. offset must be page aligned
     pub fn map_dma(&self, vmo: &Vmo, offset: usize, len: usize, direction: DmaDirection) -> StdResult<DmaMapping> {
         let handle = sys_device_map_dma(self.handle, vmo.handle(), offset, len, direction)?;
@@ -208,5 +203,23 @@ impl DmaMapping {
 }
 
 impl Drop for DmaMapping {
+    fn drop(&mut self) { let _ = sys_close(self.handle); }
+}
+
+#[derive(Debug)]
+pub struct BlockQueue {
+    handle: HandleID,
+}
+
+impl BlockQueue {
+    pub fn handle(&self) -> HandleID { self.handle }
+
+    /// reports finished requests and collects new ones, without blocking
+    pub fn exchange(&self, replies: &[BlockReply], requests: &mut [BlockRequest]) -> StdResult<usize> {
+        Ok(sys_block_exchange(self.handle, replies, requests.as_mut_ptr(), requests.len())?)
+    }
+}
+
+impl Drop for BlockQueue {
     fn drop(&mut self) { let _ = sys_close(self.handle); }
 }

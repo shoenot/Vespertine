@@ -76,7 +76,11 @@ use crate::storage::fs::{
     VfsNodeType,
     VfsReadError,
 };
-use crate::storage::blockdev::Segment;
+use crate::storage::blockdev::{
+    BlockBatch,
+    BlockOp,
+    Segment,
+};
 use crate::sync::{
     Mutex,
     RwLock,
@@ -85,6 +89,7 @@ use crate::time::get_realtime;
 use crate::object::file_lock::FileLocks;
 
 const MAX_ASYNC_IO: usize = 64 * 1024;
+const FLUSH_PAGES: usize = 128;
 
 #[derive(Debug)]
 pub struct Ext2File {
@@ -460,6 +465,12 @@ impl Ext2File {
 
             let chunk = async {
                 memory::without_fault_sleep(|| source.stage(written, count))?;
+                if count == PAGE_SIZE_4K && self.file_vmo.cached_frame(page_offset).is_none() {
+                    let frame = Arc::new(Frame4K::allocate().ok_or(InvocationError::OutOfMemory)?);
+                    source.copy_into_cache(written, frame.virt(), count);
+                    self.file_vmo.insert_dirty_locked(page_offset, frame);
+                    return Ok(());
+                }
                 let frame = self.file_vmo.get_frame_locked(page_offset, old_size).await?;
                 self.file_vmo.mark_dirty(page_offset).map_err(|_| InvocationError::Io)?;
                 source.copy_into_cache(written, frame.virt() + in_page, count);
@@ -583,7 +594,7 @@ impl Ext2File {
                     core::ptr::copy_nonoverlapping(src_frame.virt() as *const u8, dst_virt as *mut u8, count);
                 }
             } else {
-                let read = self.read_page(src_offset, &frame, count).await?;
+                let read = self.read_pages(src_offset, core::slice::from_ref(&frame), count).await?;
                 if read != count {
                     return Err(InvocationError::Io);
                 }
@@ -626,19 +637,22 @@ impl Ext2File {
         }
         let size = inode.size as usize;
 
-        for (offset, frame, writeback) in self.file_vmo.dirty_frames() {
-            let remaining = size.checked_sub(offset).filter(|&bytes| bytes != 0).ok_or(Ext2Error::InvalidMetadata)?;
-
-            match writeback {
-                FilePageWriteback::Page => {
-                    self.write_page_locked(offset, &frame, 0, remaining.min(PAGE_SIZE_4K)).await?;
-                },
-                FilePageWriteback::TailBlock { offset: within_page } => {
-                    let block_size = self.fs.metadata_block_size()? as usize;
-                    self.write_page_locked(offset + within_page, &frame, within_page, block_size).await?;
-                },
+        let dirty = self.file_vmo.dirty_frames();
+        for pages in dirty.chunks(FLUSH_PAGES) {
+            let mut batch = BlockBatch::new(&*self.fs.partition, |sector, segments| BlockOp::Write { sector, segments });
+            let mut queued = Ok(());
+            for (offset, frame, writeback) in pages {
+                queued = self.queue_page_locked(&mut batch, *offset, frame, *writeback, size).await;
+                if queued.is_err() {
+                    break;
+                }
             }
-            self.file_vmo.clear_dirty(offset);
+            let written = batch.finish().await.map_err(|_| Ext2Error::BlockWrite);
+            queued?;
+            written?;
+            for (offset, ..) in pages {
+                self.file_vmo.clear_dirty(*offset);
+            }
         }
 
         // Unlink can enqueue a link-count change without any dirty pages.
@@ -648,13 +662,18 @@ impl Ext2File {
         Ok(())
     }
 
-    async fn write_page_locked(&self, offset: usize, frame: &Arc<Frame4K>, within_page: usize, bytes: usize) -> Result<(), Ext2Error> {
+    async fn queue_page_locked(
+        &self, batch: &mut BlockBatch<'_>, offset: usize, frame: &Arc<Frame4K>, writeback: FilePageWriteback, size: usize,
+    ) -> Result<(), Ext2Error> {
         let block_size = self.fs.metadata_block_size()? as usize;
-        let first_block = offset / block_size;
-        let block_count = bytes.div_ceil(block_size);
-        let sectors = self.fs.sectors_per_block;
+        let remaining = size.checked_sub(offset).filter(|&bytes| bytes != 0).ok_or(Ext2Error::InvalidMetadata)?;
+        let (within_page, bytes) = match writeback {
+            FilePageWriteback::Page => (0, remaining.min(PAGE_SIZE_4K)),
+            FilePageWriteback::TailBlock { offset } => (offset, block_size),
+        };
+        let first_block = (offset + within_page) / block_size;
 
-        for index in 0..block_count {
+        for index in 0..bytes.div_ceil(block_size) {
             let file_block = first_block + index;
             let mut inode = *self.inode_data.read();
             let mut disk_block = self.fs.resolve_file_block(&inode, file_block).await?;
@@ -669,9 +688,8 @@ impl Ext2File {
                 self.fs.release_blocks(u64::from(blocks));
             }
 
-            let sector = u64::from(disk_block) * u64::from(sectors);
-            let segment = Segment::new(frame.clone(), within_page + index * block_size, block_size);
-            self.fs.partition.write(sector, segment).await.map_err(|_| Ext2Error::BlockWrite)?;
+            let sector = u64::from(disk_block) * u64::from(self.fs.sectors_per_block);
+            batch.push(sector, Segment::new(frame.clone(), within_page + index * block_size, block_size));
         }
 
         let inode = *self.inode_data.read();
@@ -776,57 +794,35 @@ impl KernelFile for Ext2File {
 
 #[async_trait]
 impl VfsNode for Ext2File {
-    async fn read_page(&self, offset: usize, frame: &Arc<Frame4K>, len: usize) -> Result<usize, VfsReadError> {
-        if offset % PAGE_SIZE_4K != 0 || len > PAGE_SIZE_4K {
+    async fn read_pages(&self, offset: usize, frames: &[Arc<Frame4K>], len: usize) -> Result<usize, VfsReadError> {
+        if offset % PAGE_SIZE_4K != 0 || len > frames.len() * PAGE_SIZE_4K {
             return Err(VfsReadError::InvalidArgument);
         }
 
-        let file_size = self.inode_data.read().size as usize;
-        if offset >= file_size {
-            return Ok(0);
-        }
-
-        let bytes_available = file_size - offset;
-        let read_len = core::cmp::min(bytes_available, len);
-        if read_len == 0 {
-            return Ok(0);
-        }
-
-        let block_size = self.fs.metadata_block_size().map_err(|_| VfsReadError::Io)? as usize;
-        let block_count = read_len.div_ceil(block_size);
-        let start_file_block = offset / block_size;
-
-        let mut block_ids = [0u32; PAGE_SIZE_4K / 1024];
         let inode = *self.inode_data.read();
-        let blocks = &mut block_ids[..block_count];
-        for (index, block) in blocks.iter_mut().enumerate() {
-            *block = self.fs.resolve_file_block(&inode, start_file_block + index).await.map_err(|error| match error {
+        let len = len.min((inode.size as usize).saturating_sub(offset));
+        let block_size = self.fs.metadata_block_size().map_err(|_| VfsReadError::Io)? as usize;
+        let first_block = offset / block_size;
+        let mut batch = BlockBatch::new(&*self.fs.partition, |sector, segments| BlockOp::Read { sector, segments });
+
+        for index in 0..len.div_ceil(block_size) {
+            let frame = &frames[index * block_size / PAGE_SIZE_4K];
+            let within_page = index * block_size % PAGE_SIZE_4K;
+            let block = self.fs.resolve_file_block(&inode, first_block + index).await.map_err(|error| match error {
                 Ext2Error::OutOfMemory => VfsReadError::OutOfMemory,
                 _ => VfsReadError::Io,
             })?;
-        }
 
-        let sectors = self.fs.sectors_per_block;
-        let is_contiguous = blocks[0] != 0 && blocks.windows(2).all(|pair| pair[0].checked_add(1) == Some(pair[1]));
-
-        if is_contiguous {
-            let first_sector = u64::from(blocks[0]) * u64::from(sectors);
-            let segment = Segment::new(frame.clone(), 0, block_count * block_size);
-            self.fs.partition.read(first_sector, segment).await.map_err(|_| VfsReadError::Io)?;
-        } else {
-            for (index, &block) in blocks.iter().enumerate() {
-                let within_page = index * block_size;
-                if block == 0 {
-                    unsafe { core::ptr::write_bytes((frame.virt() + within_page) as *mut u8, 0, block_size) };
-                } else {
-                    let sector = u64::from(block) * u64::from(sectors);
-                    let segment = Segment::new(frame.clone(), within_page, block_size);
-                    self.fs.partition.read(sector, segment).await.map_err(|_| VfsReadError::Io)?;
-                }
+            if block == 0 {
+                unsafe { core::ptr::write_bytes((frame.virt() + within_page) as *mut u8, 0, block_size) };
+            } else {
+                let sector = u64::from(block) * u64::from(self.fs.sectors_per_block);
+                batch.push(sector, Segment::new(frame.clone(), within_page, block_size));
             }
         }
 
-        Ok(read_len)
+        batch.finish().await.map_err(|_| VfsReadError::Io)?;
+        Ok(len)
     }
 
     fn size(&self) -> usize { self.inode_data.read().size as usize }

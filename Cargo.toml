@@ -38,6 +38,7 @@ members = [
 
 	"userland/drivers/e1000e",
 	"userland/drivers/rtl8111h",
+    "userland/drivers/virtioblk",
 
 	"userland/programs/details",
     "userland/programs/dt", 

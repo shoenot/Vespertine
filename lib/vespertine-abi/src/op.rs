@@ -413,6 +413,8 @@ pub enum DeviceOp {
         len: usize,
         direction: DmaDirection,
     },
+    #[rights(MUTATE)]
+    CreateBlockQueue { config: BlockQueueConfig },
 }
 
 #[repr(C)]
@@ -421,4 +423,12 @@ pub enum LogOp {
     /// never blocks. a full log drops its oldest records
     #[rights(WRITE)]
     Append { level: LogLevel, message_ptr: usize, message_len: usize },
+}
+
+#[repr(C)]
+#[derive(Debug, Wire, Invoke)]
+pub enum BlockQueueOp {
+    /// reports finished requests, then collects up to requests_max new ones. never blocks. returns the number collected
+    #[rights(READ, WRITE)]
+    Exchange { replies_ptr: usize, replies_len: usize, requests_ptr: usize, requests_max: usize },
 }

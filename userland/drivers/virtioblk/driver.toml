@@ -1,0 +1,5 @@
+class = "storage"
+
+[[match]]
+vendor = 0x1af4
+device = 0x1042

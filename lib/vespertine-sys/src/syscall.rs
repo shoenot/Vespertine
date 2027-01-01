@@ -695,3 +695,16 @@ pub fn sys_update_event(handle: HandleID, set: Signal, clear: Signal) -> Syscall
     let op = &Invocation::SetEvent { set, clear };
     sys_invoke(handle, op).map(|_| ())
 }
+
+//----------------------------------------------------------//
+//------------------- BLOCK DEVICE HELPERS -----------------//
+//----------------------------------------------------------//
+
+pub fn sys_device_create_block_queue(device: HandleID, config: BlockQueueConfig) -> SyscallResult<HandleID> {
+    sys_invoke(device, &Invocation::Device(DeviceOp::CreateBlockQueue { config })).map(HandleID)
+}
+
+pub fn sys_block_exchange(queue: HandleID, replies: &[BlockReply], requests: *mut BlockRequest, requests_max: usize) -> SyscallResult<usize> {
+    let op = BlockQueueOp::Exchange { replies_ptr: replies.as_ptr() as usize, replies_len: replies.len(), requests_ptr: requests as usize, requests_max };
+    sys_invoke(queue, &Invocation::BlockQueue(op))
+}

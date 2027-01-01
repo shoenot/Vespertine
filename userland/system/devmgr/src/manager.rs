@@ -11,7 +11,6 @@ use vasync::{
     race,
 };
 use vconfig::drivers::DeviceClass;
-use vconfig::programs::DRIVERS;
 use vespertine_abi::{
     AccessRights as R,
     DeviceNodeFlags,
@@ -26,7 +25,6 @@ use vstd::device::{
     DeviceNodeExt,
 };
 use vstd::fs::{
-    open_directory_from,
     read_dir,
     watch,
 };
@@ -72,6 +70,11 @@ use crate::{
     pci,
     report_error,
 };
+use vasync::AsyncRead;
+use vasync::socket::AsyncSocket;
+use vespertine_abi::tag::CAP_DRIVER_SOURCE;
+use vstd::portal;
+use vstd::socket::Socket;
 
 const NS_PER_MS: u64 = 1_000_000;
 const RESET_POLL_NS: u64 = 50 * NS_PER_MS;
@@ -94,14 +97,39 @@ impl Manager {
     }
 
     pub async fn run(self: Rc<Self>) -> StdResult<()> {
-        let directory = vstd::Handle::from_id(open_directory_from(DRIVERS, env::root(), env::cwd(), R::TRAVERSE | R::LIST, R::new())?);
-        let installed = watch(directory.id())?;
+        let grant = env::capability(CAP_DRIVER_SOURCE).ok_or_else(|| Error::access_denied("no driver source".into()))?;
+        let session = portal::connect(grant.id, CAP_DRIVER_SOURCE, R::READ | R::WRITE)?;
+        let session = AsyncSocket::new(Socket::from_handle(session.into_id()), &self.handle);
         ready::announce()?;
 
+        let listing = R::TRAVERSE | R::LIST;
+        for source in 0.. {
+            let mut offer = [0; 8];
+            session.read_exact(&mut offer).await?;
+            let offer = u64::from_le_bytes(offer) as usize;
+            let directory = portal::accept_handle_with_descendants(session.socket().handle(), offer, listing, listing | R::READ)?;
+
+            let manager = self.clone();
+            self.handle.spawn(async move {
+                if let Err(error) = manager.watch_drivers(source, &directory).await {
+                    report_error(&manager.log, "watching drivers", &error);
+                }
+            });
+        }
+        Ok(())
+    }
+
+    async fn watch_drivers(self: &Rc<Self>, source: usize, directory: &vstd::Handle) -> StdResult<()> {
+        let installed = watch(directory.id())?;
         let mut reloads = 0;
         loop {
-            let found = definition::load_all(installed.id(), &self.log)?;
-            self.drivers.replace(found.drivers);
+            let found = definition::load_all(source, directory.id(), installed.id(), &self.log)?;
+            {
+                let mut drivers = self.drivers.borrow_mut();
+                drivers.retain(|driver| driver.source != source);
+                drivers.extend(found.drivers);
+                drivers.sort_by_key(|driver| driver.source);
+            }
             self.claim_devices()?;
 
             let changed = async { self.handle.ready(installed.id(), Signal::READABLE).await.map(|()| true) };

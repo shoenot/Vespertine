@@ -22,8 +22,6 @@ mod tests;
 mod time;
 mod util;
 
-use alloc::sync::Arc;
-
 use ::core::sync::atomic::Ordering;
 use cpu::ap_entry::BSP_CR3;
 use drivers::logger::LOGGER;
@@ -45,8 +43,6 @@ use crate::cpu::{
 };
 use crate::drivers::keyboard::init_keyboard_irq;
 use crate::drivers::pci;
-use crate::drivers::virtio::blk::init_block_device;
-use crate::init::BLOCK_DEVICE;
 use crate::interrupts::deferred::init_interrupt_worker;
 use crate::memory::{
     GLOBAL_PMM,
@@ -57,7 +53,6 @@ use crate::object::device;
 use crate::process::KERNEL_PROCESS;
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
-use crate::storage::blockdev::AsyncBlockDevice;
 use crate::time::callout::init_timer_daemon;
 
 pub const KERNEL_NAME: &str = "Vespertine";
@@ -108,17 +103,12 @@ pub extern "C" fn kmain() -> ! {
 
     pci::init();
 
-    let blk = init_block_device().expect("No usable VirtIO block device");
-    device::init_inventory(&[blk.driver.function.addr]);
-    let blk_arc = Arc::new(blk);
+    device::init_inventory();
 
     {
         let kernel_root_phys = PAGER.lock().root_phys().0;
         KERNEL_PROCESS.vmm.write().as_mut().expect("kernel address space missing").refresh_kernel_mappings(kernel_root_phys as usize);
     }
-
-    let blk_dyn: Arc<dyn AsyncBlockDevice> = blk_arc.clone();
-    BLOCK_DEVICE.get_or_init(|| blk_dyn);
 
     time::init_realtime();
 

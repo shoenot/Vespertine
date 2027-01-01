@@ -1,0 +1,8 @@
+[package]
+id = "drv.vespertine.virtioblk"
+name = "virtioblk"
+version = "0.1.0"
+description = "VirtIO block device driver"
+
+[bundle]
+kind = "driver"

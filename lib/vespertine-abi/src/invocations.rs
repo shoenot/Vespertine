@@ -85,6 +85,7 @@ pub enum Invocation {
     DeviceInventory(DeviceInventoryOp),
     Device(DeviceOp),
     Log(LogOp),
+    BlockQueue(BlockQueueOp),
 }
 
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> { Invocation::decode(bytes, 0) }

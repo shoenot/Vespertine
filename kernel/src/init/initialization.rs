@@ -54,8 +54,7 @@ use crate::object::vfs::{
     kernel_register_obj,
 };
 use crate::object::volume::{
-    Volume,
-    VolumeInventory,
+    self, Volume, VolumeInventory,
 };
 use crate::object::{
     HandleEntry,
@@ -82,8 +81,6 @@ use crate::{
     klogln,
     terminate_thread,
 };
-
-pub static BLOCK_DEVICE: KernelOnceCell<Arc<dyn AsyncBlockDevice>> = KernelOnceCell::new();
 
 pub extern "C" fn initializer(_arg: usize) -> ! {
     let init_pool = kernel_register_obj(Arc::new(MemPool::new(None, None)), R::WRITE);
@@ -195,21 +192,7 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
 
 pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
     // discover system partition
-    let blockdev = BLOCK_DEVICE.get().expect("[FATAL] No block device found for primary storage");
-    let gpt = GptTable::parse(blockdev.clone()).await.expect("[FATAL] Failed to read the GPT partition table");
-    let vol_inventory = VolumeInventory::new(gpt.partitions.into_iter().enumerate().map(|(index, partition)| {
-        let info = VolumeInfo {
-            attachment: index as u64 + 1,
-            unique_guid: partition.unique_guid,
-            type_guid: partition.type_guid,
-            start_sector: partition.start_sector,
-            total_sectors: partition.total_sectors,
-        };
-
-        let backend = Arc::new(Ext2Backend::new(partition));
-        let volume = Volume::new(backend, R::all());
-        (info, volume)
-    }));
+    let vol_inventory = volume::inventory();
     let services = Arc::new(Directory::new());
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;

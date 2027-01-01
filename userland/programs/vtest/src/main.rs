@@ -35,6 +35,7 @@ fn run(out: &mut PacketOutput) -> Result<(), Error> {
         "port" => tests::port_tests()?,
         "event" => tests::event_test()?,
         "files" => tests::files_test()?,
+        "disk" => return out.emit_text(&tests::disk_bench()?),
         "process" => tests::process_test()?,
         "process-child" => return tests::process_child(),
         "process-cat" => return tests::process_cat(),

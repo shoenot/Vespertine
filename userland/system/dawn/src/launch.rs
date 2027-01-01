@@ -4,7 +4,7 @@ use std::fs::{
     File,
 };
 use std::os::vespertine::prelude::*;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::nonpoison::Mutex;
 
 use vconfig::manifest::{
@@ -41,10 +41,7 @@ use vstd::vreg::{
 use vsys::sys_duplicate;
 
 use crate::boot::{
-    self,
-    BootCaps,
-    BootVolumes,
-    create_pool,
+    self, BootCaps, RootDisk, create_pool,
 };
 use crate::construct::{
     AbsPath,
@@ -58,7 +55,7 @@ use crate::construct::{
     View,
     construct,
 };
-use crate::elf;
+use crate::{drivers, elf};
 use crate::handle::Owned;
 use crate::issue::{
     self,
@@ -105,8 +102,8 @@ pub struct Launcher {
     pub adapters: Adapters,
     pub log: Arc<SystemLog>,
     pub caps: BootCaps,
-    pub view: Arc<Namespace>,
-    pub volumes: Arc<BootVolumes>,
+    pub boot_view: Arc<Namespace>,
+    pub root: Arc<OnceLock<RootDisk>>,
     pub service_control: Arc<Owned>,
     /// whose apps this launches. without one it launches system programs
     pub account: Option<Account>,
@@ -162,8 +159,8 @@ impl Launcher {
             adapters: Adapters::default(),
             log: self.log.clone(),
             caps: self.caps,
-            view: self.view.clone(),
-            volumes: self.volumes.clone(),
+            boot_view: self.boot_view.clone(),
+            root: self.root.clone(),
             service_control: self.service_control.clone(),
             account: Some(account),
         }
@@ -175,18 +172,25 @@ impl Launcher {
         self.account.as_ref().ok_or_else(|| Error::access_denied("a system launcher only starts system programs".into()))
     }
 
+    pub fn view(&self) -> &Namespace { self.root.get().map_or(&*self.boot_view, |root| &root.view) }
+
+    fn volume(&self) -> Result<HandleID, Error> {
+        let root = self.root.get().ok_or_else(|| Error::not_found("the system volume is not mounted".into()))?;
+        Ok(root.volume.handle.id())
+    }
+
     fn system_program(&self, bundle: &str) -> Result<(String, SystemProgram, Owned), Error> {
         let bundle = AbsPath::new(bundle)?;
         let bundle = bundle.as_str();
         let name = bundle_name(bundle).ok_or_else(|| Error::invalid_argument(format!("'{bundle}' is not a system bundle")))?;
         validate_component(name, "program name").map_err(config_error)?;
         let path = format!("{bundle}/manifest.toml");
-        let (tree, manifest) = match boot::read_file(&self.view, &format!("/Boot{path}")) {
+        let (tree, manifest) = match boot::read_file(self.view(), &format!("/Boot{path}")) {
             Err(error) if error.kind == ErrorKind::NotFound => ("/Volumes/Root", self.read(&path)?),
             manifest => ("/Boot", manifest?),
         };
         let program = parse_program(&manifest, &path).map_err(config_error)?;
-        let image = Owned::open(&self.view, &format!("{tree}{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
+        let image = Owned::open(self.view(), &format!("{tree}{bundle}/bin/{}", program.binary), R::READ | R::EXECUTE)?;
         Ok((name.into(), program, image))
     }
 
@@ -201,12 +205,12 @@ impl Launcher {
             return self.prepare_program(&bundle_path(name), caller);
         }
         validate_component(name, "program name").map_err(config_error)?;
-        let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name)?;
+        let app = VRegistryClient::connect_from(self.view().handle(), HandleID::NONE)?.resolve(name)?;
         self.prepare_app(app, None, caller)
     }
 
     fn application(&self, id: &str, entrypoint: Option<&str>) -> Result<ResolvedApplication, Error> {
-        let app = VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve_app(id, entrypoint)?;
+        let app = VRegistryClient::connect_from(self.view().handle(), HandleID::NONE)?.resolve_app(id, entrypoint)?;
         if app.app_id != id || entrypoint.is_some_and(|entry| entry != app.entrypoint) {
             return Err(Error::access_denied("registry returned a different launch target".into()));
         }
@@ -304,7 +308,7 @@ impl Launcher {
     }
 
     fn owning_app(&self, name: &str, image: &Owned) -> Result<Option<ResolvedApplication>, Error> {
-        let app = match VRegistryClient::connect_from(self.view.handle(), HandleID::NONE)?.resolve(name) {
+        let app = match VRegistryClient::connect_from(self.view().handle(), HandleID::NONE)?.resolve(name) {
             Ok(app) => app,
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -312,7 +316,7 @@ impl Launcher {
         validate_component(&app.binary, "application binary").map_err(config_error)?;
 
         let path = format!("/Volumes/Root{}/bin/{}", app.bundle, app.binary);
-        let bundled = match Owned::open(&self.view, &path, R::READ) {
+        let bundled = match Owned::open(self.view(), &path, R::READ) {
             Ok(handle) => handle,
             Err(error) if error.kind == ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
@@ -332,7 +336,7 @@ impl Launcher {
                     Some(image) => image,
                     None => {
                         let path = format!("/Volumes/Root{}", exec_path.as_str());
-                        Owned::open(&self.view, &path, R::READ | R::EXECUTE)?
+                        Owned::open(self.view(), &path, R::READ | R::EXECUTE)?
                     },
                 };
                 (app.binary, image, Some(exec_path), Some(app.bundle))
@@ -386,14 +390,14 @@ impl Launcher {
                 PlannedBind::Tree { path, at, rights, scope } if path == at => {
                     bindings.push(Binding {
                         at: AbsPath::new(path)?,
-                        source: boot::export_tree(&self.view, path, *rights)?,
+                        source: boot::export_tree(self.view(), path, *rights)?,
                         delegation: scope.delegation(),
                     });
                     trees.push((path.clone(), *rights));
                 },
                 PlannedBind::Home { rights } => {
                     let account = self.account()?;
-                    let source = issue::export_home(self.volumes.root().handle.id(), &self.view, account, *rights)?;
+                    let source = issue::export_home(self.volume()?, self.view(), account, *rights)?;
                     bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&account.home)?, source });
                     trees.push((account.home.clone(), *rights));
                 },
@@ -409,12 +413,12 @@ impl Launcher {
                 },
                 PlannedBind::Account { rights } => {
                     let root = &self.account()?.root;
-                    let source = issue::export(self.volumes.root().handle.id(), &self.view, root, *rights)?;
+                    let source = issue::export(self.volume()?, self.view(), root, *rights)?;
                     bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(root)?, source });
                     trees.push((root.clone(), *rights));
                 },
                 PlannedBind::Service(name) => {
-                    bindings.push(boot::service_binding(&self.view, name)?);
+                    bindings.push(boot::service_binding(self.view(), name)?);
                 },
                 PlannedBind::Tree { .. } | PlannedBind::Device { .. } => {},
             }
@@ -432,7 +436,7 @@ impl Launcher {
                     )));
                 },
                 None => {
-                    let source = issue::export(self.volumes.root().handle.id(), &self.view, LIBRARIES, LIBRARY_RIGHTS)?;
+                    let source = issue::export(self.volume()?, self.view(), LIBRARIES, LIBRARY_RIGHTS)?;
                     bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(LIBRARIES)?, source });
                     trees.push((LIBRARIES.into(), LIBRARY_RIGHTS));
                 },
@@ -441,10 +445,10 @@ impl Launcher {
 
         for bind in &plan.binds {
             let binding = match bind {
-                PlannedBind::Device { name, at, rights } => boot::device_binding(&self.view, name, at, *rights)?,
+                PlannedBind::Device { name, at, rights } => boot::device_binding(self.view(), name, at, *rights)?,
                 PlannedBind::Tree { path, at, rights, scope } if path != at => {
                     trees.push((at.clone(), *rights));
-                    Binding { at: AbsPath::new(at)?, source: boot::export_tree(&self.view, path, *rights)?, delegation: scope.delegation() }
+                    Binding { at: AbsPath::new(at)?, source: boot::export_tree(self.view(), path, *rights)?, delegation: scope.delegation() }
                 },
                 _ => continue,
             };
@@ -534,7 +538,7 @@ impl Launcher {
     fn bind_system(&self, rights: R, keep: &[&str], bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
         self.expand_volume("", keep, rights, bindings, trees)?;
 
-        let alias = issue::export(self.volumes.root().handle.id(), &self.view, "/", rights)?;
+        let alias = issue::export(self.volume()?, self.view(), "/", rights)?;
         bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new("/Volumes/Root")?, source: alias });
         trees.push(("/Volumes/Root".into(), rights));
 
@@ -577,7 +581,7 @@ impl Launcher {
         trees: &mut Vec<(String, R)>,
     ) -> Result<(), Error> {
         let source = if dir.is_empty() { String::from("/Volumes/Root") } else { format!("/Volumes/Root{dir}") };
-        let listing = Owned::new(open_directory_from(&source, self.view.handle(), HandleID::NONE, R::TRAVERSE | R::LIST, R::new())?);
+        let listing = Owned::new(open_directory_from(&source, self.view().handle(), HandleID::NONE, R::TRAVERSE | R::LIST, R::new())?);
 
         for entry in Dir::from(listing).read_dir()? {
             let entry = entry?;
@@ -593,7 +597,7 @@ impl Launcher {
                 self.expand_volume(&path, keep, rights, bindings, trees)?;
                 continue;
             }
-            match issue::export(self.volumes.root().handle.id(), &self.view, &path, rights) {
+            match issue::export(self.volume()?, self.view(), &path, rights) {
                 Ok(source) => {
                     bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new(&path)?, source });
                     trees.push((path, rights));
@@ -606,7 +610,7 @@ impl Launcher {
         Ok(())
     }
 
-    pub fn read(&self, path: &str) -> Result<String, Error> { boot::read_root(&self.view, path) }
+    pub fn read(&self, path: &str) -> Result<String, Error> { boot::read_root(self.view(), path) }
 
     fn system_capability(&self, tag: CapabilityID, rights: R) -> Result<Owned, Error> {
         let handle = match tag {
@@ -621,6 +625,7 @@ impl Launcher {
             CAP_LOG_READER => sys_duplicate(self.caps.log, rights, R::new())?,
             CAP_SERVICE_PUBLISH => sys_duplicate(self.caps.service_publish, rights, R::new())?,
             CAP_BOOT_DEVICE_INVENTORY => sys_duplicate(self.caps.dev_inventory, rights, R::new())?,
+            CAP_DRIVER_SOURCE => return drivers::source(self.boot_view.clone(), self.root.clone(), self.log.clone()),
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))
@@ -634,7 +639,7 @@ impl Launcher {
             None => Ok((Image::Static(image), runtime)),
             Some(path) if path == INTERPRETER => {
                 let source = format!("/Volumes/Root{INTERPRETER}");
-                let interpreter = Owned::open(&self.view, &source, R::READ | R::EXECUTE)?;
+                let interpreter = Owned::open(self.view(), &source, R::READ | R::EXECUTE)?;
                 Ok((Image::Dynamic { image, interpreter }, runtime))
             },
             Some(path) => Err(Error::access_denied(format!("asks for interpreter '{path}', only {INTERPRETER} is allowed"))),
@@ -676,7 +681,7 @@ impl Launcher {
         let config = format!("{}/Config", account.root);
         let rights = R::TRAVERSE | R::LIST | R::READ;
 
-        let source = match issue::export(self.volumes.root().handle.id(), &self.view, &config, rights) {
+        let source = match issue::export(self.volume()?, self.view(), &config, rights) {
             Ok(source) => source,
             Err(error) if error.kind == ErrorKind::NotFound => BindingSource::Directory,
             Err(error) => return Err(error),
@@ -736,7 +741,7 @@ impl Launcher {
             return Err(Error::invalid_argument(format!("bundle '{bundle}' overlaps binding '{}'", clash.at.as_str())));
         }
 
-        let source = issue::export(self.volumes.root().handle.id(), &self.view, bundle, BUNDLE_RIGHTS)?;
+        let source = issue::export(self.volume()?, self.view(), bundle, BUNDLE_RIGHTS)?;
         bindings.push(Binding { delegation: Delegation::Inheritable, at, source });
         trees.push((bundle.into(), BUNDLE_RIGHTS));
         Ok(())

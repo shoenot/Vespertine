@@ -1,0 +1,22 @@
+[application]
+name = "virtioblk"
+id = "drv.vespertine.virtioblk"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "virtioblk"
+
+[[bind]]
+service = "Log"
+
+[[accept]]
+capability = "driver-device"
+delegation = "local"
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[accept]]
+capability = "ready"
+delegation = "local"

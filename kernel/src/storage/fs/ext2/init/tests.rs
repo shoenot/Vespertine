@@ -7,6 +7,7 @@ use super::{
 };
 use crate::object::HandleAuthority;
 use crate::object::invoke::InvokeContext;
+use crate::object::block::{DIAGNOSTIC_FAIL_FLUSH, DIAGNOSTIC_FLUSH_COUNT};
 
 pub(super) async fn run(root: &Ext2Directory, total_sectors: u64) {
     crate::klogln!(Info, "Test/Ext2", "Owned cache, truncate, and writeback");
@@ -83,7 +84,7 @@ async fn test_ext2_owned_cache(root: &Ext2Directory) {
         let _guard = file.file_vmo.io_lock.lock().await;
         let disk_page = Arc::new(Frame4K::allocate().expect("allocate disk-read buffer"));
         let len = end - PAGE;
-        let bytes = file.read_page(PAGE, &disk_page, len).await.expect("read partial page from disk");
+        let bytes = file.read_pages(PAGE, core::slice::from_ref(&disk_page), len).await.expect("read partial page from disk");
         assert_eq!(bytes, len);
 
         let disk_bytes = unsafe { core::slice::from_raw_parts(disk_page.virt() as *const u8, len) };
@@ -228,11 +229,6 @@ async fn test_ext2_sync(root: &Ext2Directory, total_sectors: u64) {
         FileOp,
         Invocation,
         UserID,
-    };
-
-    use crate::drivers::virtio::blk::{
-        DIAGNOSTIC_FAIL_FLUSH,
-        DIAGNOSTIC_FLUSH_COUNT,
     };
     use crate::memory::PAGE_SIZE_4K;
     use crate::object::invoke::{

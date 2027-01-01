@@ -33,6 +33,9 @@ use crate::storage::fs::{
 };
 use crate::sync::IrqTicketLock;
 
+/// as much as one block request carries
+const READAHEAD_PAGES: usize = vespertine_abi::BLOCK_SEGMENTS;
+
 static CACHES: IrqTicketLock<Vec<Weak<FileVmo>>> = IrqTicketLock::new(Vec::new());
 
 static RECLAIM_CURSOR: AtomicUsize = AtomicUsize::new(0);
@@ -153,31 +156,56 @@ impl FileVmo {
 
     pub(super) fn end_executing(&self) { self.executing.fetch_sub(1, Ordering::AcqRel); }
 
+    /// reads up to `max` pages from `offset`, stopping at one that is already cached
+    async fn fill_locked(&self, offset: usize, max: usize, file_size: usize) -> Result<(), VfsReadError> {
+        let wanted = file_size.saturating_sub(offset).div_ceil(PAGE_SIZE_4K).min(max);
+        let count = {
+            let pages = self.pages.lock();
+            (0..wanted).take_while(|index| !pages.contains_key(&(offset + index * PAGE_SIZE_4K))).count()
+        };
+        if count == 0 {
+            return Ok(());
+        }
+
+        let mut frames = Vec::with_capacity(count);
+        for _ in 0..count {
+            frames.push(Arc::new(Frame4K::allocate().ok_or(VfsReadError::OutOfMemory)?));
+        }
+
+        let len = (file_size - offset).min(count * PAGE_SIZE_4K);
+        let node = self.node.upgrade().ok_or(VfsReadError::Io)?;
+        if node.read_pages(offset, &frames, len).await? != len {
+            return Err(VfsReadError::Io);
+        }
+
+        let tail = len % PAGE_SIZE_4K;
+        if tail != 0 {
+            unsafe { (frames[count - 1].virt() as *mut u8).add(tail).write_bytes(0, PAGE_SIZE_4K - tail) };
+        }
+
+        let mut pages = self.pages.lock();
+        for (index, frame) in frames.into_iter().enumerate() {
+            pages.insert(offset + index * PAGE_SIZE_4K, CachedPage { frame, writeback: None, referenced: true });
+        }
+        Ok(())
+    }
+
     pub async fn get_frame_locked(&self, offset: usize, file_size: usize) -> Result<Arc<Frame4K>, VfsReadError> {
         if offset % PAGE_SIZE_4K != 0 {
             return Err(VfsReadError::InvalidArgument);
         }
+        self.fill_locked(offset, 1, file_size).await?;
         if let Some(frame) = self.cached_frame(offset) {
             return Ok(frame);
-        };
-
-        let frame = Arc::new(Frame4K::allocate_zeroed().ok_or(VfsReadError::OutOfMemory)?);
-        let count = file_size.saturating_sub(offset).min(PAGE_SIZE_4K);
-
-        if count != 0 {
-            let node = self.node.upgrade().ok_or(VfsReadError::Io)?;
-            let read = node.read_page(offset, &frame, count).await?;
-            if read != count {
-                return Err(VfsReadError::Io);
-            }
-
-            unsafe {
-                (frame.virt() as *mut u8).add(count).write_bytes(0, PAGE_SIZE_4K - count);
-            }
         }
 
+        let frame = Arc::new(Frame4K::allocate_zeroed().ok_or(VfsReadError::OutOfMemory)?);
         self.pages.lock().insert(offset, CachedPage { frame: Arc::clone(&frame), writeback: None, referenced: true });
         Ok(frame)
+    }
+
+    pub fn insert_dirty_locked(&self, offset: usize, frame: Arc<Frame4K>) {
+        self.pages.lock().insert(offset, CachedPage { frame, writeback: Some(FilePageWriteback::Page), referenced: true });
     }
 
     pub fn truncate_cached_locked(&self, new_size: usize, dirty_tail: Option<usize>) {
@@ -223,16 +251,31 @@ impl FileVmo {
     pub fn start_or_join_fill_locked(self: &Arc<Self>, page_offset: usize) -> Result<Arc<PageFill>, VfsReadError> {
         debug_assert_eq!(page_offset % PAGE_SIZE_4K, 0);
 
-        let (fill, node) = {
+        let node = self.node.upgrade().ok_or(VfsReadError::Io)?;
+        let file_size = node.size();
+        let fill = Arc::new(PageFill::new());
+        let ahead = Arc::new(PageFill::new());
+
+        let count = {
             let mut fills = self.fills.lock();
             if let Some(fill) = fills.get(&page_offset) {
                 return Ok(Arc::clone(fill));
             }
-
-            let node = self.node.upgrade().ok_or(VfsReadError::Io)?;
-            let fill = Arc::new(PageFill::new());
             fills.insert(page_offset, Arc::clone(&fill));
-            (fill, node)
+
+            let pages = self.pages.lock();
+            let sequential = page_offset == 0 || pages.contains_key(&(page_offset - PAGE_SIZE_4K));
+            let limit = if sequential { READAHEAD_PAGES } else { 1 };
+            let mut count = 1;
+            while count < limit {
+                let offset = page_offset + count * PAGE_SIZE_4K;
+                if offset >= file_size || pages.contains_key(&offset) || fills.contains_key(&offset) {
+                    break;
+                }
+                fills.insert(offset, Arc::clone(&ahead));
+                count += 1;
+            }
+            count
         };
 
         let cache = Arc::clone(self);
@@ -240,23 +283,23 @@ impl FileVmo {
         Executor::new().spawn(async move {
             let result = {
                 let _io = cache.io_lock.lock().await;
+                // truncate may have moved eof while this task waited. the readers recheck the size
                 let file_size = node.size();
+                let mut result = cache.fill_locked(page_offset, count, file_size).await;
+                if result.is_err() && count > 1 {
+                    result = cache.fill_locked(page_offset, 1, file_size).await;
+                }
 
-                let result = if page_offset < file_size {
-                    cache.get_frame_locked(page_offset, file_size).await.map(|_| ())
-                } else {
-                    // truncate moved eof while this task was waiting for io_lock.
-                    // the readers will recheck the current size.
-                    Ok(())
-                };
-
-                let removed = cache.fills.lock().remove(&page_offset);
-                debug_assert!(removed.as_ref().is_some_and(|entry| Arc::ptr_eq(entry, &producer)));
-
+                let mut fills = cache.fills.lock();
+                for index in 0..count {
+                    fills.remove(&(page_offset + index * PAGE_SIZE_4K));
+                }
                 result
             };
 
             producer.finish(result);
+            // whoever wants these pages looks again, and gets their own error if there is one
+            ahead.finish(Ok(()));
         });
 
         Ok(fill)

@@ -88,7 +88,7 @@ struct GatedFile {
 
 #[async_trait]
 impl VfsNode for GatedFile {
-    async fn read_page(&self, offset: usize, frame: &Arc<Frame4K>, len: usize) -> Result<usize, VfsReadError> {
+    async fn read_pages(&self, offset: usize, frames: &[Arc<Frame4K>], len: usize) -> Result<usize, VfsReadError> {
         assert_eq!(offset, 0);
         assert_eq!(len, PAGE);
 
@@ -100,7 +100,7 @@ impl VfsNode for GatedFile {
             return Err(VfsReadError::Io);
         }
 
-        unsafe { (frame.virt() as *mut u8).write_bytes(PATTERN, len) };
+        unsafe { (frames[0].virt() as *mut u8).write_bytes(PATTERN, len) };
         Ok(len)
     }
 

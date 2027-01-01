@@ -11,7 +11,8 @@ static ASM_FILES: &[(&str, &str)] = &[
     ("lib/vk-hal/src/x86_64/task/syscall.asm", "syscall.o"),
 ];
 
-pub const BOOT_BUNDLES: &[&str] = &["svcmgr"];
+pub const BOOT_BUNDLES: &[&str] = &["svcmgr", "devmgr"];
+pub const BOOT_DRIVERS: &[&str] = &["virtioblk"];
 
 fn strip(src: &Path, dst: &Path) -> Result<(), String> {
     let mut objcopy = Command::new("objcopy");
@@ -34,6 +35,15 @@ fn build_boot_archive(root: &Path, output: &Path, volume: PartitionGuid) -> Resu
         create_dir(&bundle.join("bin"))?;
         strip(&release.join(name), &bundle.join("bin").join(name))?;
         copy_file(&root.join("userland/system").join(name).join("manifest.toml"), &bundle.join("manifest.toml"))?;
+    }
+    for name in BOOT_DRIVERS {
+        let source = root.join("userland/drivers").join(name);
+        let bundle = stage.join(format!("System/Drivers/{name}.sys"));
+        create_dir(&bundle.join("bin"))?;
+        strip(&release.join(name), &bundle.join("bin").join(name))?;
+        for file in ["manifest.toml", "driver.toml"] {
+            copy_file(&source.join(file), &bundle.join(file))?;
+        }
     }
 
     let mut tar = Command::new("tar");
@@ -201,7 +211,9 @@ fn qemu_command(
         .arg(format!("file={disk_path},format=raw,id=disk0,if=none"))
         .args([
             "-device",
-            "virtio-blk-pci,drive=disk0,disable-legacy=on",
+            "pcie-root-port,id=disk_port,chassis=1",
+            "-device",
+            "virtio-blk-pci,drive=disk0,bus=disk_port,disable-legacy=on",
             "-netdev",
             "user,id=net0",
             "-device",

@@ -22,8 +22,12 @@ device = "Network"
 rights = ["traverse", "list", "create", "remove"]
 
 [[bind]]
-tree = "/System/Drivers"
-rights = ["traverse", "list", "read"]
+device = "Storage"
+rights = ["traverse", "list", "create", "remove"]
+
+[[bind]]
+capability = "driver-source"
+delegation = "local"
 
 [[accept]]
 capability = "ready"

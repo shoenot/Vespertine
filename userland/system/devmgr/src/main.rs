@@ -1,3 +1,4 @@
+#![feature(vespertine_ext)]
 mod control;
 mod definition;
 mod device;

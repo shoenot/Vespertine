@@ -1,5 +1,7 @@
 use std::fs::File;
+use std::time::{Duration, Instant};
 
+use vasync::Handle;
 use vconfig::drivers::DeviceClass;
 use vespertine_abi::tag::*;
 use vespertine_abi::{
@@ -44,15 +46,12 @@ use crate::handle::Owned;
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const DEVICES: R = R::TRAVERSE.union(R::LIST).union(R::CREATE).union(R::REMOVE);
 pub const BOOT_FILES: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
+const ROOT_TIMEOUT: Duration = Duration::from_secs(10);
+const ROOT_POLL_NS: u64 = 5_000_000;
 
 pub struct Attached {
     pub info: VolumeInfo,
     pub handle: Owned,
-}
-
-pub struct BootVolumes {
-    entries: Vec<Attached>,
-    root_index: usize,
 }
 
 #[derive(Deserialize)]
@@ -70,45 +69,82 @@ fn boot_files(caps: &BootCaps) -> NamespaceBinding<'static> {
     }
 }
 
-pub fn configured_root(caps: &BootCaps) -> Result<PartitionGuid, Error> {
-    let view = Namespace::create_with_manager(caps.procman, &[boot_files(caps)])?;
-    let text = read_file(&view, "/Boot/boot.toml").map_err(|error| error.context("reading boot.toml"))?;
+pub struct RootDisk {
+    pub view: Namespace,
+    pub volume: Attached,
+}
+
+pub fn configured_root(view: &Namespace) -> Result<PartitionGuid, Error> {
+    let text = read_file(view, "/Boot/boot.toml").map_err(|error| error.context("reading boot.toml"))?;
     let config: BootConfig =
         toml::from_str(&text).map_err(|error| Error::invalid_encoding(format!("invalid boot.toml: {}", error.message())))?;
     PartitionGuid::parse_uuid(&config.root)
         .ok_or_else(|| Error::invalid_encoding(format!("boot.toml has an invalid root GUID '{}'", config.root)))
 }
 
-impl BootVolumes {
-    pub fn discover(inventory: VolumeInventory, wanted: PartitionGuid) -> Result<Self, Error> {
+/// waits for a storage driver to bring up the disk that holds `wanted`
+pub async fn find_root(handle: &Handle, inventory: VolumeInventory, wanted: PartitionGuid) -> Result<Attached, Error> {
+    let started = Instant::now();
+    let mut seen = 0;
+    loop {
         let count = inventory.count()?;
-        let mut entries = Vec::with_capacity(count);
-        let mut root_index = None;
-
-        for index in 0..count {
+        let mut root = None;
+        for index in seen..count {
             let info = inventory.describe(index)?;
             println!(
                 "[INFO] [dawn] volume {} guid={} start={} sectors={}",
                 info.attachment, info.unique_guid, info.start_sector, info.total_sectors,
             );
-
-            if info.unique_guid == wanted {
-                if root_index.is_some() {
-                    return Err(Error::io(format!("duplicate root GUID {wanted}")));
-                }
-                root_index = Some(index);
+            if info.unique_guid == wanted && root.replace(info).is_some() {
+                return Err(Error::io(format!("duplicate root GUID {wanted}")));
             }
-
-            let handle = Owned::new(inventory.acquire(info.attachment)?);
-            entries.push(Attached { info, handle });
         }
-
-        let root_index = root_index.ok_or_else(|| Error::io(format!("configured root GUID {wanted} is absent")))?;
-
-        Ok(Self { entries, root_index })
+        if let Some(info) = root {
+            let handle = Owned::new(inventory.acquire(info.attachment)?);
+            return Ok(Attached { info, handle });
+        }
+        if started.elapsed() > ROOT_TIMEOUT {
+            return Err(Error::not_found(format!("no disk with root GUID {wanted} appeared")));
+        }
+        seen = count;
+        handle.sleep(ROOT_POLL_NS).await?;
     }
+}
 
-    pub fn root(&self) -> &Attached { &self.entries[self.root_index] }
+fn live_bindings(caps: &BootCaps) -> Vec<NamespaceBinding<'static>> {
+    vec![
+        boot_files(caps),
+        NamespaceBinding {
+            delegation: Delegation::Inheritable,
+            destination: "/Services",
+            source: NamespaceSource::Tree { handle: caps.services_tree, descendant_ceiling: R::READ | R::WRITE | R::CREATE },
+            ceiling: R::TRAVERSE | R::LIST,
+        },
+        NamespaceBinding {
+            delegation: Delegation::Inheritable,
+            destination: "/Devices",
+            source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: DEVICES | R::READ | R::WRITE },
+            ceiling: DEVICES,
+        },
+    ]
+}
+
+/// what dawn can see before root is mounted
+pub fn boot_view(caps: &BootCaps) -> Result<Namespace, Error> {
+    Namespace::create_with_manager(caps.procman, &live_bindings(caps)).map_err(|error| error.context("creating Dawn's boot view"))
+}
+
+/// the boot view plus the persistent volume
+pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Error> {
+    let disk = Volume::borrow_handle(root).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
+    let mut bindings = live_bindings(caps);
+    bindings.push(NamespaceBinding {
+        delegation: Delegation::Inheritable,
+        destination: "/Volumes/Root",
+        source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
+        ceiling: DISK.directory_operations(),
+    });
+    Namespace::create_with_manager(caps.procman, &bindings).map_err(|error| error.context("creating Dawn's management view"))
 }
 
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
@@ -155,46 +191,18 @@ impl BootCaps {
     }
 }
 
-/// dawn's own view: the persistent volume plus the live publication trees
-/// dawn resolves through this handle explicitly: its startup root is the empty bootstrap view
-pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Error> {
-    let disk = Volume::borrow_handle(root).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
-    Namespace::create_with_manager(
-        caps.procman,
-        &[
-            boot_files(caps),
-            NamespaceBinding {
-                delegation: Delegation::Inheritable,
-                destination: "/Volumes/Root",
-                source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
-                ceiling: DISK.directory_operations(),
-            },
-            NamespaceBinding {
-                delegation: Delegation::Inheritable,
-                destination: "/Services",
-                source: NamespaceSource::Tree { handle: caps.services_tree, descendant_ceiling: R::READ | R::WRITE | R::CREATE },
-                ceiling: R::TRAVERSE | R::LIST,
-            },
-            NamespaceBinding {
-                delegation: Delegation::Inheritable,
-                destination: "/Devices",
-                source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: DEVICES | R::READ | R::WRITE },
-                ceiling: DEVICES,
-            },
-        ],
-    )
-    .map_err(|error| error.context("creating Dawn's management view"))
-}
-
 /// publish the kernel objects that need no provider
-pub fn publish_kernel_objects(caps: &BootCaps, sysinfo: HandleID) -> Result<(), Error> {
+pub fn publish_kernel_objects(caps: &BootCaps) -> Result<(), Error> {
     let log = Owned::new(sys_duplicate(caps.log, R::WRITE, R::new())?);
     link_object(caps.service_publish, "Log", log.id()).map_err(|error| error.context("publishing /Services/Log"))?;
-    link_object(caps.service_publish, "System", sysinfo).map_err(|error| error.context("publishing /Services/System"))?;
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
     link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
     link_object(caps.device_publish, "Random", caps.random).map_err(|error| error.context("publishing /Devices/Random"))?;
     Ok(())
+}
+
+pub fn publish_service(caps: &BootCaps, name: &str, object: HandleID) -> Result<(), Error> {
+    link_object(caps.service_publish, name, object).map_err(|error| error.context(format_args!("publishing /Services/{name}")))
 }
 
 pub struct Running {

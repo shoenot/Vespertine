@@ -30,7 +30,11 @@ use crate::object::{
 #[derive(Debug)]
 pub struct DmaPins {
     _frames: Vec<Arc<Frame4K>>,
-    _vmo: Arc<dyn PagedBackingStore>,
+    _vmo: Option<Arc<dyn PagedBackingStore>>,
+}
+
+impl DmaPins {
+    pub(crate) fn from_frames(frames: Vec<Arc<Frame4K>>) -> Self { Self { _frames: frames, _vmo: None } }
 }
 
 #[derive(Debug)]
@@ -60,7 +64,7 @@ impl DmaMapping {
             }
             frames.push(frame);
         }
-        Ok(Self { device: Arc::clone(device), segments, pins: Some(DmaPins { _frames: frames, _vmo: vmo }) })
+        Ok(Self { device: Arc::clone(device), segments, pins: Some(DmaPins { _frames: frames, _vmo: Some(vmo) }) })
     }
 }
 

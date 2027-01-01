@@ -1,5 +1,12 @@
 use vespertine_common::bitflags;
 
+pub const VIRTIO_BLK_T_IN: u32 = 0; // READ
+pub const VIRTIO_BLK_T_OUT: u32 = 1; // WRITE
+pub const VIRTIO_BLK_T_FLUSH: u32 = 4; // FLUSH
+pub const VIRTIO_MSI_NO_VECTOR: u16 = 0xFFFF;
+pub const DESC_NEXT: u16 = 1;
+pub const DESC_WRITE: u16 = 2;
+
 bitflags! {
     pub struct BlkFeatures: u64 {
         const BARRIER           = 1 << 0;
@@ -69,4 +76,64 @@ pub struct BlkConfig {
     pub write_granularity: u32,
     pub zoned_model: u8,
     pub unused2: [u8; 3],
+}
+
+#[repr(C, packed)]
+pub struct VqDescriptor {
+    pub addr: u64,
+    pub len: u32,
+    pub flags: u16,
+    pub next: u16,
+}
+
+#[repr(C, packed)]
+#[derive(Debug)]
+pub struct VqAvailableRing {
+    pub flags: *mut u16,
+    pub idx: *mut u16,
+    pub ring: *mut u16,
+    pub _used_event: *mut u16,
+}
+
+#[repr(C, packed)]
+#[derive(Debug)]
+pub struct VqUsedRing {
+    pub flags: *mut u16,
+    pub idx: *mut u16,
+    pub ring: *mut VqUsedElem,
+    pub _avail_event: *mut u16,
+}
+
+#[repr(C, packed)]
+#[derive(Debug)]
+pub struct VqUsedElem {
+    pub id: u32,
+    pub len: u32,
+}
+
+#[repr(C, packed)]
+pub struct VirtioBlkReqHeader {
+    pub req_type: u32,
+    pub reserved: u32,
+    pub sector: u64,
+}
+
+#[repr(C, packed)]
+pub struct VirtioCommonCfg {
+    pub dev_feature_select: u32,
+    pub dev_feature: u32,
+    pub driv_feature_select: u32,
+    pub driv_feature: u32,
+    pub config_msix_vector: u16,
+    pub num_queues: u16,
+    pub device_status: u8,
+    pub config_gen: u8,
+    pub queue_select: u16,
+    pub queue_size: u16,
+    pub queue_msix_vector: u16,
+    pub queue_enable: u16,
+    pub queue_notify_off: u16,
+    pub queue_desc: u64,
+    pub queue_driver: u64,
+    pub queue_device: u64,
 }

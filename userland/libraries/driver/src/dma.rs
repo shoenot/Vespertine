@@ -61,6 +61,8 @@ impl DmaRegion {
 
     pub fn len(&self) -> usize { self.len }
 
+    pub fn as_ptr(&self) -> *mut u8 { self.cpu.as_ptr() }
+
     pub fn device_addr(&self, offset: usize, len: usize) -> Option<u64> {
         let end = offset.checked_add(len).filter(|&end| len != 0 && end <= self.len)?;
         let mut base = 0;

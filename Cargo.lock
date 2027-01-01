@@ -1132,6 +1132,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "virtioblk"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-async",
+ "vespertine-driver",
+ "vespertine-hw",
+ "vespertine-std",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "vk-hal"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,17 @@
+[package]
+name = "virtioblk"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "virtioblk"
+test = false
+bench = false
+
+[dependencies]
+vespertine-abi = { workspace = true }
+vespertine-hw = { workspace = true }
+vstd = { workspace = true }
+vdriver = { workspace = true }
+vasync = { workspace = true }
+vsys = { workspace = true }

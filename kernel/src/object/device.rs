@@ -67,6 +67,7 @@ use crate::interrupts::alloc::{
 };
 use crate::klogln;
 use crate::memory::vmo::DeviceVmo;
+use crate::object::block::BlockServer;
 use crate::object::dma::{
     DmaMapping,
     DmaPins,
@@ -112,14 +113,6 @@ impl From<InterruptAffinity> for Affinity {
 static NODES: KernelOnceCell<Vec<Node>> = KernelOnceCell::new();
 static INVENTORY: KernelOnceCell<Arc<DeviceInventory>> = KernelOnceCell::new();
 
-const VIRTIO_VENDOR: u16 = 0x1af4;
-const VIRTIO_CAP_CFG_TYPE: u16 = 3;
-const VIRTIO_PCI_CAP_PCI_CFG: u8 = 5;
-const VIRTIO_PCI_CFG_LEN: u16 = 20;
-const D3HOT_RECOVERY_NS: usize = 10_000_000;
-const CAPABILITY_HEADER_LEN: u16 = 2;
-const EXTENDED_CAPABILITY_HEADER_LEN: u16 = 4;
-
 pub(crate) struct Node {
     id: DeviceNodeId,
     function: &'static PciFunction,
@@ -145,14 +138,14 @@ pub(crate) struct DeviceState {
 #[derive(Debug)]
 pub(crate) struct Device(Arc<DeviceState>);
 
-pub fn init_inventory(kernel_drivers: &[PciAddress]) {
+pub fn init_inventory() {
     NODES.get_or_init(|| {
         pci::functions()
             .iter()
             .map(|function| Node {
                 id: node_id(function.addr),
                 function,
-                kernel_owned: kernel_owned(function) || kernel_drivers.contains(&function.addr),
+                kernel_owned: kernel_owned(function),
                 claimed: AtomicBool::new(false),
                 baseline: Baseline::capture(function),
             })
@@ -212,6 +205,8 @@ impl DeviceState {
         drop(dma);
         drop(pins);
     }
+
+    pub fn node(&self) -> DeviceNodeId { self.node.id }
 }
 
 impl fmt::Debug for DeviceState {
@@ -390,6 +385,11 @@ impl KernelObject for Device {
                 let mapping = DmaMapping::new(state, Arc::clone(&vmo.vmo), offset, len)?;
                 let authority = HandleAuthority::direct(AccessRights::READ, Delegation::Local);
                 Ok(process()?.handles.write().insert_with_authority(Arc::new(mapping), authority).0)
+            },
+            Invocation::Device(DeviceOp::CreateBlockQueue { config }) => {
+                let server = BlockServer::new(state, config)?;
+                let authority = HandleAuthority::direct(AccessRights::READ | AccessRights::WRITE, Delegation::Local);
+                Ok(process()?.handles.write().insert_with_authority(Arc::new(server), authority).0)
             },
             _ => Err(InvocationError::UnsupportedOperation),
         }

@@ -17,6 +17,8 @@ mod process;
 pub use process::*;
 mod files;
 pub use files::*;
+mod disk;
+pub use disk::*;
 
 pub fn run_all() -> Result<(), Error> {
     threads::thread_tests()?;

@@ -12,20 +12,23 @@ pub struct DeviceMatch {
 #[serde(rename_all = "lowercase")]
 pub enum DeviceClass {
     Network,
+    Storage,
 }
 
 impl DeviceClass {
-    pub const ALL: &[Self] = &[Self::Network];
+    pub const ALL: &[Self] = &[Self::Network, Self::Storage];
 
     pub fn directory(self) -> &'static str {
         match self {
             Self::Network => "Network",
+            Self::Storage => "Storage"
         }
     }
 
     pub fn entry_prefix(self) -> &'static str {
         match self {
             Self::Network => "Link",
+            Self::Storage => "Disk",
         }
     }
 }

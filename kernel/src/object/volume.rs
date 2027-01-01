@@ -1,6 +1,7 @@
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
+use vespertine_common::once::KernelOnceCell;
 use core::fmt::Debug;
 
 use async_trait::async_trait;
@@ -38,12 +39,16 @@ use crate::object::{
     reply,
 };
 use crate::process::current_process;
+use crate::storage::blockdev::{AsyncBlockDevice, BlockError};
+use crate::storage::fs::Ext2Backend;
 use crate::storage::fs::backing::{
     DirRef,
     Identity,
     Rights,
     RootIssuer,
 };
+use crate::storage::partition::gpt::GptTable;
+use crate::sync::IrqTicketLock;
 
 #[derive(Debug)]
 pub struct MountedFilesystem {
@@ -142,19 +147,37 @@ struct AttachedVolume {
     volume: Arc<Volume>,
 }
 
+static INVENTORY: KernelOnceCell<Arc<VolumeInventory>> = KernelOnceCell::new();
+
+pub fn inventory() -> Arc<VolumeInventory> {
+    INVENTORY.get_or_init(|| Arc::new(VolumeInventory { entries: IrqTicketLock::new(Vec::new()) })).clone()
+}
+
 #[derive(Debug)]
 pub struct VolumeInventory {
-    entries: Vec<AttachedVolume>,
+    entries: IrqTicketLock<Vec<Arc<AttachedVolume>>>,
 }
 
 impl VolumeInventory {
-    pub(crate) fn new(volumes: impl IntoIterator<Item = (VolumeInfo, Arc<Volume>)>) -> Arc<Self> {
-        let entries = volumes.into_iter().map(|(info, volume)| AttachedVolume { info, volume }).collect();
-        Arc::new(Self { entries })
+    pub async fn attach_disk(&self, disk: Arc<dyn AsyncBlockDevice>) -> Result<(), BlockError> {
+        let gpt = GptTable::parse(disk).await?;
+        let mut entries = self.entries.lock();
+        for partition in gpt.partitions {
+            let info = VolumeInfo {
+                attachment: entries.len() as u64 + 1,
+                unique_guid: partition.unique_guid,
+                type_guid: partition.type_guid,
+                start_sector: partition.start_sector,
+                total_sectors: partition.total_sectors,
+            };
+            let volume = Volume::new(Arc::new(Ext2Backend::new(partition)), AccessRights::all());
+            entries.push(Arc::new(AttachedVolume { info, volume }));
+        }
+        Ok(())
     }
 
-    fn attached(&self, attachment: usize) -> InvocationResult<&AttachedVolume> {
-        self.entries.iter().find(|entry| entry.info.attachment == attachment as u64).ok_or(InvocationError::NotFound)
+    fn attached(&self, attachment: usize) -> InvocationResult<Arc<AttachedVolume>> {
+        self.entries.lock().iter().find(|entry| entry.info.attachment == attachment as u64).cloned().ok_or(InvocationError::NotFound)
     }
 }
 
@@ -165,19 +188,17 @@ impl KernelObject for VolumeInventory {
     async fn invoke(&self, invocation: Invocation, _authority: HandleAuthority, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
         match invocation {
             Invocation::VolumeInventory(VolumeInventoryOp::Acquire { attachment }) => {
-                let entry =
-                    self.entries.iter().find(|entry| entry.info.attachment == attachment as u64).ok_or(InvocationError::NotFound)?;
-
+                let entry = self.attached(attachment)?;
                 let process = current_process().ok_or(InvocationError::InvalidHandle)?;
                 let handle = process.handles.write().insert(entry.volume.clone(), AccessRights::READ | AccessRights::CREATE);
                 Ok(handle.0)
             },
-            Invocation::VolumeInventory(VolumeInventoryOp::Count) => Ok(self.entries.len()),
+            Invocation::VolumeInventory(VolumeInventoryOp::Count) => Ok(self.entries.lock().len()),
             Invocation::VolumeInventory(VolumeInventoryOp::Describe { index, buffer_ptr, len }) => {
                 if len < VOLUME_INFO_SIZE {
                     return Err(InvocationError::InvalidArgument);
                 }
-                let entry = self.entries.get(index).ok_or(InvocationError::NotFound)?;
+                let entry = self.entries.lock().get(index).cloned().ok_or(InvocationError::NotFound)?;
                 let bytes = entry.info.encode().map_err(|_| InvocationError::InvalidArgument)?;
                 if bytes.len() != VOLUME_INFO_SIZE {
                     return Err(InvocationError::InvalidArgument);

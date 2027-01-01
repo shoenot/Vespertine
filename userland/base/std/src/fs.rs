@@ -8,6 +8,7 @@ use vespertine_abi::{
     ObjectType,
 };
 use vespertine_base::fs::{link, unlink};
+pub use vespertine_base::fs::open_beneath;
 pub use vespertine_base::fs::{
     OpenRequest,
     PathBase,

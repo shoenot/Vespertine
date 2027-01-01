@@ -37,6 +37,15 @@ pub enum BlockOp {
     Flush,
 }
 
+impl BlockOp {
+    pub fn frames(&self) -> Vec<Arc<Frame4K>> {
+        match self {
+            Self::Read { segments, .. } | Self::Write { segments, .. } => segments.iter().map(|seg| seg.frame.clone()).collect(),
+            Self::Flush => Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct BlockCompletion {
     result: IrqTicketLock<Option<Result<(), BlockError>>>,
@@ -72,7 +81,7 @@ impl Segment {
     pub fn len(&self) -> usize { self.len }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockGeometry {
     pub sectors: u64,
     pub logical_block_size: u32,
@@ -147,6 +156,52 @@ pub trait AsyncBlockDevice: Send + Sync + Debug {
     fn flush(&self) -> BlockTransfer { self.submit(BlockOp::Flush) }
 }
 
+/// joins neighbouring blocks into requests as large as the device takes
+pub struct BlockBatch<'a> {
+    device: &'a dyn AsyncBlockDevice,
+    op: fn(u64, Vec<Segment>) -> BlockOp,
+    max_segments: usize,
+    start: u64,
+    end: u64,
+    segments: Vec<Segment>,
+    transfers: Vec<BlockTransfer>,
+}
+
+impl<'a> BlockBatch<'a> {
+    pub fn new(device: &'a dyn AsyncBlockDevice, op: fn(u64, Vec<Segment>) -> BlockOp) -> Self {
+        let max_segments = device.geometry().max_segments;
+        Self { device, op, max_segments, start: 0, end: 0, segments: Vec::new(), transfers: Vec::new() }
+    }
+
+    pub fn push(&mut self, sector: u64, segment: Segment) {
+        if sector != self.end || self.segments.len() == self.max_segments {
+            self.submit();
+        }
+        if self.segments.is_empty() {
+            self.start = sector;
+        }
+        self.end = sector + segment.len() as u64 / u64::from(SECTOR_SIZE);
+        self.segments.push(segment);
+    }
+
+    fn submit(&mut self) {
+        if !self.segments.is_empty() {
+            let segments = core::mem::take(&mut self.segments);
+            self.transfers.push(self.device.submit((self.op)(self.start, segments)));
+        }
+    }
+
+    /// waits for every request, even after one fails
+    pub async fn finish(mut self) -> Result<(), BlockError> {
+        self.submit();
+        let mut result = Ok(());
+        for transfer in self.transfers {
+            result = result.and(transfer.await);
+        }
+        result
+    }
+}
+
 #[derive(Debug)]
 struct CacheEntry {
     block_id: Option<usize>,
@@ -212,15 +267,17 @@ impl BlockCache {
         Ok(())
     }
 
+    fn start_write(&self, entry: &mut CacheEntry) {
+        if !entry.dirty || entry.pending_write.is_some() {
+            return;
+        }
+        let block_id = entry.block_id.expect("dirty cache entry without a block");
+        let segment = Segment::new(entry.frame.clone(), 0, self.block_size);
+        entry.pending_write = Some(self.device.write(self.sector(block_id), segment));
+    }
+
     async fn flush_entry(&self, entry: &mut CacheEntry) -> Result<(), BlockError> {
-        if !entry.dirty {
-            return Ok(());
-        }
-        if entry.pending_write.is_none() {
-            let block_id = entry.block_id.expect("dirty cache entry without a block");
-            let segment = Segment::new(entry.frame.clone(), 0, self.block_size);
-            entry.pending_write = Some(self.device.write(self.sector(block_id), segment));
-        }
+        self.start_write(entry);
         Self::finish_write(entry).await
     }
 
@@ -303,9 +360,13 @@ impl BlockCache {
     pub async fn flush(&self) -> Result<(), BlockError> {
         let mut inner = self.inner.lock().await;
         for entry in &mut inner.entries {
-            self.flush_entry(entry).await?;
+            self.start_write(entry);
         }
-        Ok(())
+        let mut result = Ok(());
+        for entry in &mut inner.entries {
+            result = result.and(Self::finish_write(entry).await);
+        }
+        result
     }
 
     pub async fn invalidate(&self, block_id: usize) {

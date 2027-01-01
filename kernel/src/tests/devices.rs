@@ -9,7 +9,6 @@ use vespertine_abi::{
     DeviceInfo,
     DeviceInventoryOp,
     DeviceNode,
-    DeviceNodeFlags,
     DeviceOp,
     DmaDirection,
     DmaSegment,
@@ -52,7 +51,6 @@ use crate::object::vmo::VmoObject;
 use crate::process::current_process;
 
 const E1000E: (u16, u16) = (0x8086, 0x10d3);
-const VIRTIO_BLK: (u16, u16) = (0x1af4, 0x1042);
 
 /// e1000e registers, byte offsets into BAR0
 const ICR: usize = 0xC0; // interrupt cause read; reading clears it
@@ -127,10 +125,7 @@ pub(super) async fn run() {
     let read = Invocation::Read { offset: 0, buffer_ptr: nodes.as_mut_ptr() as usize, len };
     let count = kernel_invoke(inv, read, ctx).await.unwrap() / size_of::<DeviceNode>();
     let nodes = &nodes[..count];
-    let blk = nodes.iter().find(|n| is(n, VIRTIO_BLK)).expect("no virtio-blk node");
-    assert!(blk.flags.contains(DeviceNodeFlags::KERNEL_OWNED));
     let acquire = |node| Invocation::DeviceInventory(DeviceInventoryOp::Acquire { node });
-    assert_eq!(kernel_invoke(inv, acquire(blk.id), ctx).await, Err(ResourceBusy));
     let Some(nic) = nodes.iter().find(|n| is(n, E1000E)) else {
         klogln!(Warn, "Test/Device", "no e1000e (-nic user,model=e1000e), skipping");
         kernel_close(inv).unwrap();
