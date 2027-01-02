@@ -343,7 +343,12 @@ pub enum NotificationOp {
 #[derive(Debug, Wire, Invoke)]
 pub enum VolumeOp {
     #[rights(CREATE)]
-    Mount { ceiling: AccessRights },
+    Attach {
+        #[handle(CREATE)]
+        directory: HandleID,
+        name_ptr: usize,
+        name_len: usize,
+    },
     #[rights(CREATE)]
     ExportSubtree {
         #[handle(TRAVERSE)]
@@ -364,19 +369,6 @@ pub enum TaskGroupOp {
         #[handle(MUTATE)]
         process: HandleID,
     },
-}
-
-#[repr(C)]
-#[derive(Debug, Wire, Invoke)]
-pub enum VolumeInventoryOp {
-    #[rights(READ)]
-    Count,
-    #[rights(READ)]
-    Describe { index: usize, buffer_ptr: usize, len: usize },
-    #[rights(CREATE)]
-    Acquire { attachment: usize },
-    #[rights(CREATE)]
-    CreateSystemInfo { attachment: usize },
 }
 
 #[repr(C)]
@@ -431,4 +423,14 @@ pub enum BlockQueueOp {
     /// reports finished requests, then collects up to requests_max new ones. never blocks. returns the number collected
     #[rights(READ, WRITE)]
     Exchange { replies_ptr: usize, replies_len: usize, requests_ptr: usize, requests_max: usize },
+    #[rights(READ)]
+    OpenDisk,
+}
+
+#[repr(C)]
+#[derive(Debug, Wire, Invoke)]
+pub enum DiskOp {
+    /// takes a partitioninfo and fills in the node and unit itself
+    #[rights(CREATE)]
+    CreateVolume { info_ptr: usize },
 }

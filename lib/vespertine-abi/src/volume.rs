@@ -1,3 +1,5 @@
+use crate::DeviceNodeId;
+
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PartitionGuid(pub [u8; 16]);
@@ -50,8 +52,18 @@ impl core::fmt::Display for PartitionGuid {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DiskUsage {
-    pub total_bytes: u64,
-    pub used_bytes: u64,
+#[derive(Debug, Clone, Copy)]
+pub struct PartitionInfo {
+    /// the disk this is on, as in DiskInfo
+    pub node: DeviceNodeId,
+    pub unit: u32,
+    /// position in the partition table, from 0
+    pub index: u32,
+    pub start_sector: u64,
+    pub total_sectors: u64,
+    pub unique_guid: PartitionGuid,
+    pub type_guid: PartitionGuid,
+    /// UTF-16, zero padded
+    pub label: [u16; 36],
 }
+const _: () = assert!(size_of::<PartitionInfo>() == 136);

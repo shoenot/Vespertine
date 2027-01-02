@@ -1,0 +1,7 @@
+[package]
+id = "os.vespertine.volmgr"
+name = "volmgr"
+version = "0.1.0"
+
+[bundle]
+kind = "system"

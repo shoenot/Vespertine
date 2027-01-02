@@ -115,16 +115,23 @@ pub trait AncestryClock: Send + Sync + Debug {
 
 pub type Identity = Arc<dyn Any + Send + Sync>;
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
+pub struct Mount {
+    pub id: Identity,
+    pub dir: DirRef,
+}
+
+#[derive(Debug, Clone)]
 pub enum Entry {
     Directory { id: Identity, dir: DirRef },
     Object { id: Identity, kind: ObjectType },
+    Mount(Mount),
 }
 
 impl Entry {
     pub fn id(&self) -> &Identity {
         match self {
-            Self::Directory { id, .. } | Self::Object { id, .. } => id,
+            Self::Directory { id, .. } | Self::Object { id, .. } | Self::Mount(Mount { id, .. }) => id,
         }
     }
 }
@@ -132,6 +139,7 @@ impl Entry {
 pub enum OpenValue {
     Directory { id: Identity, dir: DirRef },
     Object { id: Identity, description: KObj, delegation: Delegation },
+    Mount(Mount),
 }
 
 pub struct BackingOpened {

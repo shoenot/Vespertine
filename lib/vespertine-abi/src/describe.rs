@@ -7,7 +7,8 @@ pub enum View {
     FsStats = 1,   // FsStats
     Process = 2,   // ProcInfo
     TaskGroup = 3, // TaskGroupInfo
-    DiskUsage = 4, // Volume disk usage
-    System = 5,    // SysInfoSnapshot
-    Device = 6,    // DeviceInfo
+    System = 4,    // SysInfoSnapshot
+    Device = 5,    // DeviceInfo
+    Disk = 6,      // DiskInfo
+    Partition = 7, // PartitionInfo
 }

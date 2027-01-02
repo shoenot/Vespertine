@@ -8,9 +8,9 @@ use crate::executor::Executor;
 use crate::executor::async_sleep::sleep_async;
 use crate::object::invoke::InvocationError;
 use crate::object::volume::{
-    MountedFilesystem,
     VolumeBackend,
 };
+use crate::storage::fs::backing::Mount;
 use crate::storage::fs::ext2::Ext2FileSystem;
 use crate::storage::fs::ext2::mount::Ext2MountError;
 use crate::storage::fs::ext2::obj::{
@@ -18,7 +18,7 @@ use crate::storage::fs::ext2::obj::{
     Ext2Directory,
     Ext2File,
 };
-use crate::storage::partition::gpt::GptPartition;
+use crate::storage::partition::Partition;
 
 #[cfg(feature = "diagnostics")]
 mod tests;
@@ -46,7 +46,7 @@ async fn ext2_writeback_daemon(fs: Arc<Ext2FileSystem>) {
     }
 }
 
-async fn open_ext2_partition(partition: Arc<GptPartition>) -> Result<Arc<Ext2Directory>, InvocationError> {
+async fn open_ext2_partition(partition: Arc<Partition>) -> Result<Arc<Ext2Directory>, InvocationError> {
     let sectors = partition.total_sectors;
     let fs = Arc::new(Ext2FileSystem::mount(partition, sectors).await.map_err(|e| match e {
         Ext2MountError::OutOfMemory => InvocationError::OutOfMemory,
@@ -66,29 +66,19 @@ async fn open_ext2_partition(partition: Arc<GptPartition>) -> Result<Arc<Ext2Dir
 }
 
 #[derive(Debug)]
-struct Ext2Issuer(Arc<Ext2Directory>);
-
-impl crate::storage::fs::backing::RootIssuer for Ext2Issuer {
-    fn issue(&self) -> (crate::storage::fs::backing::Identity, crate::storage::fs::backing::DirRef) {
-        (self.0.clone(), super::obj::Ext2BackingDir::issued_root(self.0.clone()))
-    }
-}
-
-#[derive(Debug)]
 pub struct Ext2Backend {
-    partition: Arc<GptPartition>,
+    partition: Arc<Partition>,
 }
 
 impl Ext2Backend {
-    pub(crate) fn new(partition: GptPartition) -> Self { Self { partition: Arc::new(partition) } }
+    pub(crate) fn new(partition: Partition) -> Self { Self { partition: Arc::new(partition) } }
 }
 
 #[async_trait]
 impl VolumeBackend for Ext2Backend {
-    async fn open_root(&self) -> Result<MountedFilesystem, InvocationError> {
+    async fn open_root(&self) -> Result<Mount, InvocationError> {
         let root = open_ext2_partition(self.partition.clone()).await?;
-        let fs = root.fs.clone();
-        Executor::new().spawn(ext2_writeback_daemon(fs.clone()));
-        Ok(MountedFilesystem { root: Ext2BackingDir::issued_root(root.clone()), issuer: Arc::new(Ext2Issuer(root)) })
+        Executor::new().spawn(ext2_writeback_daemon(root.fs.clone()));
+        Ok(Mount { id: root.clone(), dir: Ext2BackingDir::issued_root(root) })
     }
 }

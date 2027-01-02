@@ -7,9 +7,7 @@ use crate::object::{
     HandleAuthority, HandleEntry, InvocationResult, KObj, reply,
 };
 use crate::storage::fs::backing::{
-    CommitAt,
-    Identity,
-    RemoveKind,
+    CommitAt, Identity, Mount, RemoveKind,
 };
 mod backing;
 use alloc::boxed::Box;
@@ -105,6 +103,7 @@ enum Child {
     Directory(Arc<Directory>),
     File(Arc<FileObj>),
     Object(Published),
+    Mount(Mount),
 }
 
 #[derive(Debug)]
@@ -189,7 +188,7 @@ impl KernelObject for Directory {
             Invocation::Directory(DirectoryOp::Lookup { name, name_len }) => {
                 let filename = unsafe { Filename::from_buffer(ctx, name, name_len)? };
                 let (object, rights, delegation): (KObj, _, _) = match self.child(Name::new(&filename.name)?)? {
-                    Child::Directory(_) => return Err(InvocationError::IsDirectory),
+                    Child::Directory(_) | Child::Mount(_) => return Err(InvocationError::IsDirectory),
                     Child::File(file) => (Arc::new(FileDescription::new(file)), FILE_RIGHTS, Delegation::Inheritable),
                     Child::Object(item) => (item.object, item.rights, item.delegation),
                 };
@@ -273,6 +272,7 @@ impl Directory {
                     inner.removed = true;
                 },
                 (Child::Directory(_), RemoveKind::File) => return Err(InvocationError::IsDirectory),
+                (Child::Mount(_), _) => return Err(InvocationError::ResourceBusy),
                 (Child::File(_) | Child::Object(_), RemoveKind::Directory) => return Err(InvocationError::NotDirectory),
             }
             *epoch += 1;
@@ -320,7 +320,7 @@ impl Directory {
             .skip(offset)
             .map(|(index, (name, child))| {
                 let kind = match child {
-                    Child::Directory(_) => DirEntryType::Directory,
+                    Child::Directory(_) | Child::Mount(_) => DirEntryType::Directory,
                     Child::Object(published) if published.object.object_type() == ObjectType::File => DirEntryType::File,
                     Child::Object(_) => DirEntryType::Object,
                     Child::File(_) => DirEntryType::File,
@@ -328,6 +328,10 @@ impl Directory {
                 ListedEntry { name: name.name.to_string(), kind, next: index + 1 }
             })
             .collect())
+    }
+
+    pub(crate) fn attach(&self, name: Name<'_>, mount: Mount) -> InvocationResult<()> {
+        self.insert(name, Child::Mount(mount), CommitAt::HeldDirectory)
     }
 
     pub fn add_file(&self, path: &str, bytes: &'static [u8]) -> InvocationResult<()> {

@@ -11,7 +11,7 @@ static ASM_FILES: &[(&str, &str)] = &[
     ("lib/vk-hal/src/x86_64/task/syscall.asm", "syscall.o"),
 ];
 
-pub const BOOT_BUNDLES: &[&str] = &["svcmgr", "devmgr"];
+pub const BOOT_BUNDLES: &[&str] = &["svcmgr", "devmgr", "volmgr", ];
 pub const BOOT_DRIVERS: &[&str] = &["virtioblk"];
 
 fn strip(src: &Path, dst: &Path) -> Result<(), String> {

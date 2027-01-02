@@ -53,6 +53,7 @@ pub const SYSTEM_CATALOG: &[CapSpec] = &[
     CapSpec { name: "device-inventory", supplier: Supplier::Dawn, slots: &[(CAP_BOOT_DEVICE_INVENTORY, R::READ.union(R::CREATE))] },
     CapSpec { name: "driver-device", supplier: Supplier::Caller, slots: &[(CAP_DRIVER_DEVICE, R::READ.union(R::WRITE).union(R::MUTATE))], },
     CapSpec { name: "driver-source", supplier: Supplier::Dawn, slots: &[(CAP_DRIVER_SOURCE, R::READ)] },
+    CapSpec { name: "volume-publisher", supplier: Supplier::Dawn, slots: &[(CAP_VOLUME_PUBLISH, R::CREATE)] },
 ];
 
 #[derive(Debug)]

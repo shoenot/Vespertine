@@ -36,7 +36,6 @@ use vsystem::supervise::{
     await_ready,
 };
 
-use crate::boot::RootDisk;
 use crate::boot::{
     BootCaps,
     Running,
@@ -63,6 +62,7 @@ const MAX_STARTUP_PROGRAMS: usize = BINDINGS / 2;
 const LAUNCH_STACK: usize = 1024 * 1024;
 const SERVICE_MANAGER: &str = "svcmgr";
 const DEVICE_MANAGER: &str = "devmgr";
+const VOLUME_MANAGER: &str = "volmgr";
 
 pub fn write_both(log: &SystemLog, log_level: LogLevel, message: &str) {
     let _ = log.log(log_level, message.as_bytes());
@@ -79,10 +79,10 @@ fn main() -> std::process::ExitCode { vstd::proc::finish(run()) }
 async fn boot_system(handle: Handle) -> Result<(), Error> {
     let caps = BootCaps::take()?;
     let log = Arc::new(SystemLog::from_handle(sys_duplicate(caps.log, AccessRights::WRITE, AccessRights::new())?));
-    let boot_view = Arc::new(boot::boot_view(&caps)?);
-    let wanted = boot::configured_root(&boot_view)?;
+    let view = Arc::new(boot::create_view(&caps)?);
+    let wanted = boot::configured_root(&view)?;
     boot::publish_kernel_objects(&caps)?;
-    boot::create_device_classes(&boot_view)?;
+    boot::create_device_classes(&view)?;
 
     let portal = Owned::from(create_service_portal().map_err(Error::from)?);
     let service_control = Arc::new(Owned::new(sys_duplicate(portal.id(), AccessRights::READ, AccessRights::new())?));
@@ -90,7 +90,7 @@ async fn boot_system(handle: Handle) -> Result<(), Error> {
         adapters: Default::default(),
         log: log.clone(),
         caps,
-        boot_view,
+        view,
         root: Arc::new(OnceLock::new()),
         service_control,
         account: None,
@@ -103,12 +103,13 @@ async fn boot_system(handle: Handle) -> Result<(), Error> {
     let manager = start_manager(&handle, &system, DEVICE_MANAGER, devices).await?;
     watch(&handle, &log, LogLevel::Error, manager);
 
-    let inventory = vstd::volume::VolumeInventory::borrow_handle(caps.vol_inventory);
-    let volume = boot::find_root(&handle, inventory, wanted).await?;
-    let view = boot::management_view(&caps, volume.handle.id())?;
-    let sysinfo = Owned::new(inventory.create_system_info(volume.info.attachment)?);
-    boot::publish_service(&caps, "System", sysinfo.id())?;
-    assert!(system.root.set(RootDisk { view, volume }).is_ok(), "root mounted twice");
+    let volumes = Owned::from(create_service_portal().map_err(Error::from)?);
+    let connect = Owned::new(sys_duplicate(volumes.id(), AccessRights::READ, AccessRights::new())?);
+    let manager = start_manager(&handle, &system, VOLUME_MANAGER, volumes).await?;
+    watch(&handle, &log, LogLevel::Error, manager);
+
+    let root = boot::wait_for_root(&handle, connect.id(), wanted).await?;
+    assert!(system.root.set(root).is_ok(), "root attached twice");
 
     let manager = start_manager(&handle, &system, SERVICE_MANAGER, portal).await?;
     watch(&handle, &log, LogLevel::Error, manager);

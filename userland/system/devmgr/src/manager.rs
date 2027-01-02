@@ -346,7 +346,11 @@ impl Manager {
         if let Err(error) = await_ready(&self.handle, &child.process, child.ready.handle()).await {
             return error;
         }
-        if let Err(error) = managed.publish() {
+        let exited = async {
+            let status = await_exit(&self.handle, &child.process).await?;
+            Err(Error::application(format!("terminated {status}")))
+        };
+        if let Err(error) = race(exited, managed.publish(&self.handle)).await {
             return error.context("publishing");
         }
         managed.enter(DeviceState::Running);

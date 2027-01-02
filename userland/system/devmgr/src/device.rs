@@ -6,11 +6,10 @@ use std::future::Future;
 use std::rc::Rc;
 
 use vasync::race;
+use vasync::socket::AsyncSocket;
 use vconfig::drivers::DeviceClass;
 use vespertine_abi::tag::{
-    CAP_DRIVER_DEVICE,
-    CAP_READY,
-    CAP_SERVICE_SERVE,
+    CAP_DISK_CONNECT, CAP_DRIVER_DEVICE, CAP_READY, CAP_SERVICE_SERVE,
 };
 use vespertine_abi::{
     AccessRights as R,
@@ -29,14 +28,12 @@ use vstd::fs::{
     unlink_object,
 };
 use vstd::portal::{
-    create_service_portal,
-    set_activatable,
+    accept_handle, create_service_portal, set_activatable,
 };
+use vstd::socket::Socket;
+use vstd::volume::Disk;
 use vstd::{
-    Handle,
-    Process,
-    StdResult,
-    env,
+    Error, Handle, Process, StdResult, env,
 };
 use vsys::sys_duplicate;
 use vsystem::device::{
@@ -47,6 +44,8 @@ use vsystem::mailbox::Mailbox;
 use vsystem::service::Outcome;
 
 use crate::definition::Driver;
+
+use vasync::AsyncRead;
 
 pub struct Child {
     pub process: Process,
@@ -118,14 +117,31 @@ impl ManagedDevice {
 
     pub fn accept_clients(&self) -> StdResult<()> { Ok(set_activatable(self.portal.id(), true)?) }
 
-    pub fn publish(&self) -> StdResult<()> {
-        if self.published.get() {
-            return Ok(());
+    pub async fn publish(&self, handle: &vasync::Handle) -> StdResult<()> {
+        if self.published.get() { return Ok(()) };
+        let directory = open_class(self.class)?;
+        match self.class {
+            DeviceClass::Network => {
+                let connect_only = Handle::from_id(sys_duplicate(self.portal.id(), R::READ, R::new())?);
+                link_object(directory.id(), &self.entry, connect_only.id())?;
+            },
+            DeviceClass::Storage => link_object(directory.id(), &self.entry, self.disk(handle).await?.handle())?,
         }
-        let connect_only = Handle::from_id(sys_duplicate(self.portal.id(), R::READ, R::new())?);
-        link_object(open_class(self.class)?.id(), &self.entry, connect_only.id())?;
         self.published.set(true);
         Ok(())
+    }
+
+    async fn disk(&self, handle: &vasync::Handle) -> StdResult<Disk> {
+        let session = handle.connect(self.portal.id(), CAP_DISK_CONNECT, R::READ | R::WRITE).await?;
+        let session = AsyncSocket::new(Socket::from(session), handle);
+        let mut offer = [0; 8];
+        session.read_exact(&mut offer).await?;
+        let offer = u64::from_le_bytes(offer) as usize;
+        let disk = Disk::from_handle(accept_handle(session.socket().handle(), offer, R::READ | R::CREATE)?);
+        if disk.info()?.node != self.node {
+            return Err(Error::access_denied("the driver offered another device's disk".into()));
+        }
+        Ok(disk)
     }
 
     /// removes the name and fails waiting clients

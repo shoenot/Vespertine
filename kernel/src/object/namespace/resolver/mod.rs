@@ -29,15 +29,7 @@ use crate::object::{
     KernelFile,
 };
 use crate::storage::fs::backing::{
-    BackingOpened,
-    ClockRef,
-    DirRef,
-    Entry as BackingEntry,
-    Identity,
-    Name,
-    OpenRequest,
-    OpenValue,
-    Rights as Authority,
+    BackingOpened, ClockRef, DirRef, Entry as BackingEntry, Identity, Mount, Name, OpenRequest, OpenValue, Rights as Authority,
 };
 
 const NONE: R = R::new();
@@ -45,13 +37,10 @@ const SYNTHETIC_OPS: R = R::TRAVERSE.union(R::LIST);
 const ALL: R = R::all();
 type Children = BTreeMap<String, Edge>;
 
-#[derive(Debug)]
-struct BindingId;
-
 #[derive(Debug, Clone)]
 struct Edge {
     volume: Option<Identity>,
-    binding: Option<Arc<BindingId>>,
+    binding: Option<Identity>,
     node: Arc<Node>,
     ceiling: Authority,
     delegation: Delegation,
@@ -89,11 +78,17 @@ impl Edge {
         Self { node: Arc::new(node), ceiling: Authority::new(ALL, below), delegation: Delegation::Inheritable, volume: None, binding: None }
     }
 
+    fn mount(mount: Mount) -> Self {
+        let (volume, binding) = (Some(mount.id.clone()), Some(mount.id.clone()));
+        Self { volume, binding, ..Self::child_node(Node::Backing { id: mount.id, dir: mount.dir }) }
+    }
+
     fn from_lookup(entry: BackingEntry) -> Self {
-        Self::child_node(match entry {
-            BackingEntry::Directory { id, dir } => Node::Backing { id, dir },
-            BackingEntry::Object { id, kind } => Node::Object { id, kind, description: None },
-        })
+        match entry {
+            BackingEntry::Directory { id, dir } => Self::child_node(Node::Backing { id, dir }),
+            BackingEntry::Object { id, kind } => Self::child_node(Node::Object { id, kind, description: None }),
+            BackingEntry::Mount(mount) => Self::mount(mount),
+        }
     }
 
     fn through(&self, entry: Edge) -> Edge {
@@ -174,7 +169,7 @@ impl BuildDir {
             BindingSource::Slot(s) => s.0,
             BindingSource::Directory => return self.insert_directory(path),
         };
-        edge.binding = Some(Arc::new(BindingId));
+        edge.binding = Some(Arc::new(()));
 
         let mut parent = self;
         let mut parts = path.split('/').peekable();
@@ -284,8 +279,8 @@ impl Location {
     }
 
     fn same_binding(&self, other: &Location) -> bool {
-        fn bindings(location: &Location) -> impl Iterator<Item = *const BindingId> + '_ {
-            location.route.iter().filter_map(|frame| frame.edge.binding.as_ref().map(Arc::as_ptr))
+        fn bindings(location: &Location) -> impl Iterator<Item = *const ()> + '_ {
+            location.route.iter().filter_map(|frame| frame.edge.binding.as_ref().map(|id| Arc::as_ptr(id).cast()))
         }
         Arc::ptr_eq(&self.namespace, &other.namespace) && bindings(self).eq(bindings(other))
     }
@@ -635,6 +630,7 @@ fn opened_edge(value: OpenValue) -> Edge {
             edge.delegation = delegation;
             edge
         },
+        OpenValue::Mount(mount) => Edge::mount(mount),
     }
 }
 

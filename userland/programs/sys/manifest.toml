@@ -11,3 +11,6 @@ capability = "procman-list"
 
 [[bind]]
 service = "Auth"
+
+[[bind]]
+service = "System"

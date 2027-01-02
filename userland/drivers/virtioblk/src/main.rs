@@ -20,9 +20,9 @@ use vstd::log::SystemLog;
 use vstd::{
     Error,
     StdResult,
-    ready,
 };
 use vsys::sys_get_cpu_count;
+use vdriver::storage::serve_disk;
 
 use crate::blk::{
     bind_queue_vector,
@@ -83,6 +83,7 @@ fn run(log: &SystemLog) -> StdResult<()> {
     }
 
     let queue = drv.device.create_block_queue(config)?;
+    let disk = queue.disk()?;
     log.info(&format!("{} sectors, {} queues of {queue_size}", config.sectors, queues.len()))?;
 
     thread::scope(|scope| {
@@ -97,6 +98,9 @@ fn run(log: &SystemLog) -> StdResult<()> {
                 fail(log, &error.into());
             }
         }
-        ready::announce()
-    })
+        if let Err(error) = serve_disk(&disk, log) {
+            fail(log, &error);
+        }
+    });
+    Ok(())
 }

@@ -23,8 +23,6 @@ use vespertine_abi::{
     SpawnCredentials,
     SpawnRequest,
 };
-use vespertine_common::once::KernelOnceCell;
-use vpacket::volume::VolumeInfo;
 
 use crate::cpu::current_core_mut;
 use crate::drivers::keyboard::kbd_processor_thread;
@@ -48,13 +46,11 @@ use crate::object::pseudo::{
     Null,
     Random,
 };
+use crate::object::system::System;
 use crate::object::vfs::{
     kernel_close,
     kernel_invoke,
     kernel_register_obj,
-};
-use crate::object::volume::{
-    self, Volume, VolumeInventory,
 };
 use crate::object::{
     HandleEntry,
@@ -70,10 +66,7 @@ use crate::random::reseed_task;
 use crate::sched::dispatch::spawn_kernel_thread;
 use crate::sched::priority::ThreadPriority;
 use crate::sched::reap::reaper_daemon;
-use crate::storage::blockdev::AsyncBlockDevice;
-use crate::storage::fs::Ext2Backend;
 use crate::storage::fs::backing::Rights;
-use crate::storage::partition::gpt::GptTable;
 #[cfg(feature = "diagnostics")]
 use crate::tests;
 use crate::{
@@ -191,24 +184,29 @@ pub extern "C" fn initializer(_arg: usize) -> ! {
 }
 
 pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
-    // discover system partition
-    let vol_inventory = volume::inventory();
+    let volumes = Arc::new(Directory::new());
     let services = Arc::new(Directory::new());
     let devices = Arc::new(Directory::new());
     let directory_ops = R::TRAVERSE | R::LIST;
 
     let dev_inventory = device::inventory();
+    let device_edits = directory_ops | R::CREATE | R::REMOVE;
 
     let services_tree = BackingGrant::issued(&services, None, Rights::new(directory_ops, R::READ | R::WRITE | R::CREATE))
         .await
         .expect("boot services tree");
-    let device_edits = directory_ops | R::CREATE | R::REMOVE;
+
     let devices_tree = BackingGrant::issued(&devices, None, Rights::new(device_edits, device_edits | R::READ | R::WRITE))
         .await
         .expect("boot devices tree");
 
+    let volumes_tree = BackingGrant::issued(&volumes, None, Rights::new(directory_ops, R::all()))
+        .await
+        .expect("boot volumes tree");
+
     alloc::vec![
-        boot_grant(CAP_BOOT_VOLUME_INVENTORY, HandleEntry::direct(vol_inventory, R::READ | R::CREATE), Delegation::Inheritable),
+        boot_grant(CAP_BOOT_VOLUMES_TREE, volumes_tree.into_entry(), Delegation::Inheritable),
+        boot_grant(CAP_VOLUME_PUBLISH, HandleEntry::direct(volumes, R::CREATE), Delegation::Inheritable),
         boot_grant(CAP_BOOT_DEVICE_INVENTORY, HandleEntry::direct(dev_inventory, R::READ | R::CREATE), Delegation::Explicit),
         boot_grant(CAP_BOOT_MEMORY_MANAGER, HandleEntry::direct(Arc::new(MemoryManager {}), R::all()), Delegation::Inheritable),
         boot_grant(CAP_BOOT_FRAMEBUFFER, HandleEntry::direct(Arc::new(init_framebuffer()), R::all()), Delegation::Inheritable),
@@ -220,6 +218,7 @@ pub async fn init_vfs(procman: Arc<ProcessManager>) -> Vec<GrantRequest> {
         boot_grant(CAP_LOGGER, HandleEntry::direct(Arc::new(LogRing::new()), R::READ | R::WRITE), Delegation::Explicit),
         boot_grant(CAP_NULL, HandleEntry::direct(Arc::new(Null), R::READ | R::WRITE), Delegation::Inheritable),
         boot_grant(CAP_RANDOM, HandleEntry::direct(Arc::new(Random), R::READ | R::WRITE), Delegation::Inheritable),
+        boot_grant(CAP_SYSINFO, HandleEntry::direct(Arc::new(System), R::READ), Delegation::Inheritable),
     ]
 }
 

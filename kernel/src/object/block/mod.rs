@@ -1,3 +1,5 @@
+mod disk;
+
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::sync::Arc;
@@ -19,7 +21,8 @@ use vespertine_abi::{
     Invocation,
     Signal,
     WireField,
-    DeviceNodeId,
+    AccessRights,
+    Delegation,
 };
 
 use crate::executor::Executor;
@@ -45,6 +48,7 @@ use crate::object::{
     KernelObject,
     ObjectWaitFuture,
 };
+use crate::process::current_process;
 use crate::storage::blockdev::{
     AsyncBlockDevice,
     BlockCompletion,
@@ -57,6 +61,7 @@ use crate::storage::blockdev::{
 use crate::object::volume;
 use crate::sync::IrqTicketLock;
 use crate::klogln;
+pub use disk::Disk;
 
 const MAX_DEPTH: u32 = 1024;
 const RESTART_DEADLINE_MS: usize = 30_000;
@@ -85,13 +90,7 @@ struct QueueState {
     waiters: WaiterList,
 }
 
-struct Disk {
-    node: DeviceNodeId,
-    unit: u32,
-    queue: Arc<BlockQueue>,
-}
-
-static DISKS: IrqTicketLock<Vec<Disk>> = IrqTicketLock::new(Vec::new());
+static DISKS: IrqTicketLock<Vec<Arc<Disk>>> = IrqTicketLock::new(Vec::new());
 
 fn geometry(config: &BlockQueueConfig) -> InvocationResult<BlockGeometry> {
     let block = config.logical_block_size;
@@ -262,10 +261,11 @@ impl AsyncBlockDevice for BlockQueue {
     }
 }
 
-/// the driver's end. dropping it closes the queue
+/// driver's end, dropping it closes the queue
 #[derive(Debug)]
 pub(crate) struct BlockServer {
     queue: Arc<BlockQueue>,
+    disk: Arc<Disk>,
     device: Arc<DeviceState>,
 }
 
@@ -274,29 +274,20 @@ impl BlockServer {
         let geometry = geometry(&config)?;
         let (node, unit) = (device.node(), config.unit);
 
-        let (queue, found) = {
+        let disk = {
             let mut disks = DISKS.lock();
             match disks.iter().find(|disk| disk.node == node && disk.unit == unit) {
                 Some(disk) if disk.queue.geometry != geometry => return Err(InvocationError::InvalidArgument),
-                Some(disk) => (disk.queue.clone(), true),
+                Some(disk) => disk.clone(),
                 None => {
-                    let queue = BlockQueue::new(geometry);
-                    disks.push(Disk { node, unit, queue: queue.clone() });
-                    (queue, false)
+                    let disk = Arc::new(Disk::new(node, unit, BlockQueue::new(geometry)));
+                    disks.push(disk.clone());
+                    disk
                 },
             }
         };
-        queue.attach(config.depth)?;
-
-        if !found {
-            let disk = queue.clone();
-            Executor::new().spawn(async move {
-                if let Err(error) = volume::inventory().attach_disk(disk).await {
-                    klogln!(Warn, "Block", "no usable partition table on {node:?} disk {unit}: {error:?}");
-                }
-            });
-        }
-        Ok(Self { queue, device: Arc::clone(device) })
+        disk.queue.attach(config.depth)?;
+        Ok(Self { queue: disk.queue.clone(), disk, device: Arc::clone(device) })
     }
 
     fn exchange(&self, replies_ptr: usize, replies_len: usize, requests_ptr: usize, requests_max: usize, ctx: InvokeContext<'_>) -> InvocationResult<usize> {
@@ -367,6 +358,11 @@ impl KernelObject for BlockServer {
         match invocation {
             Invocation::BlockQueue(BlockQueueOp::Exchange { replies_ptr, replies_len, requests_ptr, requests_max }) => {
                 self.exchange(replies_ptr, replies_len, requests_ptr, requests_max, ctx)
+            },
+            Invocation::BlockQueue(BlockQueueOp::OpenDisk) => {
+                let process = current_process().ok_or(InvocationError::InvalidHandle)?;
+                let authority = HandleAuthority::direct(AccessRights::READ | AccessRights::CREATE, Delegation::Inheritable);
+                Ok(process.handles.write().insert_with_authority(self.disk.clone(), authority).0)
             },
             Invocation::Wait(signal) if signal == Signal::READABLE => ctx.wait(ObjectWaitFuture::new(self, signal)).await,
             _ => Err(InvocationError::UnsupportedOperation),

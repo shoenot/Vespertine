@@ -24,11 +24,8 @@ struct Target {
 impl ReadAttempt {
     fn commit_at(&self, target: &DirRef) -> Result<CommitAt> {
         let clock = target.clock();
-        match &self.0[..] {
-            [(seen, epoch)] if Arc::ptr_eq(seen, &clock) => Ok(CommitAt::Epoch(*epoch)),
-            // A single backend cannot atomically commit against another backend's epoch.
-            _ => Err(Error::CrossDeviceLink),
-        }
+        let (_, epoch) = self.0.iter().find(|(seen, _)| Arc::ptr_eq(seen, &clock)).ok_or(Error::CrossDeviceLink)?;
+        Ok(CommitAt::Epoch(*epoch))
     }
 }
 

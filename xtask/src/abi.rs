@@ -34,7 +34,6 @@ abi_types!(
     FilesystemFlags,
     FilesystemKind,
     DirEntryType,
-    DiskUsage,
     ProcInfo,
     ProcState,
     ProcTermReason,

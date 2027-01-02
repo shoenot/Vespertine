@@ -1,0 +1,26 @@
+[application]
+name = "volmgr"
+id = "os.vespertine.volmgr"
+memory_mib = 16
+
+[entrypoints.main]
+binary = "volmgr"
+
+[[bind]]
+service = "Log"
+
+[[bind]]
+device = "Storage"
+rights = ["traverse", "list", "read", "create", "remove"]
+
+[[accept]]
+capability = "ready"
+delegation = "local"
+
+[[accept]]
+capability = "service-portal"
+delegation = "local"
+
+[[bind]]
+capability = "volume-publisher"
+delegation = "local"

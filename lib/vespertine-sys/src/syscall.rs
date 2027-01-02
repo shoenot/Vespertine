@@ -321,11 +321,6 @@ unsafe impl ViewReply for TaskGroupInfo {
     fn empty() -> Self { TaskGroupInfo { id: 0, leader: 0, members: 0 } }
 }
 
-unsafe impl ViewReply for DiskUsage {
-    const VIEW: View = View::DiskUsage;
-    fn empty() -> Self { DiskUsage { total_bytes: 0, used_bytes: 0 } }
-}
-
 unsafe impl ViewReply for SysInfoSnapshot {
     const VIEW: View = View::System;
     fn empty() -> Self { SysInfoSnapshot::zeroed() }
@@ -606,10 +601,9 @@ pub fn sys_execute(self_handle: HandleID, args: SysExecuteArgs) -> SysError {
 //---------------------- VOLUME HELPERS --------------------//
 //----------------------------------------------------------//
 
-// returns the subtree handle id
-pub fn sys_mount_volume(volume: HandleID, ceiling: AccessRights) -> SyscallResult<HandleID> {
-    let op = VolumeOp::Mount { ceiling };
-    sys_invoke(volume, &Invocation::Volume(op)).map(|id| HandleID(id))
+pub fn sys_attach_volume(volume: HandleID, directory: HandleID, name: &str) -> SyscallResult<()> {
+    let op = VolumeOp::Attach { directory, name_ptr: name.as_ptr() as usize, name_len: name.len() };
+    sys_invoke(volume, &Invocation::Volume(op)).map(drop)
 }
 
 pub fn sys_export_subtree(
@@ -707,4 +701,36 @@ pub fn sys_device_create_block_queue(device: HandleID, config: BlockQueueConfig)
 pub fn sys_block_exchange(queue: HandleID, replies: &[BlockReply], requests: *mut BlockRequest, requests_max: usize) -> SyscallResult<usize> {
     let op = BlockQueueOp::Exchange { replies_ptr: replies.as_ptr() as usize, replies_len: replies.len(), requests_ptr: requests as usize, requests_max };
     sys_invoke(queue, &Invocation::BlockQueue(op))
+}
+
+pub fn sys_block_open_disk(queue: HandleID) -> SyscallResult<HandleID> {
+    sys_invoke(queue, &Invocation::BlockQueue(BlockQueueOp::OpenDisk)).map(HandleID)
+}
+
+pub fn sys_disk_create_volume(disk: HandleID, info: &PartitionInfo) -> SyscallResult<HandleID> {
+    let op = DiskOp::CreateVolume { info_ptr: core::ptr::from_ref(info) as usize };
+    sys_invoke(disk, &Invocation::Disk(op)).map(HandleID)
+}
+
+unsafe impl ViewReply for DiskInfo {
+    const VIEW: View = View::Disk;
+    fn empty() -> Self {
+        DiskInfo { node: DeviceNodeId(0), sectors: 0, logical_block_size: 0, flags: BlockFlags::new(), unit: 0, reserved: 0 }
+    }
+}
+
+unsafe impl ViewReply for PartitionInfo {
+    const VIEW: View = View::Partition;
+    fn empty() -> Self {
+        PartitionInfo {
+            node: DeviceNodeId(0),
+            unit: 0,
+            index: 0,
+            start_sector: 0,
+            total_sectors: 0,
+            unique_guid: PartitionGuid([0; 16]),
+            type_guid: PartitionGuid([0; 16]),
+            label: [0; 36],
+        }
+    }
 }

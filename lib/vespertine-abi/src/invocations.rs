@@ -80,12 +80,12 @@ pub enum Invocation {
     Notification(NotificationOp),
     Volume(VolumeOp),
     TaskGroup(TaskGroupOp),
-    VolumeInventory(VolumeInventoryOp),
     Port(PortOp),
     DeviceInventory(DeviceInventoryOp),
     Device(DeviceOp),
     Log(LogOp),
     BlockQueue(BlockQueueOp),
+    Disk(DiskOp),
 }
 
 pub fn decode_invocation(bytes: &[u8; INVOCATION_WIRE_LEN]) -> Result<Invocation, SysError> { Invocation::decode(bytes, 0) }

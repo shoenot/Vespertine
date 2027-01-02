@@ -41,7 +41,7 @@ use vstd::vreg::{
 use vsys::sys_duplicate;
 
 use crate::boot::{
-    self, BootCaps, RootDisk, create_pool,
+    self, BootCaps, create_pool,
 };
 use crate::construct::{
     AbsPath,
@@ -102,8 +102,8 @@ pub struct Launcher {
     pub adapters: Adapters,
     pub log: Arc<SystemLog>,
     pub caps: BootCaps,
-    pub boot_view: Arc<Namespace>,
-    pub root: Arc<OnceLock<RootDisk>>,
+    pub view: Arc<Namespace>,
+    pub root: Arc<OnceLock<Owned>>,
     pub service_control: Arc<Owned>,
     /// whose apps this launches. without one it launches system programs
     pub account: Option<Account>,
@@ -159,7 +159,7 @@ impl Launcher {
             adapters: Adapters::default(),
             log: self.log.clone(),
             caps: self.caps,
-            boot_view: self.boot_view.clone(),
+            view: self.view.clone(),
             root: self.root.clone(),
             service_control: self.service_control.clone(),
             account: Some(account),
@@ -172,11 +172,10 @@ impl Launcher {
         self.account.as_ref().ok_or_else(|| Error::access_denied("a system launcher only starts system programs".into()))
     }
 
-    pub fn view(&self) -> &Namespace { self.root.get().map_or(&*self.boot_view, |root| &root.view) }
+    pub fn view(&self) -> &Namespace { &self.view }
 
     fn volume(&self) -> Result<HandleID, Error> {
-        let root = self.root.get().ok_or_else(|| Error::not_found("the system volume is not mounted".into()))?;
-        Ok(root.volume.handle.id())
+        self.root.get().map(Owned::id).ok_or_else(|| Error::not_found("the system volume is not attached".into()))
     }
 
     fn system_program(&self, bundle: &str) -> Result<(String, SystemProgram, Owned), Error> {
@@ -538,9 +537,14 @@ impl Launcher {
     fn bind_system(&self, rights: R, keep: &[&str], bindings: &mut Vec<Binding>, trees: &mut Vec<(String, R)>) -> Result<(), Error> {
         self.expand_volume("", keep, rights, bindings, trees)?;
 
-        let alias = issue::export(self.volume()?, self.view(), "/", rights)?;
-        bindings.push(Binding { delegation: Delegation::Inheritable, at: AbsPath::new("/Volumes/Root")?, source: alias });
-        trees.push(("/Volumes/Root".into(), rights));
+        let here = R::TRAVERSE | R::LIST;
+        let volumes = Owned::new(vsys::sys_duplicate(self.caps.volumes_tree, here, rights)?);
+        bindings.push(Binding {
+            delegation: Delegation::Inheritable,
+            at: AbsPath::new("/Volumes")?,
+            source: BindingSource::Tree { grant: volumes, here, below: rights },
+        });
+        trees.push(("/Volumes".into(), rights));
 
         let (here, below) = (R::TRAVERSE | R::LIST, R::READ | R::WRITE);
         let services = Owned::new(vsys::sys_duplicate(self.caps.services_tree, here, below)?);
@@ -625,7 +629,8 @@ impl Launcher {
             CAP_LOG_READER => sys_duplicate(self.caps.log, rights, R::new())?,
             CAP_SERVICE_PUBLISH => sys_duplicate(self.caps.service_publish, rights, R::new())?,
             CAP_BOOT_DEVICE_INVENTORY => sys_duplicate(self.caps.dev_inventory, rights, R::new())?,
-            CAP_DRIVER_SOURCE => return drivers::source(self.boot_view.clone(), self.root.clone(), self.log.clone()),
+            CAP_DRIVER_SOURCE => return drivers::source(self.view.clone(), self.root.clone(), self.log.clone()),
+            CAP_VOLUME_PUBLISH => sys_duplicate(self.caps.volume_publish, rights, R::new())?,
             other => return Err(Error::unsupported_operation(format!("Dawn cannot supply capability {other:?}"))),
         };
         Ok(Owned::new(handle))

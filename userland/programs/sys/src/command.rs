@@ -33,8 +33,6 @@ const SYSTEM_INFO: RecordDescriptor = RecordDescriptor {
         ("uptime_ns", NUMBER),
         ("managed_memory_bytes", FILESIZE),
         ("free_memory_bytes", FILESIZE),
-        ("root_total_bytes", FILESIZE),
-        ("root_used_bytes", FILESIZE),
     ],
 };
 
@@ -74,8 +72,6 @@ pub fn info(out: &mut PacketOutput) -> Result<(), Error> {
             Field::Number(info.uptime_ns),
             Field::FileSize(FileSizeValue { bytes: info.managed_memory_bytes as i128 }),
             Field::FileSize(FileSizeValue { bytes: info.free_memory_bytes as i128 }),
-            Field::FileSize(FileSizeValue { bytes: info.total_root_bytes as i128 }),
-            Field::FileSize(FileSizeValue { bytes: info.used_root_bytes as i128 }),
         ],
         || None,
     )

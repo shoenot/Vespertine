@@ -58,6 +58,7 @@ impl BackingDirectory for ServiceBackingDir {
             Child::Directory(dir) => Entry::Directory { id: dir.clone(), dir: Arc::new(Self(dir)) },
             Child::File(file) => Entry::Object { id: file, kind: ObjectType::File },
             Child::Object(published) => Entry::Object { id: published.id, kind: published.object.object_type() },
+            Child::Mount(mount) => Entry::Mount(mount),
         })
     }
 
@@ -78,6 +79,10 @@ impl BackingDirectory for ServiceBackingDir {
                 });
             },
             Child::Object(published) => published,
+            Child::Mount(mount) => {
+                let rights = mount.dir.authorize_directory(Rights::new(parent.below, parent.below), request).await?;
+                return Ok(BackingOpened { value: OpenValue::Mount(mount), rights });
+            },
         };
         let available = Rights::new(parent.below & published.rights, AccessRights::new());
         let rights = request.authorize(published.object.object_type(), available)?;

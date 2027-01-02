@@ -1,4 +1,4 @@
-pub const SYSINFO_SNAPSHOT_SIZE: usize = 376;
+pub const SYSINFO_SNAPSHOT_SIZE: usize = 360;
 const _: () = assert!(size_of::<SysInfoSnapshot>() == SYSINFO_SNAPSHOT_SIZE);
 
 #[repr(C)]
@@ -17,8 +17,6 @@ pub struct SysInfoSnapshot {
     pub uptime_ns: u64,
     pub managed_memory_bytes: u64,
     pub free_memory_bytes: u64,
-    pub total_root_bytes: u64,
-    pub used_root_bytes: u64,
 
     pub kernel_name: [u8; 32],
     pub kernel_version: [u8; 64],
@@ -43,8 +41,6 @@ impl SysInfoSnapshot {
             uptime_ns: 0,
             managed_memory_bytes: 0,
             free_memory_bytes: 0,
-            total_root_bytes: 0,
-            used_root_bytes: 0,
 
             kernel_name: [0; 32],
             kernel_version: [0; 64],

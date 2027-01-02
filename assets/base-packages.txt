@@ -19,6 +19,7 @@ os.vespertine.auth
 os.vespertine.posixer
 os.vespertine.devmgr
 os.vespertine.svcmgr
+os.vespertine.volmgr
 os.vespertine.vlog
 os.vespertine.vnet
 os.vespertine.vreg

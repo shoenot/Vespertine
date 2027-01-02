@@ -25,8 +25,6 @@ use vstd::fs::{
 use vstd::prelude::*;
 use vstd::volume::{
     Volume,
-    VolumeInfo,
-    VolumeInventory,
 };
 use vsys::{
     sys_create_event,
@@ -42,17 +40,14 @@ use crate::construct::{
     BindingSource,
 };
 use crate::handle::Owned;
+use vasync::socket::AsyncSocket;
+use vasync::{AsyncRead, AsyncWrite, race};
+use vstd::portal::accept_handle;
 
 const DISK: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE).union(R::WRITE).union(R::CREATE).union(R::REMOVE).union(R::MUTATE);
 const DEVICES: R = R::TRAVERSE.union(R::LIST).union(R::CREATE).union(R::REMOVE);
 pub const BOOT_FILES: R = R::TRAVERSE.union(R::LIST).union(R::READ).union(R::EXECUTE);
-const ROOT_TIMEOUT: Duration = Duration::from_secs(10);
-const ROOT_POLL_NS: u64 = 5_000_000;
-
-pub struct Attached {
-    pub info: VolumeInfo,
-    pub handle: Owned,
-}
+const ROOT_TIMEOUT_NS: u64 = 10_000_000_000;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,9 +64,22 @@ fn boot_files(caps: &BootCaps) -> NamespaceBinding<'static> {
     }
 }
 
-pub struct RootDisk {
-    pub view: Namespace,
-    pub volume: Attached,
+/// the volume manager answers once it has attached the partition at /Volumes/Root
+pub async fn wait_for_root(handle: &Handle, portal: HandleID, wanted: PartitionGuid) -> Result<Owned, Error> {
+    let root = async {
+        let session = handle.connect(portal, CAP_VOLUME_CONNECT, R::READ | R::WRITE).await?;
+        let session = AsyncSocket::new(Socket::from(session), handle);
+        session.write_all(&wanted.0).await?;
+        let mut offer = [0; 8];
+        session.read_exact(&mut offer).await?;
+        let offer = u64::from_le_bytes(offer) as usize;
+        Ok(Owned::from(accept_handle(session.socket().handle(), offer, R::READ | R::CREATE)?))
+    };
+    let timeout = async {
+        handle.sleep(ROOT_TIMEOUT_NS).await?;
+        Err(Error::not_found(format!("no disk with root GUID {wanted} appeared")))
+    };
+    race(root, timeout).await
 }
 
 pub fn configured_root(view: &Namespace) -> Result<PartitionGuid, Error> {
@@ -82,37 +90,8 @@ pub fn configured_root(view: &Namespace) -> Result<PartitionGuid, Error> {
         .ok_or_else(|| Error::invalid_encoding(format!("boot.toml has an invalid root GUID '{}'", config.root)))
 }
 
-/// waits for a storage driver to bring up the disk that holds `wanted`
-pub async fn find_root(handle: &Handle, inventory: VolumeInventory, wanted: PartitionGuid) -> Result<Attached, Error> {
-    let started = Instant::now();
-    let mut seen = 0;
-    loop {
-        let count = inventory.count()?;
-        let mut root = None;
-        for index in seen..count {
-            let info = inventory.describe(index)?;
-            println!(
-                "[INFO] [dawn] volume {} guid={} start={} sectors={}",
-                info.attachment, info.unique_guid, info.start_sector, info.total_sectors,
-            );
-            if info.unique_guid == wanted && root.replace(info).is_some() {
-                return Err(Error::io(format!("duplicate root GUID {wanted}")));
-            }
-        }
-        if let Some(info) = root {
-            let handle = Owned::new(inventory.acquire(info.attachment)?);
-            return Ok(Attached { info, handle });
-        }
-        if started.elapsed() > ROOT_TIMEOUT {
-            return Err(Error::not_found(format!("no disk with root GUID {wanted} appeared")));
-        }
-        seen = count;
-        handle.sleep(ROOT_POLL_NS).await?;
-    }
-}
-
-fn live_bindings(caps: &BootCaps) -> Vec<NamespaceBinding<'static>> {
-    vec![
+pub fn create_view(caps: &BootCaps) -> Result<Namespace, Error> {
+    let bindings = [
         boot_files(caps),
         NamespaceBinding {
             delegation: Delegation::Inheritable,
@@ -126,32 +105,22 @@ fn live_bindings(caps: &BootCaps) -> Vec<NamespaceBinding<'static>> {
             source: NamespaceSource::Tree { handle: caps.devices_tree, descendant_ceiling: DEVICES | R::READ | R::WRITE },
             ceiling: DEVICES,
         },
-    ]
-}
-
-/// what dawn can see before root is mounted
-pub fn boot_view(caps: &BootCaps) -> Result<Namespace, Error> {
-    Namespace::create_with_manager(caps.procman, &live_bindings(caps)).map_err(|error| error.context("creating Dawn's boot view"))
-}
-
-/// the boot view plus the persistent volume
-pub fn management_view(caps: &BootCaps, root: HandleID) -> Result<Namespace, Error> {
-    let disk = Volume::borrow_handle(root).mount(DISK).map_err(|error| error.context("mounting the system volume"))?;
-    let mut bindings = live_bindings(caps);
-    bindings.push(NamespaceBinding {
-        delegation: Delegation::Inheritable,
-        destination: "/Volumes/Root",
-        source: NamespaceSource::Tree { handle: disk.handle(), descendant_ceiling: DISK },
-        ceiling: DISK.directory_operations(),
-    });
-    Namespace::create_with_manager(caps.procman, &bindings).map_err(|error| error.context("creating Dawn's management view"))
+        NamespaceBinding {
+            delegation: Delegation::Inheritable,
+            destination: "/Volumes",
+            source: NamespaceSource::Tree { handle: caps.volumes_tree, descendant_ceiling: DISK },
+            ceiling: R::TRAVERSE | R::LIST,
+        },
+    ];
+    Namespace::create_with_manager(caps.procman, &bindings).map_err(|error| error.context("creating Dawn's view"))
 }
 
 /// these are all the boot capabilites that dawn uses. a missing one is fatal.
 #[derive(Clone, Copy)]
 pub struct BootCaps {
     pub boot_files: HandleID,
-    pub vol_inventory: HandleID,
+    pub volumes_tree: HandleID,
+    pub volume_publish: HandleID,
     pub dev_inventory: HandleID,
     pub memory: HandleID,
     pub procman: HandleID,
@@ -164,6 +133,7 @@ pub struct BootCaps {
     pub null: HandleID,
     pub random: HandleID,
     pub log: HandleID,
+    pub system: HandleID,
 }
 
 fn required(tag: CapabilityID) -> Result<HandleID, Error> {
@@ -174,7 +144,8 @@ impl BootCaps {
     pub fn take() -> Result<Self, Error> {
         Ok(Self {
             boot_files: required(CAP_BOOT_FILES)?,
-            vol_inventory: required(CAP_BOOT_VOLUME_INVENTORY)?,
+            volumes_tree: required(CAP_BOOT_VOLUMES_TREE)?,
+            volume_publish: required(CAP_VOLUME_PUBLISH)?,
             dev_inventory: required(CAP_BOOT_DEVICE_INVENTORY)?,
             memory: required(CAP_BOOT_MEMORY_MANAGER)?,
             procman: required(CAP_PROCMAN)?,
@@ -187,6 +158,7 @@ impl BootCaps {
             null: required(CAP_NULL)?,
             random: required(CAP_RANDOM)?,
             log: required(CAP_LOGGER)?,
+            system: required(CAP_SYSINFO)?,
         })
     }
 }
@@ -198,6 +170,7 @@ pub fn publish_kernel_objects(caps: &BootCaps) -> Result<(), Error> {
     link_object(caps.device_publish, "Serial", caps.serial).map_err(|error| error.context("publishing /Devices/Serial"))?;
     link_object(caps.device_publish, "Null", caps.null).map_err(|error| error.context("publishing /Devices/Null"))?;
     link_object(caps.device_publish, "Random", caps.random).map_err(|error| error.context("publishing /Devices/Random"))?;
+    publish_service(caps, "System", caps.system)?;
     Ok(())
 }
 

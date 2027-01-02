@@ -1176,6 +1176,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "volmgr"
+version = "0.1.0"
+dependencies = [
+ "vespertine-abi",
+ "vespertine-std",
+ "vespertine-sys",
+]
+
+[[package]]
 name = "vreg"
 version = "0.1.0"
 dependencies = [

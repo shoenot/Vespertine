@@ -45,9 +45,3 @@ pub trait VfsNode: Send + Sync + Debug {
 
     fn node_type(&self) -> VfsNodeType;
 }
-
-#[derive(Debug)]
-pub struct DiskUsage {
-    pub total_bytes: u64,
-    pub used_bytes: u64,
-}

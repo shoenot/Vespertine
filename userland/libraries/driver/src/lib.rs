@@ -1,7 +1,7 @@
-
 pub mod dma;
 pub mod mmio;
 pub mod network;
+pub mod storage;
 
 use std::sync::atomic::{
     AtomicBool,

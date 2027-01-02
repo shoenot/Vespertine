@@ -16,13 +16,12 @@ use vstd::portal::{
 use vstd::prelude::*;
 use vsys::sys_duplicate;
 
-use crate::boot::RootDisk;
 use crate::handle::Owned;
 
 const STACK: usize = 64 * 1024;
 
 /// hands out the boot drivers at once, and the installed ones when root is mounted
-pub fn source(boot_view: Arc<Namespace>, root: Arc<OnceLock<RootDisk>>, log: Arc<SystemLog>) -> Result<Owned, Error> {
+pub fn source(view: Arc<Namespace>, root: Arc<OnceLock<Owned>>, log: Arc<SystemLog>) -> Result<Owned, Error> {
     let (portal, accept) = create_portal(CAP_DRIVER_SOURCE, R::READ | R::WRITE)?;
     let handle = Owned::new(sys_duplicate(portal.handle(), R::READ, R::new())?);
     thread::Builder::new().stack_size(STACK).spawn(move || {
@@ -32,8 +31,10 @@ pub fn source(boot_view: Arc<Namespace>, root: Arc<OnceLock<RootDisk>>, log: Arc
             drop(Owned::new(HandleID(u32::from_le_bytes([p0, p1, p2, p3]) as usize)));
             let session = Socket::from_handle(HandleID(u32::from_le_bytes([s0, s1, s2, s3]) as usize));
 
-            let served = offer(&session, &boot_view, "/Boot/System/Drivers")
-                .and_then(|()| offer(&session, &root.wait().view, "/Volumes/Root/System/Drivers"));
+            let served = offer(&session, &view, "/Boot/System/Drivers").and_then(|()| {
+                root.wait();
+                offer(&session, &view, "/Volumes/Root/System/Drivers")
+            });
             if let Err(error) = served {
                 let _ = log.write_string(format!("dawn: offering drivers: {error:?}"));
             }

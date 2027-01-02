@@ -2,9 +2,7 @@ use vespertine_abi_derive::Wire;
 use vespertine_common::bitflags;
 
 use crate::{
-    DmaSegment,
-    SysError,
-    WireField,
+    DeviceNodeId, DmaSegment, SysError, WireField,
 };
 
 bitflags! {
@@ -79,3 +77,16 @@ pub struct BlockReply {
     pub reserved: u32,
 }
 const _: () = assert!(size_of::<BlockReply>() == 16);
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct DiskInfo {
+    /// the device this disk is on
+    pub node: DeviceNodeId,
+    pub sectors: u64,
+    pub logical_block_size: u32,
+    pub flags: BlockFlags,
+    pub unit: u32,
+    pub reserved: u32,
+}
+const _: () = assert!(size_of::<DiskInfo>() == 32);
